@@ -178,8 +178,7 @@ export interface View {
 }
 
 export interface BatchProposalView {
-  source: 'chat' | 'document';
-  document_name?: string;
+  source: 'chat';
   steps: Array<{
     index: number;
     text: string;
