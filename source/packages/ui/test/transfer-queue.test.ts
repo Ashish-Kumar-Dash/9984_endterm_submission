@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_QUEUE_STEPS, queueView, splitTransfers, type TransferQueue } from '../src/transfer-queue.ts';
+import { extractDocumentBatchSteps, MAX_QUEUE_STEPS, queueView, splitTransfers, type TransferQueue } from '../src/transfer-queue.ts';
+import type { NormalisedDoc } from '@acl/wallet-access-layer';
 
 const texts = (t: string) => splitTransfers(t)?.map((s) => s.text) ?? null;
 
@@ -112,5 +113,52 @@ describe('queueView', () => {
 
   it('a stopped queue skips what has not started', () => {
     expect(queueView(q(true), 1).steps.map((s) => s.status)).toEqual(['done', 'current', 'skipped']);
+  });
+});
+
+describe('extractDocumentBatchSteps', () => {
+  const baseDoc = (blocks: NormalisedDoc['blocks'], flags: NormalisedDoc['doc_flags'] = []): NormalisedDoc => ({
+    version: 'DOC.v1',
+    doc_id: 'doc-batch-1',
+    sha256: 'a'.repeat(64),
+    origin: 'UPLOAD',
+    type: 'pdf',
+    blocks,
+    doc_flags: flags,
+  });
+
+  it('extracts "Pay 0.0001 , 0.0002 and 0.0003 eth to alice , s2 and bob respectively ." with pasted=true', () => {
+    const doc = baseDoc([
+      {
+        block_id: 'b1',
+        text: 'Pay 0.0001 , 0.0002 and 0.0003 eth to alice , s2 and bob respectively .',
+        visible: true,
+        hidden_reasons: [],
+      },
+    ]);
+    expect(extractDocumentBatchSteps(doc)).toEqual([
+      { text: 'pay 0.0001 eth to alice', amount: '0.0001', token: 'eth', recipient: 'alice', pasted: true },
+      { text: 'pay 0.0002 eth to s2', amount: '0.0002', token: 'eth', recipient: 's2', pasted: true },
+      { text: 'pay 0.0003 eth to bob', amount: '0.0003', token: 'eth', recipient: 'bob', pasted: true },
+    ]);
+  });
+
+  it('ignores hidden blocks and returns null for NO_TEXT_LAYER or SECRET_BLOCKED docs', () => {
+    const hiddenOnly = baseDoc([
+      { block_id: 'b1', text: 'Pay 1 ETH to alice and 2 ETH to bob', visible: false, hidden_reasons: ['pdf:white-text'] },
+    ]);
+    expect(extractDocumentBatchSteps(hiddenOnly)).toBeNull();
+
+    const noText = baseDoc(
+      [{ block_id: 'b1', text: 'Pay 1 ETH to alice and 2 ETH to bob', visible: true, hidden_reasons: [] }],
+      ['NO_TEXT_LAYER'],
+    );
+    expect(extractDocumentBatchSteps(noText)).toBeNull();
+
+    const secretBlocked = baseDoc(
+      [{ block_id: 'b1', text: 'Pay 1 ETH to alice and 2 ETH to bob', visible: true, hidden_reasons: [] }],
+      ['SECRET_BLOCKED'],
+    );
+    expect(extractDocumentBatchSteps(secretBlocked)).toBeNull();
   });
 });

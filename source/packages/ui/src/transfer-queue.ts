@@ -19,7 +19,14 @@
  *     would read as a plain command (and could be signed by the session key). Such a message is not split: it runs as
  *     one request, which the resolver prepares instead of sending.
  */
-import { requestShape } from '@acl/wallet-access-layer';
+import { requestShape, type NormalisedDoc } from '@acl/wallet-access-layer';
+
+export interface BatchProposal {
+  source: 'chat' | 'document';
+  document_name?: string;
+  steps: QueueStep[];
+  timezone?: string;
+}
 
 export interface QueueStep {
   /** The single payment, as it is submitted: "send 3 USDC to bob". Only words the user typed, plus the verb. */
@@ -64,7 +71,7 @@ function parseParallelParts(trimmed: string, leadVerb: string): Array<{ verb: st
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
 export function splitTransfers(text: string): QueueStep[] | null {
-  const trimmed = text.trim().replace(/[.!]+$/, '');
+  const trimmed = text.trim().replace(/[.!]+$/, '').trim();
   const lead = VERB.exec(trimmed);
   if (!lead) return null;
   if (!requestShape(text).imperative) return null;
@@ -98,6 +105,22 @@ export function splitTransfers(text: string): QueueStep[] | null {
     const token = p.token ?? inherited;
     return { text: `${p.verb.toLowerCase()} ${p.amount}${token ? ` ${token}` : ''} to ${p.recipient}`, amount: p.amount, token, recipient: p.recipient };
   });
+}
+
+/** Extracts a multi-transfer batch from the visible text of an uploaded document, marking every step untrusted (`pasted: true`). */
+export function extractDocumentBatchSteps(doc: NormalisedDoc): QueueStep[] | null {
+  if (doc.blocked || doc.doc_flags.includes('NO_TEXT_LAYER') || doc.doc_flags.includes('SECRET_BLOCKED')) {
+    return null;
+  }
+  const visibleText = doc.blocks
+    .filter((b) => b.visible)
+    .map((b) => b.text)
+    .join('\n')
+    .trim();
+  if (!visibleText) return null;
+  const steps = splitTransfers(visibleText);
+  if (!steps) return null;
+  return steps.map((s) => ({ ...s, pasted: true }));
 }
 
 /** A queue's progress, shared by the jobs of its steps (a clarification turn inside a step continues the same queue). */
