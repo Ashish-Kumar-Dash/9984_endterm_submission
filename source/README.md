@@ -466,13 +466,11 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
    `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
    checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
-2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
-   `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
-   beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
-   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. Building today's
-   source with `0.8.37` gives 3,426 bytes against the 3,416 on chain, so the deployed code is the older source and no
-   compiler choice verifies it: it has to be redeployed (owner's key; then update `outcomeAssertionsAddress`). The
-   builder only emits task kinds 1 and 2, so no current path depends on the difference.
+2. **Closed (2026-12-03): the Sepolia `OutcomeAssertions` code is this source's build.** The old address
+   `0x1495188052DeeF78c8772e438173419c7534bD21` held an older source. It was redeployed by CREATE2 to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
+   Check it with `node packages/assertions/scripts/check-deployment.ts` (byte-for-byte `MATCH`); source on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3).
+   Deploying needs about 5.5M gas on Sepolia; `forge script` simulates about 0.85M and runs out of gas, so send it
+   with `cast send … --gas-limit 7000000`.
 3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
