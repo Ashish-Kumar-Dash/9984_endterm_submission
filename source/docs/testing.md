@@ -167,7 +167,32 @@ mutated by the C4 kit instead. It runs only those packages' own tests (`vitest.s
 evaluated once at load. On this laptop the verifier alone (1,883 mutants) takes about an hour, so to run one part use
 `pnpm mutate --mutate "packages/verifier/src/**/*.ts"`.
 
-First run started 2026-12-04; the scores are added here when it finishes.
+**Verifier** (2026-12-04, `pnpm mutate --mutate "packages/verifier/src/**/*.ts"`, 1,883 mutants, about an hour):
+888 killed, 551 survived, 444 in code the verifier's own tests never run, 0 timed out. Score 47.2 % of all mutants,
+61.7 % of covered ones.
+
+| File | Score % | Killed | Survived | No coverage |
+|---|---|---|---|---|
+| `k6PostVerify.ts` | 56.2 | 95 | 52 | 22 |
+| `permission.ts` | 58.0 | 377 | 211 | 62 |
+| `riskFlags.ts` | 31.0 | 151 | 121 | 215 |
+| `simulateAndVerify.ts` | 46.8 | 130 | 98 | 50 |
+| `verifier.ts` | 45.2 | 135 | 69 | 95 |
+
+Most survivors make a check stricter (an `if` forced to `true`), which no test notices because few tests assert that
+a valid input passes. Survivors that remove a check matter more. Two were rerun by hand against every test that
+imports the file, across all packages (`vitest related`, 558 tests), and survived there too:
+
+- `verifier.ts:132`: K1's check that an ERC-20 call goes to the expected token contract with no ETH. With the check
+  deleted, all 558 tests pass.
+- `verifier.ts:212`: the viem / ethers v6 EIP-712 digest cross-check. Hard to reach with valid typed data: both
+  libraries agree on it.
+
+Not yet rerun the same way: `permission.ts:108` (chain id and delegator of a permission), `simulateAndVerify.ts:173`
+(K2 `FAIL` handling), `riskFlags.ts:114` (wrong-chain flag).
+
+**Sanitizer and resolver:** a scoped run (`redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695; 1,196
+mutants) started 2026-12-04 01:19; results follow.
 
 ## Adversarial tests
 
