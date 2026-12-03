@@ -210,7 +210,7 @@ corepack pnpm adversarial local-surface
 | [`egress/test/rpcBackendManager.test.ts`](../../packages/egress/test/rpcBackendManager.test.ts) | 3-tier RPC: wrong chain refused on every tier, stale endpoint skipped, fail closed, DLP canary blocked, no upstream URL in logs. |
 | [`experiments/sepolia-layer/test/listener.test.ts`](../../experiments/sepolia-layer/test/listener.test.ts) | Checking listener: DNS rebinding, unknown Origin, anvil_*/evm_*/debug_* from a browser. |
 | [`ui/test/provenance.test.ts`](../../packages/ui/test/provenance.test.ts) | Composer input sources: retyping, deleting, undo or IME never turns a pasted character into a typed one. |
-| [`ui/test/contacts.test.ts`](../../packages/ui/test/contacts.test.ts) | Address-book laundering: a pasted address is saved only after a check-it warning; a contact saved as ADDRESS_BOOK_FROM_EXTERNAL keeps it through renames; look-alike names refused. |
+| [`ui/test/contacts.test.ts`](../../packages/ui/test/contacts.test.ts) | Address-book laundering: a pasted contact stays ADDRESS_BOOK_FROM_EXTERNAL through renames; look-alike names refused. |
 | [`ui/test/settings-api.test.ts`](../../packages/ui/test/settings-api.test.ts) | Settings: only the user changes them, raising a limit needs a confirm, an invalid file refuses every request. |
 | [`ui/test/fx-answer.test.ts`](../../packages/ui/test/fx-answer.test.ts) | A request cannot carry its own FX confirmation; only /api/answer-fx can. |
 
