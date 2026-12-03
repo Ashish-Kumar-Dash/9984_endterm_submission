@@ -292,6 +292,13 @@ export function describe(e: EventLike): string {
 /** The digest as 8 groups of 8 hex digits, the fingerprint the confirmation card and the sign button both show. */
 export const digestGroups = (digest: string): string[] => digest.replace(/^0x/, '').match(/.{1,8}/g) ?? [];
 
+/**
+ * The approval digest's layout: as many columns as the chat column fits, each at least one 8-character chunk plus its
+ * padding wide. Sized by the container, not by window breakpoints, since a wide window can hold a narrow chat column;
+ * chunks then wrap whole instead of overlapping.
+ */
+export const DIGEST_GRID = 'mt-2 grid grid-cols-[repeat(auto-fill,minmax(10ch,1fr))] gap-x-3 gap-y-1 font-mono text-[13px]';
+
 /** What the newest request is busy with, in words; null when nothing is in progress. */
 export function activityOf(turn: { local?: unknown; running: boolean; view: { state?: string; sign_request?: unknown } | null } | undefined): string | null {
   if (!turn || turn.local || !turn.running) return null;
