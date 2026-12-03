@@ -59,6 +59,8 @@ export interface Turn {
   queueStep?: boolean;
   /** Sent from the composer, so Up and Down can bring it back (saved-turns.ts `recallable`). */
   typed?: boolean;
+  /** User's decision on a batch checklist confirmation dialog. */
+  batchDecision?: { confirmed: boolean; count: number; total: number } | null;
 }
 
 /** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
@@ -363,6 +365,36 @@ export function App() {
       return true;
     } catch (e) {
       setNotice(e instanceof ApiError && e.status === 409 ? 'That FX quote is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
+  const confirmBatch = useCallback(async (turn: Turn, confirm: boolean, selectedIndices?: number[]) => {
+    if (!client) return false;
+    const total = turn.view?.batch_proposal?.steps.length ?? 0;
+    const count = confirm ? (selectedIndices ? selectedIndices.length : total) : 0;
+    try {
+      const { request_id } = await client.confirmBatch(turn.id, confirm, selectedIndices);
+      patch(turn.id, (t) => ({ ...t, batchDecision: { confirmed: confirm && count > 0, count, total } }));
+      setNotice(null);
+      if (request_id) {
+        setTurns((ts) => [
+          ...ts,
+          {
+            id: request_id,
+            segments: [{ text: `Confirmed ${count} of ${total} batch transaction${count === 1 ? '' : 's'}.`, pasted: false }],
+            events: [],
+            view: null,
+            running: true,
+            error: null,
+          },
+        ]);
+        setSelected(request_id);
+        void follow(request_id, 0);
+      }
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That batch confirmation is no longer open. Send the message again.' : 'Could not reach the local server.');
       return false;
     }
   }, [client, follow, patch]);
@@ -1068,6 +1100,7 @@ export function App() {
           onContinueStopped={(t) => void continueStopped(t)}
           onAnswerHash={(t, yes) => void answerHash(t, yes)}
           onAnswerFx={(t, yes) => void answerFx(t, yes)}
+          onConfirmBatch={(t, confirm, indices) => void confirmBatch(t, confirm, indices)}
           onInitiate={(t) => void initiate(t)}
           onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)}
           onCancelClarification={(t) => void cancelClarification(t)}
