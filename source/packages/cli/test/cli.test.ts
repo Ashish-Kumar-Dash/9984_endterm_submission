@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CURATED_MODELS } from '../src/catalog.ts';
 import { ensureApiKey, mergeEnvText, parseEnvText, writeAclConfig } from '../src/config-writer.ts';
-import { detectGitStatus } from '../src/detect.ts';
+import { detectGitStatus, resolveSpawn } from '../src/detect.ts';
 import { startStaticUiServer } from '../src/launcher.ts';
 import { padAnsi, stripAnsi, truncateAnsi } from '../src/ui.ts';
 
@@ -198,5 +198,17 @@ describe('detectGitStatus', () => {
     expect(ahead.branch).toBe('feat/test');
     expect(ahead.aheadOfMain).toBe(1);
     expect(ahead.hasLocalChanges).toBe(true);
+  });
+});
+
+describe('resolveSpawn', () => {
+  it('avoids cmd.exe for native executables on Windows and quotes args with spaces for .cmd shims', () => {
+    const native = resolveSpawn('git', ['--git-dir', 'C:\\My Folder\\repo'], 'win32');
+    expect(native).toEqual({ file: 'git', args: ['--git-dir', 'C:\\My Folder\\repo'] });
+
+    const shim = resolveSpawn('pnpm', ['--dir', 'C:\\My Folder\\source', 'build'], 'win32');
+    expect(shim.windowsVerbatimArguments).toBe(true);
+    expect(shim.args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
+    expect(shim.args[3]).toContain('"C:\\My Folder\\source"');
   });
 });
