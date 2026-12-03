@@ -89,6 +89,32 @@ export interface LLMRuntimeConfig {
    * machine, including a local relay that forwards to a remote model.
    */
   localOnly?: boolean;
+  /**
+   * Told after each live model request (not replays or C4 overrides): where it went (scheme, host and port only, never a
+   * path or key), how many bytes the prompt was, whether it left this machine, and which role asked. For the per-request
+   * privacy receipt; the prompt itself is never passed. A throwing hook is ignored.
+   */
+  onModelCall?: (call: ModelCallRecord) => void;
+}
+
+/** One live model request, for the privacy receipt (`LLMRuntimeConfig.onModelCall`). */
+export interface ModelCallRecord {
+  dest: string;
+  bytes: number;
+  leavesDevice: boolean;
+  provider: ProviderKind;
+  channel?: string;
+  ok: boolean;
+}
+
+/** The endpoint's origin only: no path, query or credentials in the URL. */
+export function modelDest(endpoint: string): string {
+  try {
+    const u = new URL(endpoint);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return 'model endpoint';
+  }
 }
 
 export interface LLMCompletionRequest<T> {
@@ -165,6 +191,7 @@ export class HardenedLLMClient {
   private readonly approveEgress?: EgressApproval;
   private readonly profileId: string;
   private c4OverrideHandler: C4OverrideHandler | null = null;
+  private readonly onModelCall?: (call: ModelCallRecord) => void;
 
   constructor(config: LLMRuntimeConfig) {
     this.provider = config.provider
@@ -183,6 +210,7 @@ export class HardenedLLMClient {
       throw new Error('Strict privacy (remote or closed model) needs approveEgress, so the user sees each request before it is sent');
     }
     this.approveEgress = config.approveEgress;
+    this.onModelCall = config.onModelCall;
 
     const profileId = config.profile?.id ?? config.profileId ?? 'qwen3-4b-2507';
     this.profileId = profileId;
@@ -429,6 +457,7 @@ export class HardenedLLMClient {
     const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
     let rawText: string;
+    let ok = false;
     try {
       const resp = await fetch(this.provider.endpoint, {
         method: 'POST',
@@ -448,8 +477,20 @@ export class HardenedLLMClient {
 
       const respJson: any = await resp.json();
       rawText = respJson.choices?.[0]?.message?.content ?? '';
+      ok = true;
     } finally {
       clearTimeout(timeout);
+      // The body was handed to fetch, so it may have left even when the reply failed: report it either way.
+      try {
+        this.onModelCall?.({
+          dest: modelDest(this.provider.endpoint),
+          bytes: Buffer.byteLength(built.body),
+          leavesDevice: this.provider.leavesDevice,
+          provider: this.provider.kind,
+          ...(request.channel ? { channel: request.channel } : {}),
+          ok,
+        });
+      } catch { /* a receipt hook never fails the request */ }
     }
 
     let parsedJson: unknown;
@@ -492,7 +533,7 @@ export class HardenedLLMClient {
  */
 export function llmConfigFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string } = {},
+  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
 ): LLMRuntimeConfig {
   const kind = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() as ProviderKind;
   const thinking = (env.ACL_LLM_THINKING ?? 'off').trim().toLowerCase();
@@ -537,6 +578,7 @@ export function llmConfigFromEnv(
     ...(resolvedHash ? { modelHash: resolvedHash } : {}),
     ...(mode ? { mode } : {}),
     ...(recordDir ? { recordDir } : {}),
+    ...(overrides.onModelCall ? { onModelCall: overrides.onModelCall } : {}),
   };
 }
 
@@ -552,7 +594,7 @@ export function llmConfigFromEnv(
  */
 export function createModelClients(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string } = {},
+  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
 ): { planner: HardenedLLMClient; reader: HardenedLLMClient } {
   const config = llmConfigFromEnv(env, overrides);
   return { planner: new HardenedLLMClient(config), reader: new HardenedLLMClient(config) };
