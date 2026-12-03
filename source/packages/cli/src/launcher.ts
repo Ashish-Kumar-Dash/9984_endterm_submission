@@ -2,8 +2,9 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
-import { dockerEnv } from './detect.ts';
+import { dockerEnv, isWsl } from './detect.ts';
 import { buildUiDist, ensureOllamaServing } from './installers.ts';
+import { describeBlockedPort, ensurePortFree, killProcessTree } from './port-guard.ts';
 import { startSpinner, statusLine } from './ui.ts';
 
 const MIME: Readonly<Record<string, string>> = {
@@ -65,10 +66,23 @@ export async function startStaticUiServer(distDir: string, apiPort = 8787, uiPor
     createReadStream(filePath).pipe(res);
   });
 
-  await new Promise<void>((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
-    server.listen(uiPort, '127.0.0.1', resolveListen);
-  });
+  const listen = () =>
+    new Promise<void>((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(uiPort, '127.0.0.1', resolveListen);
+    });
+
+  try {
+    await listen();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EADDRINUSE') throw err;
+    const freed = await ensurePortFree(uiPort);
+    if (!freed.freed) {
+      if (freed.blockedBy.length > 0) statusLine('warn', describeBlockedPort(uiPort, freed.blockedBy));
+      throw err;
+    }
+    await listen();
+  }
   return server;
 }
 
@@ -93,6 +107,13 @@ export function openUrlInBrowser(url: string): void {
       spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else if (isWsl()) {
+      const hasWslView = spawnSync('which', ['wslview'], { stdio: 'ignore' }).status === 0;
+      if (hasWslView) {
+        spawn('wslview', [url], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      }
     } else {
       spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
@@ -116,6 +137,19 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
 
   const apiPort = Number(process.env.ACL_API_PORT ?? 8787);
   const uiPort = 5173;
+  const egressPort = Number(process.env.ACL_EGRESS_PORT ?? (opts.network === 'anvil' ? 8546 : 8545));
+  const mcpBridgePort = Number(process.env.ACL_MCP_BRIDGE_PORT ?? 8788);
+  const portsToFree = [...new Set([uiPort, apiPort, egressPort, mcpBridgePort])].filter(
+    (p) => Number.isInteger(p) && p >= 1024 && p <= 65535,
+  );
+  for (const port of portsToFree) {
+    const res = await ensurePortFree(port);
+    if (res.killedPids.length > 0) {
+      statusLine('warn', `Freed port ${port} (stopped a leftover Heimdall process, PID ${res.killedPids.join(', ')})`);
+    }
+    if (res.blockedBy.length > 0) statusLine('warn', describeBlockedPort(port, res.blockedBy));
+  }
+
   const children: ChildProcess[] = [];
   let uiServer: Server | null = null;
   let stopping = false;
@@ -124,7 +158,12 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
     if (stopping) return;
     stopping = true;
     for (const c of children) {
-      try { c.kill('SIGTERM'); } catch { /* ignore */ }
+      if (c.pid) {
+        // Our own children: a tree kill on Windows; SIGTERM elsewhere, so Anvil can save its state.
+        killProcessTree(c.pid, process.platform === 'win32');
+      } else {
+        try { c.kill('SIGTERM'); } catch { /* ignore */ }
+      }
     }
     try { uiServer?.close(); } catch { /* ignore */ }
   };
@@ -306,31 +345,4 @@ export async function stopDockerBackground(appRoot: string, dockerBin: string): 
   });
   spin.stop(code === 0 ? '✓ Container mp2-acl stopped.' : '✗ Could not stop container.');
   return code === 0;
-}
-
-export function switchToCleanMain(
-  repoRoot: string,
-  dirty: boolean,
-): { ok: boolean; stashed: boolean; error?: string } {
-  let stashed = false;
-  if (dirty) {
-    const stash = spawnSync('git', ['-C', repoRoot, 'stash', 'push', '-u', '-m', 'heimdall-auto-stash'], {
-      encoding: 'utf8',
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    if (stash.status !== 0) {
-      return { ok: false, stashed: false, error: `${stash.stderr ?? ''}`.trim() || 'git stash failed' };
-    }
-    stashed = true;
-  }
-  const co = spawnSync('git', ['-C', repoRoot, 'checkout', 'main'], {
-    encoding: 'utf8',
-    timeout: 10_000,
-    windowsHide: true,
-  });
-  if (co.status !== 0) {
-    return { ok: false, stashed, error: `${co.stderr ?? ''}`.trim() || 'git checkout main failed' };
-  }
-  return { ok: true, stashed };
 }
