@@ -146,7 +146,7 @@ const r8: Rule = (pi) => {
  */
 /**
  * A contact saved from pasted text counts only as the recipient the live grant names: the user confirmed that exact
- * address on the grant's own screen (bug 105). The orchestrator compares the addresses; a grant without one never sets it.
+ * address on the grant's own screen (bug 108). The orchestrator compares the addresses; a grant without one never sets it.
  */
 const trustedForR9 = (pi: PolicyInput, name: string, label: Label) =>
   TRUSTED_FOR_R9.includes(label) ||
