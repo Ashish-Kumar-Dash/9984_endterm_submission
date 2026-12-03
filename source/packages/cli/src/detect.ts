@@ -158,13 +158,36 @@ export function nodeSupported(version: string): boolean {
   return maj >= 25 ? maj < 27 : maj === 24 && min >= 15;
 }
 
+function quoteCmdArg(arg: string): string {
+  if (!/[\s"&|<>^()%!]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+export function resolveSpawn(
+  cmd: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+): { file: string; args: string[]; windowsVerbatimArguments?: boolean } {
+  if (platform !== 'win32') return { file: cmd, args };
+  const isCmdShim = /\.(?:cmd|bat)$/i.test(cmd) || /^(?:pnpm|corepack|npm|npx)$/i.test(cmd);
+  if (!isCmdShim) return { file: cmd, args };
+  const line = [cmd, ...args].map(quoteCmdArg).join(' ');
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
 function runText(cmd: string, args: string[], timeout = 8_000): string | null {
   try {
-    const r = spawnSync(cmd, args, {
+    const spec = resolveSpawn(cmd, args);
+    const r = spawnSync(spec.file, spec.args, {
       encoding: 'utf8',
       timeout,
-      shell: process.platform === 'win32',
+      shell: false,
       windowsHide: true,
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     if (r.status !== 0) return null;
     return `${r.stdout ?? ''}`.trim() || `${r.stderr ?? ''}`.trim() || '';
