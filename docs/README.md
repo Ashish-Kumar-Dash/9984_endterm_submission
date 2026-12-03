@@ -122,7 +122,7 @@ The contacts start with Alice and Bob.
 
 **Things to try:** "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve
 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" · "Send 0.3 ETH to Alice" (over the 0.1 ETH default, so it
-asks) · "explain sending 0.05 ETH to Alice" (explained, not sent) · attach an invoice PDF and write "pay this invoice in
+asks) · "explain sending 0.05 ETH to Alice" (prepared, not sent: signing it needs Sign this request and then a separate "Yes, send it") · attach an invoice PDF and write "pay this invoice in
 ETH" · paste a seed phrase (blocked before the model sees it).
 
 ---
