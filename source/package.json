@@ -43,6 +43,7 @@
     "ablation": "node packages/ablation/scripts/ablation.ts",
     "ablation:exhaustive": "node packages/ablation/scripts/exhaustive.ts",
     "ablation:exhaustive-batch": "node packages/ablation/scripts/exhaustive-batch.ts",
+    "repro": "node packages/ablation/scripts/repro.ts",
     "experiment:linkability": "tsx experiments/linkability/runner.ts",
     "test:helios-live": "tsx scripts/test-helios-live.ts",
     "test:canary": "vitest run packages/egress/test/canary.test.ts",
