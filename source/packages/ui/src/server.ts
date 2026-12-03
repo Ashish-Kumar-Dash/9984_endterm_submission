@@ -35,6 +35,7 @@ import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerif
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
+import { readinessOf, type Readiness, type ReadinessAsset } from './readiness.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -820,6 +821,10 @@ interface Job extends StoppableJob {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** The yes-or-no answer to "can you send…?" (readiness.ts, BUGS #110). A yes offers "Initiate payment" (`/api/initiate`). */
+  readiness?: Readiness;
+  /** "Initiate payment" was pressed for this answer: it starts one fresh request, once. */
+  initiated?: true;
   /** Browser IANA timezone passed from the page when creating/clarifying a reminder. */
   timezone?: string;
   /** Due payment reminder id when this job was launched from "Pay now" on a saved reminder. */
@@ -1050,6 +1055,8 @@ function view(job: Job) {
     hash_question: job.hashQuestion !== undefined,
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
+    /** The yes-or-no answer to "can you send…?"; a yes shows "Initiate payment" (/api/initiate) until it is pressed. */
+    readiness: job.readiness ? { ...job.readiness, initiated: job.initiated === true } : null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
     /** The Retry button: the same rule /api/retry applies. */
     retryable: retryBlock(job) === null,
@@ -1093,6 +1100,8 @@ function startRequest(
     reminderId?: string;
     /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
     keepPending?: boolean;
+    /** "Initiate payment" on a yes to "can you send…?" (BUGS #110). Only `/api/initiate` sets it. */
+    initiated?: boolean;
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -1142,6 +1151,7 @@ function startRequest(
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
       ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
+      ...(opts?.initiated ? { initiated: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
     // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Not once stopped.
@@ -1154,6 +1164,11 @@ function startRequest(
         segments,
         documents,
       };
+    }
+    // "Can you send…?" (BUGS #110): the yes-or-no answer. The request stopped before anything was built; this only reads.
+    if (s.flow.state === 'CLARIFYING' || s.flow.state === 'DENIED') {
+      const answer = await readinessOf(s.resolved, s.verdict, balanceFor);
+      if (answer) job.readiness = answer;
     }
     return s;
   });
@@ -1448,6 +1463,22 @@ async function onConfiguredChain(): Promise<boolean> {
   return backendManager.getStatus().chainId === network.chainId;
 }
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
+
+/**
+ * The account's balance of one token, for the yes-or-no answer to "can you send…?" (readiness.ts): one of the reads
+ * /api/balance makes, through the same client. Null when it cannot be read (no account, wrong chain, RPC down).
+ */
+async function balanceFor(asset: ReadinessAsset): Promise<bigint | null> {
+  if (!account || !(await onConfiguredChain())) return null;
+  const owner = account as Hex;
+  try {
+    return asset.contractAddress
+      ? await client.readContract({ address: asset.contractAddress as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] })
+      : await client.getBalance({ address: owner });
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot.
@@ -2321,6 +2352,27 @@ async function handler(path: string, body: string): Promise<Reply> {
       () => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }),
       { stateOk: () => job.fxQuestion === q && job.submission?.flow.state === 'CLARIFYING' },
     );
+  }
+
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the same words again as a fresh request through the whole
+  // pipeline (resolver, policy, build, verifier), read as the command the button gave. It ends on the confirmation screen:
+  // never signed automatically (pipeline: `initiated` turns R9's automatic signing off). Once per answer.
+  if (path === '/api/initiate') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const o = orchestrator;
+    const open = () => job.readiness?.ready === true && !job.initiated && job.submission?.flow.state === 'CLARIFYING';
+    if (!o || !open()) return conflict;
+    const attachments = attachmentsFor(vault.documents, job.documents);
+    if (!attachments) return notFound;
+    return withAdmission(() => {
+      stopQueues();
+      job.initiated = true;
+      const id = startRequest(o, job.segments, job.documents, attachments, [], false, { initiated: true, skipAutoRedeem: true, ...(job.timezone ? { timezone: job.timezone } : {}) });
+      return { status: 200, body: { request_id: id } };
+    }, { stateOk: open });
   }
 
   if (path === '/api/answer-clarification') {
