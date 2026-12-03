@@ -2,15 +2,134 @@
  * Model Profile Specification (architecture_v2 §5.4, §5.15, §11.9).
  * Defines ModelProfile schema, loader for models/profiles/*.yaml, and builtin presets.
  */
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
+
+export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Normalizes a SHA-256 digest (optional `sha256:` prefix, case-insensitive) to 64 lowercase hex chars.
+ * Throws if the value is not a valid SHA-256 hex digest.
+ */
+export function normalizeSha256(value: string): string {
+  const cleaned = value.trim().replace(/^sha256:/i, '').toLowerCase();
+  if (!SHA256_HEX_RE.test(cleaned)) {
+    throw new Error(`Invalid SHA-256 digest: ${JSON.stringify(value)} (expected 64 hex characters)`);
+  }
+  return cleaned;
+}
+
+export function isSha256Hex(value: string): boolean {
+  const cleaned = value.trim().replace(/^sha256:/i, '').toLowerCase();
+  return SHA256_HEX_RE.test(cleaned);
+}
+
+export class ModelHashMismatchError extends Error {
+  readonly filePath: string;
+  readonly expected: string;
+  readonly actual: string;
+
+  constructor(filePath: string, expected: string, actual: string) {
+    super(`Model file hash mismatch for ${filePath}: expected ${expected}, got ${actual}`);
+    this.name = 'ModelHashMismatchError';
+    this.filePath = filePath;
+    this.expected = expected;
+    this.actual = actual;
+  }
+}
+
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Streams a model file in fixed 4 MiB chunks to compute its SHA-256 hex digest without loading the file into RAM.
+ */
+export function hashModelFileSync(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Model file not found: ${resolved} (${msg})`);
+  }
+  if (!stat.isFile()) {
+    throw new Error(`Model path is not a regular file: ${resolved}`);
+  }
+
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  const fd = fs.openSync(resolved, 'r');
+  try {
+    while (true) {
+      const bytesRead = fs.readSync(fd, buf, 0, HASH_CHUNK_BYTES, null);
+      if (bytesRead === 0) break;
+      hash.update(bytesRead === HASH_CHUNK_BYTES ? buf : buf.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Async streaming SHA-256 digest of a model file in 4 MiB chunks.
+ */
+export function hashModelFile(filePath: string): Promise<string> {
+  const resolved = path.resolve(filePath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return Promise.reject(new Error(`Model file not found: ${resolved} (${msg})`));
+  }
+  if (!stat.isFile()) {
+    return Promise.reject(new Error(`Model path is not a regular file: ${resolved}`));
+  }
+
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(resolved, { highWaterMark: HASH_CHUNK_BYTES });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', (err) => reject(err));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+export interface VerifiedModelFile {
+  path: string;
+  sha256: string;
+  verified: boolean;
+}
+
+/**
+ * Computes the SHA-256 of `filePath` and, if `expectedHash` is given, verifies it matches or throws `ModelHashMismatchError`.
+ */
+export function verifyModelFileSync(filePath: string, expectedHash?: string): VerifiedModelFile {
+  const resolved = path.resolve(filePath);
+  const actual = hashModelFileSync(resolved);
+  const trimmed = expectedHash?.trim();
+  if (trimmed) {
+    const expected = normalizeSha256(trimmed);
+    if (actual !== expected) {
+      throw new ModelHashMismatchError(resolved, expected, actual);
+    }
+    return { path: resolved, sha256: actual, verified: true };
+  }
+  return { path: resolved, sha256: actual, verified: false };
+}
 
 export const ModelProfileSchema = z.strictObject({
   id: z.string(),
   name: z.string().optional(),
   gguf_path: z.string(),
-  model_hash: z.string(),
+  model_hash: z
+    .string()
+    .refine(isSha256Hex, { message: 'model_hash must be a 64-character SHA-256 hex digest' })
+    .transform(normalizeSha256)
+    .optional(),
   ctx: z.number().int().positive().default(2048),
   threads: z.number().int().positive().default(4),
   batch: z.number().int().positive().default(512),
@@ -36,7 +155,6 @@ export const BUILTIN_PROFILES: Record<string, ModelProfile> = {
     id: 'qwen3-4b-2507',
     name: 'Qwen3-4B-Instruct-2507 (Q4_K_M)',
     gguf_path: 'models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-    model_hash: 'qwen3-4b-instruct-2507-q4_k_m',
     ctx: 2048,
     threads: 6,
     batch: 512,
@@ -54,7 +172,6 @@ export const BUILTIN_PROFILES: Record<string, ModelProfile> = {
     id: 'qwen3-1.7b',
     name: 'Qwen3-1.7B (Q4_K_M)',
     gguf_path: 'models/Qwen3-1.7B-Q4_K_M.gguf',
-    model_hash: 'qwen3-1.7b-q4_k_m',
     ctx: 2048,
     threads: 4,
     batch: 512,
@@ -179,7 +296,6 @@ export function loadModelProfile(
   return ModelProfileSchema.parse({
     id,
     gguf_path: `models/${id}.gguf`,
-    model_hash: id,
     ctx: 2048,
     threads: 4,
     batch: 512,
@@ -187,5 +303,48 @@ export function loadModelProfile(
     seed: 42,
     scratchpad: true,
   });
+}
+
+/**
+ * Loads a ModelProfile and binds/verifies its `model_hash` against a GGUF file on disk and/or an expected SHA-256 pin.
+ */
+export function resolveModelProfileWithHash(
+  profileOrId: string | ModelProfile,
+  opts?: { ggufPath?: string; expectedHash?: string; searchBaseDir?: string },
+): { profile: ModelProfile; verified: boolean } {
+  const base = loadModelProfile(profileOrId, opts?.searchBaseDir);
+  const expectedNorm = opts?.expectedHash?.trim() ? normalizeSha256(opts.expectedHash) : undefined;
+
+  if (expectedNorm && base.model_hash && expectedNorm !== base.model_hash) {
+    throw new ModelHashMismatchError(opts?.ggufPath ?? base.gguf_path, expectedNorm, base.model_hash);
+  }
+
+  const pinnedHash = expectedNorm ?? base.model_hash;
+  const ggufPath = opts?.ggufPath?.trim();
+
+  if (ggufPath) {
+    const res = verifyModelFileSync(ggufPath, pinnedHash);
+    return {
+      profile: { ...base, gguf_path: res.path, model_hash: res.sha256 },
+      verified: res.verified,
+    };
+  }
+
+  if (pinnedHash) {
+    const candidatePath = path.resolve(opts?.searchBaseDir ?? process.cwd(), base.gguf_path);
+    if (fs.existsSync(candidatePath)) {
+      const res = verifyModelFileSync(candidatePath, pinnedHash);
+      return {
+        profile: { ...base, gguf_path: res.path, model_hash: res.sha256 },
+        verified: true,
+      };
+    }
+    if (expectedNorm) {
+      throw new Error('Model SHA-256 pin is set, but no model file was found to verify it (set ACL_LLAMA_MODEL)');
+    }
+    return { profile: base, verified: false };
+  }
+
+  return { profile: base, verified: false };
 }
 
