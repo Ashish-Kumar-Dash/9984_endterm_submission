@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where the v2.1 design (removed; in git history)
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
@@ -485,7 +485,7 @@ role resolved; else `NONE_FOUND`. With `NO_TEXT_LAYER`, nothing resolves (the vi
 **Fallback:** `extractFromDocument()` (`src/index.ts`) runs this with no model at all; attackgen and the developer TUI
 call it. In the app the reader reaches the same `decide()` without labels when it has no model or the model fails
 (§6.4). Two earlier limits
-are closed in code: with near-duplicate contact names ("shivam" and "shivam2") only the best-matching contact names the
+are closed in code: with near-duplicate contact names ("morgan" and "morgan2") only the best-matching contact names the
 vendor, so the weaker match no longer blocks a correct invoice (`rules.ts`, P5); and a `P4_EIP681_MISMATCH` records
 which fields the link disagrees about (`rule_fields`), asks about those, and clears once each has been answered
 (`wallet-access-layer/src/accessLayer.ts`).
@@ -1273,7 +1273,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 **Precision and UX:**
 
-8. **Closed: near-duplicate contact names** ("shivam" and "shivam2") no longer block a correct invoice: only the
+8. **Closed: near-duplicate contact names** ("morgan" and "morgan2") no longer block a correct invoice: only the
    best-matching contact names the vendor (`candidates/src/rules.ts`, P5; §5.3).
 9. **R8 clarification questions** (`policy.ts`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
 10. **"First time" means not a contact and not paid before from this account:** the app passes the counterparties of

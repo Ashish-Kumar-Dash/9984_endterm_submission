@@ -135,7 +135,7 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     expect(requestShape('send $amt_1 to $contact_1?', 'TRANSFER_ERC20').reasons).toEqual(['TRAILING_QUESTION']);
   });
 
-  // "Can you send Soham 0.001 ETH?" asks whether the app is ready to send it (BUGS #110): the app answers yes or no from
+  // "Can you send Riley 0.001 ETH?" asks whether the app is ready to send it (BUGS #110): the app answers yes or no from
   // the resolver's and policy's read-only checks, and only the "Initiate payment" button starts the payment.
   it.each([
     'can you send $amt_1 to $contact_1?',
