@@ -22,7 +22,7 @@ export function withName(text: string, name: string): string {
  * goes and the character takes its place. The edit keeps its own provenance: a pasted comma stays pasted, and the word
  * rule (provenance.ts `effectiveMask`) does not spread a trailing pasted comma onto the typed name before it.
  */
-export function dropAutoSpace(prev: string, next: string, at: number, _inputType?: string): string {
+export function dropAutoSpace(prev: string, next: string, at: number): string {
   const addedAfter = prev.length === at + 1 && prev[at] === ' ' && next.length === prev.length + 1 && next.startsWith(prev);
   return addedAfter && JOINS.test(next[at + 1]!) ? `${prev.slice(0, at)}${next[at + 1]}` : next;
 }

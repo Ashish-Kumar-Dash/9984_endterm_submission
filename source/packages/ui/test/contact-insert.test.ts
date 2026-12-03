@@ -24,21 +24,23 @@ describe('dropAutoSpace', () => {
   const at = prev.length - 1;
 
   it('lets punctuation or a space take the place of the space after the name', () => {
-    for (const c of [',', '.', '!', '?', ';', ':', ')', ' ']) expect(dropAutoSpace(prev, `${prev}${c}`, at, 'insertText')).toBe(`pay Alice${c}`);
+    for (const c of [',', '.', '!', '?', ';', ':', ')', ' ']) expect(dropAutoSpace(prev, `${prev}${c}`, at)).toBe(`pay Alice${c}`);
   });
 
   it('keeps the space before a word, and leaves every other edit alone', () => {
-    expect(dropAutoSpace(prev, `${prev}r`, at, 'insertText')).toBe('pay Alice r');
-    expect(dropAutoSpace(prev, 'pay Alice', at, 'insertText')).toBe('pay Alice');
-    expect(dropAutoSpace(prev, `,${prev}`, at, 'insertText')).toBe(`,${prev}`);
-    expect(dropAutoSpace(prev, `${prev},,`, at, 'insertText')).toBe(`${prev},,`);
+    expect(dropAutoSpace(prev, `${prev}r`, at)).toBe('pay Alice r');
+    expect(dropAutoSpace(prev, 'pay Alice', at)).toBe('pay Alice');
+    expect(dropAutoSpace(prev, `,${prev}`, at)).toBe(`,${prev}`);
+    expect(dropAutoSpace(prev, `${prev},,`, at)).toBe(`${prev},,`);
     // The space is no longer where it was (the box changed since): nothing to replace.
-    expect(dropAutoSpace('pay Alice', 'pay Alice,', at, 'insertText')).toBe('pay Alice,');
+    expect(dropAutoSpace('pay Alice', 'pay Alice,', at)).toBe('pay Alice,');
   });
 
-  it('swaps however the character arrives: a key, Enter, a paste, a drop, an IME commit or autocomplete', () => {
-    expect(dropAutoSpace(prev, `${prev}.`, at, 'insertLineBreak')).toBe('pay Alice.');
-    for (const t of ['insertFromPaste', 'insertFromDrop', 'insertCompositionText', 'insertReplacementText', undefined]) expect(dropAutoSpace(prev, `${prev},`, at, t)).toBe('pay Alice,');
+  // It reads only the text before and after, never the input type: a paste, a drop, an IME commit or autocomplete
+  // swaps like a key (the Composer test below pastes one).
+  it('swaps on the text alone, however the character arrived', () => {
+    expect(dropAutoSpace(prev, `${prev}.`, at)).toBe('pay Alice.');
+    expect(dropAutoSpace.length).toBe(3);
   });
 });
 
