@@ -608,6 +608,7 @@ function orchestratorFor(from: string): Orchestrator {
     ...(batchAccount ? { expected_user_code_hash: batchAccount.code_hash } : {}),
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
+    registry_token_symbols: Object.fromEntries(Object.values(network.registryTokens).map((t) => [t.address.toLowerCase(), t.symbol])),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   }, { preferences: () => preferences.enforced() });
   const getTransaction = transactionFor(from);
