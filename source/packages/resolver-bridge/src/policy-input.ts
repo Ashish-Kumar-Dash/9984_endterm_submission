@@ -72,8 +72,6 @@ export interface PolicyContext {
   imperative: boolean;
   /** The message had pasted text left in the user's words (I1 `pasted_inline`): R9 never signs it automatically. */
   pasted_text?: boolean | undefined;
-  /** Every document in the request is a reply the user quoted from this chat: R13 says "message", not "document". */
-  quoted_reply?: boolean | undefined;
   prescheduled: boolean;
   configured_chain_id: number;
   /** One entry per token the user set limits for. A token without an entry gets zero limits, so R4 asks the user to set one. */
@@ -240,7 +238,6 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     act_mode: ctx.act_mode,
     imperative: ctx.imperative,
     ...(ctx.pasted_text ? { pasted_text: true } : {}),
-    ...(ctx.quoted_reply ? { quoted_reply: true } : {}),
     prescheduled: ctx.prescheduled,
     configured_chain_id: ctx.configured_chain_id,
     requested_chain_ids,

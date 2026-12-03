@@ -121,11 +121,6 @@ export const PolicyInput = z.strictObject({
   near_lookalike: z.boolean().optional(),
   /** A document names another network; the user chose to pay on the configured one (warning only). Absent = no. */
   doc_chain_mismatch: z.boolean().optional(),
-  /**
-   * R13 wording only: every document in the request is a reply the user quoted from this chat (the UI's Quote), so the
-   * question says "the quoted message", not "the document". Absent = no.
-   */
-  quoted_reply: z.boolean().optional(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */
   contract_unknown: z.boolean(),
   /** R10: disclosure policy. */

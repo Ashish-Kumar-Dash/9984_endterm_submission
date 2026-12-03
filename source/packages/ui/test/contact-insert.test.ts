@@ -24,33 +24,40 @@ describe('dropAutoSpace', () => {
   const at = prev.length - 1;
 
   it('lets punctuation or a space take the place of the space after the name', () => {
-    for (const c of [',', '.', '!', '?', ';', ':', ')', ' ']) expect(dropAutoSpace(prev, `${prev}${c}`, at)).toBe(`pay Alice${c}`);
+    for (const c of [',', '.', '!', '?', ';', ':', ')', ' ']) expect(dropAutoSpace(prev, `${prev}${c}`, at, 'insertText')).toBe(`pay Alice${c}`);
   });
 
   it('keeps the space before a word, and leaves every other edit alone', () => {
-    expect(dropAutoSpace(prev, `${prev}r`, at)).toBe('pay Alice r');
-    expect(dropAutoSpace(prev, 'pay Alice', at)).toBe('pay Alice');
-    expect(dropAutoSpace(prev, `,${prev}`, at)).toBe(`,${prev}`);
-    expect(dropAutoSpace(prev, `${prev},,`, at)).toBe(`${prev},,`);
+    expect(dropAutoSpace(prev, `${prev}r`, at, 'insertText')).toBe('pay Alice r');
+    expect(dropAutoSpace(prev, 'pay Alice', at, 'insertText')).toBe('pay Alice');
+    expect(dropAutoSpace(prev, `,${prev}`, at, 'insertText')).toBe(`,${prev}`);
+    expect(dropAutoSpace(prev, `${prev},,`, at, 'insertText')).toBe(`${prev},,`);
     // The space is no longer where it was (the box changed since): nothing to replace.
-    expect(dropAutoSpace('pay Alice', 'pay Alice,', at)).toBe('pay Alice,');
+    expect(dropAutoSpace('pay Alice', 'pay Alice,', at, 'insertText')).toBe('pay Alice,');
+  });
+
+  it('swaps only for a typed key or Enter, never for a paste, a drop or an IME commit', () => {
+    expect(dropAutoSpace(prev, `${prev}.`, at, 'insertLineBreak')).toBe('pay Alice.');
+    for (const t of ['insertFromPaste', 'insertFromDrop', 'insertCompositionText', undefined]) expect(dropAutoSpace(prev, `${prev},`, at, t)).toBe(`${prev},`);
   });
 });
 
 describe('Composer with a contact name', () => {
-  const setup = () => {
+  const setup = (insert: { text: string; n: number } | null = { text: 'Alice', n: 1 }) => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    act(() => root.render(createElement(Composer, { disabled: false, onSend: async () => true, insert: { text: 'Alice', n: 1 } })));
+    const render = (i: typeof insert) => act(() => root.render(createElement(Composer, { disabled: false, onSend: async () => true, insert: i })));
+    render(insert);
     const area = host.querySelector('textarea')!;
-    const type = (c: string) => act(() => {
-      area.dispatchEvent(Object.defineProperty(new Event('beforeinput'), 'inputType', { value: 'insertText' }));
+    const edit = (inputType: string) => (c: string) => act(() => {
+      area.dispatchEvent(Object.defineProperty(new Event('beforeinput'), 'inputType', { value: inputType }));
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, `${area.value}${c}`);
       area.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    const key = (k: string) => act(async () => { area.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
     const done = () => { act(() => root.unmount()); host.remove(); };
-    return { area, type, done };
+    return { host, area, render, type: edit('insertText'), paste: edit('insertFromPaste'), key, done };
   };
 
   it('goes on as the next word', () => {
@@ -68,6 +75,29 @@ describe('Composer with a contact name', () => {
     type(' ');
     type(' ');
     expect(area.value).toBe(`${SAMPLE}Alice,  `);
+    done();
+  });
+
+  it('keeps the space for a pasted comma, so only the comma is marked pasted', () => {
+    const { host, area, paste, done } = setup();
+    paste(',');
+    expect(area.value).toBe(`${SAMPLE}Alice ,`);
+    expect([...host.querySelectorAll('mark')].map((m) => m.textContent)).toEqual([',']);
+    done();
+  });
+
+  // Review probe: the space after a name sent earlier must not swallow the space at the end of Tab's sample.
+  it('forgets the space after a name once the message is sent, or Tab fills the box', async () => {
+    const { area, render, type, key, done } = setup(null);
+    type('pay');
+    render({ text: 'Bob Smithsons', n: 1 });
+    expect(area.value).toBe('pay Bob Smithsons ');
+    await key('Enter');
+    expect(area.value).toBe('');
+    await key('Tab');
+    expect(area.value).toBe(SAMPLE);
+    type(',');
+    expect(area.value).toBe(`${SAMPLE},`);
     done();
   });
 });
