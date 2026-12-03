@@ -87,8 +87,8 @@ export const UserSettings = z
   });
 export type UserSettings = z.infer<typeof UserSettings>;
 
-/** Safe defaults: confirm everything, local model only, direct broadcast, no transcripts. */
-export const DEFAULT_PRIVACY: Privacy = { model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'OFF' };
+/** Defaults: confirm everything, local model only, direct broadcast, transcripts kept (encrypted, secrets scrubbed) so a reload keeps the chat. */
+export const DEFAULT_PRIVACY: Privacy = { model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'ON' };
 
 /** What the orchestrator passes to the policy context. */
 export interface PolicySettings {

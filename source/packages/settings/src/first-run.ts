@@ -115,7 +115,7 @@ export async function runFirstRun(io: Prompt, tokens: readonly TokenChoice[]): P
   const model: Privacy['model'] = 'LOCAL_ONLY';
   const tor = await yesNo(io, '   Broadcast transactions through Tor, so the RPC provider does not see your IP address?', false);
   const tor_proxy = tor ? (await io.ask(`   Tor SOCKS proxy [${DEFAULT_TOR_PROXY}]: `)).trim() || DEFAULT_TOR_PROXY : undefined;
-  const keep = await yesNo(io, '   Keep the text of your requests in the encrypted audit log?', false);
+  const keep = await yesNo(io, '   Keep the text of your requests in the encrypted audit log?', true);
 
   const settings = UserSettings.parse({
     version: 'US.v1',
