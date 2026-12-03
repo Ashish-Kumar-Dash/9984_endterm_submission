@@ -1,7 +1,7 @@
 /**
  * QR code images (a payment QR someone sends: "0x…" or an EIP-681 "ethereum:" link). The QR's text becomes one
- * visible block, so the rest of [1b]/[1c] treats it like any other untrusted document: secret scan, unlabelled-payee
- * rule (R13 asks before paying a bare address), EIP-681 checks. Runs inside the sandbox like the other parsers.
+ * visible block, so the rest of [1b]/[1c] treats it like any other untrusted document: secret scan, EIP-681 checks,
+ * explicit confirmation of the untrusted address (R3). Its address counts as the pay-to (candidates rules.ts, P2). Runs inside the sandbox like the other parsers.
  *
  * ponytail: only the QR is read, not other text printed in the image, and only the first QR jsQR finds. A screenshot
  * whose caption disagrees with its QR is not caught; add OCR / multi-QR if such images show up.
