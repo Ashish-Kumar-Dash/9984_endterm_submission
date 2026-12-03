@@ -304,8 +304,9 @@ The 3,110-attack injection campaign is committed and summarised in
 - **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused,
   names follow the rules in the checklist above),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
-- **Privacy receipt** folded under each finished request: every outside party it reached, what each saw (in kind, never
-  the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
+- **Privacy receipt** folded under each finished request: a Who / What it saw / Why table (stacked cards in a narrow
+  column) of every outside party it reached, with its job in plain words, what it saw (in kind, never the value) and why
+  the app asked; rows for the same provider and job are merged, and one line says whether Tor carried it; what stayed on this computer (the local model, a local
   chain, a transaction mined on the local test chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
 - **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
