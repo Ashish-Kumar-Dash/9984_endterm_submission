@@ -34,7 +34,7 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, onStop, attachButton, attachments, insert }: {
+export function Composer({ disabled, onSend, onStop, attachButton, attachments, hasAttachments = false, insert }: {
   disabled: boolean;
   /** Set while a request can still be stopped: the Send button becomes a square Stop button. */
   onStop?: (() => void) | undefined;
@@ -44,6 +44,7 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
   attachments?: ReactNode;
+  hasAttachments?: boolean;
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -60,7 +61,7 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
-  const canSend = !disabled && built.ok;
+  const canSend = !disabled && (built.ok || (hasAttachments && !built.ok && built.reason === 'empty'));
 
   const snapshot = (): Snapshot => {
     const el = area.current;
@@ -135,8 +136,9 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
   };
 
   const submit = async () => {
-    if (!canSend || !built.ok) return;
-    if (await onSend(built.segments)) {
+    if (!canSend) return;
+    const segments = built.ok ? built.segments : [];
+    if (await onSend(segments)) {
       setDraft(EMPTY);
       history.current = NO_HISTORY;
     }
@@ -183,6 +185,7 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 shadow-card transition-colors focus-within:border-ink-3">
+      {attachments}
       <div className="flex items-end gap-2">
         {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
@@ -208,7 +211,7 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder={`e.g. ${SAMPLE}0x…`}
+            placeholder={hasAttachments ? 'Add a message, or press Send to use the attached document…' : `e.g. ${SAMPLE}0x…`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
@@ -228,7 +231,6 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
           Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation.
         </p>
       )}
-      {attachments}
       {!built.ok && built.reason !== 'empty' && <p role="alert" className="px-2 pb-1 text-xs text-bad">{built.message}</p>}
     </form>
   );
