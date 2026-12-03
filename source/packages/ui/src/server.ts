@@ -354,8 +354,8 @@ if (llm) {
  * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
  *
  * Privacy is unchanged: redaction runs at write time (`redactSecrets`: phrases, xprv, keystores, encoded secrets and the
- * keys of the user's own accounts, while tx hashes and digests stay readable), and transcripts stay OFF by default, so
- * the log holds an HMAC of the request text rather than the text itself.
+ * keys of the user's own accounts, while tx hashes and digests stay readable). Transcripts are ON by default (D-044), so
+ * the log keeps the request text inside the encrypted file; with them OFF it holds only an HMAC of the text.
  */
 const AUDIT_DB = auditDbPath();
 mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
