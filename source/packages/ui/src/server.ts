@@ -1233,7 +1233,7 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 }
 
 const Submit = z.strictObject({
-  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
+  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
   /** Browser IANA timezone used by the deterministic reminder schedule parser. */
@@ -2025,7 +2025,8 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/submit') {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
-    if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
+    const hasDocs = (input?.documents?.length ?? 0) > 0;
+    if (!input || (!text.trim() && !hasDocs) || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
     const o = orchestrator;
     if (!o) return conflict;
