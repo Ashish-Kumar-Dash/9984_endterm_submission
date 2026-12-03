@@ -199,6 +199,23 @@ function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: 
   return { ...intake, text, handles: intake.handles.filter((h) => !quotes.has(h.id)), flags: intake.flags.filter((f) => f !== 'PASTE_QUARANTINED') };
 }
 
+/** Slot kinds whose value the I2 schema holds to a fixed pattern ($contact_1, $doc_1.PAYEE, ETH): no room for words. */
+const STRICT_SLOT_KINDS: ReadonlySet<string> = new Set(['handle', 'doc_role', 'symbol']);
+
+/**
+ * The planner's slots for `intent.proposed`. Any other string in them (an amount literal, chain, expiry, limit) can hold
+ * the user's own words, so a secret no detector reads (failure_analysis #8) was kept with transcripts off. Each one goes
+ * under `text`, which the audit store keeps only with transcripts on (RAW_TEXT_KEYS), like the request text.
+ */
+function slotsForAudit(v: unknown): unknown {
+  if (typeof v === 'string') return { text: v };
+  if (Array.isArray(v)) return v.map(slotsForAudit);
+  if (!v || typeof v !== 'object') return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o.kind === 'string' && STRICT_SLOT_KINDS.has(o.kind)) return o;
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, k === 'kind' ? x : slotsForAudit(x)]));
+}
+
 function questionWithUnits(intake: SanitizedIntake): string {
   const unit = new Map(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.unit ? [[h.id, h.unit] as const] : [])));
   return intake.text.replace(/\$amt_\d+/g, (id) => (unit.has(id) ? `${id} ${unit.get(id)}` : id));
@@ -614,7 +631,7 @@ export class Orchestrator {
         ...(input.initiated ? { initiated: true } : {}),
       });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
-    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: slotsForAudit(intent.slots), ambiguity_flags: intent.ambiguity_flags });
     // The backup route for a help question ("how do I…?"): it only replaces a plan that asked, did nothing, or only
     // explains (mode EXPLAIN never signs) something other than a transaction or a signature, so it never overrides an action.
     const placed = intent.mode === 'EXPLAIN' ? ['EXPLAIN_TX', 'EXPLAIN_SIGNATURE', 'NONE'].includes(intent.action) : intent.mode !== 'CLARIFY' && intent.action !== 'NONE';

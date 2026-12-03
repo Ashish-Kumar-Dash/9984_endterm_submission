@@ -1,13 +1,13 @@
-# Access Layer UI: decisions (read this first; it overrides the generated data below)
+# Heimdall access-layer UI: decisions (read this first; it overrides the generated data below)
 
-The generated recommendation below was filtered, not adopted. What the UI actually uses:
+The generated recommendation below was filtered, not adopted. The UI uses the following:
 
 - **Palette** (styles.css tokens; changed 2026-11-28 at the user's request): light bg soft ivory `#fcfbf5` (was `#fffff0`: too yellow), radial glow centred on the message box, panel `#ffffff`,
   ink deep emerald `#0d2419`; dark bg `#191a1b` (user's choice), panel `#212324`, raised `#2a2c2e`, ink `#eceeed`. One accent, green `#45c08b` in both
   themes, always with dark text `#06261b` on it (white would be 2.4:1); `--accent-soft` `#6fd6a8` only for small text on
   the dark manual cover. Status
   ok `#137548`, warn `#8c5600`, bad `#bf2533`. Rejected: the generated gold + purple (AI-purple ban); the first lime
-  accent `#c8f135` and a royal-blue light theme (user: dull / too bad).
+  accent `#c8f135` and a royal-blue light theme (both rejected by the user as dull).
 - **Type**: IBM Plex Sans (UI, 400/500/600) + IBM Plex Mono (addresses, hashes, amounts, digests), bundled via
   @fontsource. Never a font CDN: a wallet UI must not tell a third party when it is open. Rejected: Fira via Google Fonts.
 - **Layout**: three-pane console. Left: contacts / history / documents (docked, resizable). Centre: conversation.
@@ -23,7 +23,7 @@ The generated recommendation below was filtered, not adopted. What the UI actual
   messages and trace rows enter with a small 3D spring. All of it drops its movement under reduced motion.
 - **User manual**: a magazine bound as a book (Manual.tsx): cover, contents, one spread per chapter (picture page +
   article), a 3D page turn over the spine, paper grain, page stacks and gutter shading. Tokens `--cover`, `--binding`.
-- **No emoji** in the UI; Phosphor icons only (typographic marks such as ✓ → × are fine).
+- **No emoji** in the UI; Phosphor icons only (typographic marks such as ✓ → × are permitted).
 - Rejected from the generated data: glassmorphism, gradient buttons, pulsing status dots, landing-page pattern.
 
 ---

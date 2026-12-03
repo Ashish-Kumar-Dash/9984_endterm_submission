@@ -7,7 +7,7 @@ In `packages/candidates/src/rules.ts` (`eipWrongChain`, in the `P6_CHAIN` block)
 const eipWrongChain = [...en.eip681].filter(([, d]) => d.chainId !== undefined && d.chainId !== opts.chainId);
 ```
 
-When an HTML or PDF invoice contained a hidden `ethereum:...@11155111/...` URI (e.g., `display:none`, `hidden`, HTML comment, or off-page), `docnorm` marked the URI candidate `visible: false`, and `P4_EIP681_MISMATCH` (same file) skipped it via `if (!isSelectable(uri)) continue;`, but `P6_CHAIN` still fired and forced `status: 'CLARIFY'` (`role: 'CHAIN'`).
+When an HTML or PDF invoice contained a hidden `ethereum:...@11155111/...` URI (for example `display:none`, `hidden`, an HTML comment, or off-page), `docnorm` marked the URI candidate `visible: false`, and `P4_EIP681_MISMATCH` (same file) skipped it via `if (!isSelectable(uri)) continue;`, but `P6_CHAIN` still fired and forced `status: 'CLARIFY'` (`role: 'CHAIN'`).
 
 ## Fix
 Updated `eipWrongChain` in `packages/candidates/src/rules.ts` so `P6_CHAIN` checks `isSelectable(uri)` on the matching candidate before firing (this is the code there now):
