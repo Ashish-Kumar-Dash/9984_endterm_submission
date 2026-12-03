@@ -39,6 +39,8 @@ const RECIP_ITEM = /^([^\s,;?]+)$/;
 const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
 
 function parseParallelParts(trimmed: string, leadVerb: string): Array<{ verb: string; amount: string; token: string | null; recipient: string }> | null {
+  // Two lists pair up only when the user says so: "send 1 and 2 ETH to alice and bob" could mean both to each.
+  if (!/\s+respectively$/i.test(trimmed)) return null;
   const body = trimmed.slice(leadVerb.length).replace(/\s+respectively$/i, '').trim();
   const toSplit = body.split(/\s+to\s+/i);
   if (toSplit.length !== 2) return null;

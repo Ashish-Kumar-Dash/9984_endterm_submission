@@ -209,6 +209,14 @@ describe('batch binding: parallel lists (respectively)', () => {
     expect(batchBindingProblem(payeeFirst, H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2'), pay('$contact_3', '$amt_3')])).toBeNull();
   });
 
+  it('does not pair two lists the words do not put in order', () => {
+    const plain = 'pay $amt_1 and $amt_2 to $contact_1 and $contact_2';
+    // Without the words, the one-to-one pairs are not made (main's adjacency rule then makes the resolver ask).
+    expect(textPairs(plain, H).get('0.0002|ETH|$contact_2')).toBeUndefined();
+    expect(textPairs(plain + ' in that order', H).get('0.0002|ETH|$contact_2')).toBe(1);
+    expect(textPairs(plain + ' respectively', H).get('0.0002|ETH|$contact_2')).toBe(1);
+  });
+
   it('refuses swapped or partial pairings in a parallel list', () => {
     const amtFirst = 'pay $amt_1 , $amt_2 and $amt_3 to $contact_1 , $contact_2 and $contact_3 respectively.';
     expect(batchBindingProblem(amtFirst, H, [pay('$contact_2', '$amt_1'), pay('$contact_1', '$amt_2'), pay('$contact_3', '$amt_3')])).toMatch(/does not go with/);
