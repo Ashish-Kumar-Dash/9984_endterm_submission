@@ -12,11 +12,15 @@
     "@acl/interfaces": "workspace:*",
     "@acl/sanitizer": "workspace:*",
     "@noble/hashes": "^2.4.0",
+    "jpeg-js": "^0.4.4",
     "jsdom": "^31.0.0",
-    "pdfjs-dist": "^6.5.438"
+    "jsqr": "^1.4.0",
+    "pdfjs-dist": "^6.5.438",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "@scure/bip39": "^2.4.0",
-    "@types/jsdom": "^30.0.0"
+    "@types/jsdom": "^30.0.0",
+    "@types/pngjs": "^6.0.5"
   }
 }

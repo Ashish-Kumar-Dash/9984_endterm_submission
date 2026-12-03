@@ -21,6 +21,12 @@
  */
 import { requestShape } from '@acl/wallet-access-layer';
 
+export interface BatchProposal {
+  source: 'chat';
+  steps: QueueStep[];
+  timezone?: string;
+}
+
 export interface QueueStep {
   /** The single payment, as it is submitted: "send 3 USDC to bob". Only words the user typed, plus the verb. */
   text: string;
@@ -64,7 +70,7 @@ function parseParallelParts(trimmed: string, leadVerb: string): Array<{ verb: st
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
 export function splitTransfers(text: string): QueueStep[] | null {
-  const trimmed = text.trim().replace(/[.!]+$/, '');
+  const trimmed = text.trim().replace(/[.!]+$/, '').trim();
   const lead = VERB.exec(trimmed);
   if (!lead) return null;
   if (!requestShape(text).imperative) return null;

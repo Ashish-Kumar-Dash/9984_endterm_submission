@@ -21,9 +21,20 @@ describe('Trace hooks', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     act(() => root.render(createElement(Trace, { turn: null })));
-    act(() => root.render(createElement(Trace, { turn })));
+    expect(host.textContent).toContain('0 ms');
+    const timedTurn = {
+      ...turn,
+      events: [
+        { seq: 1, event: 'intake', ts: '2026-12-03T10:00:00.000Z', stub: false, data: {}, batch: 0 },
+        { seq: 2, event: 'policy.verdict', ts: '2026-12-03T10:00:28.465Z', stub: false, data: {}, batch: 0 },
+      ],
+    } as unknown as Turn;
+    act(() => root.render(createElement(Trace, { turn: timedTurn })));
     expect(host.textContent).toContain('turn-1'.slice(0, 8));
+    expect(host.textContent).toContain('28465 ms');
     act(() => root.render(createElement(Trace, { turn: null })));
+    expect(host.textContent).toContain('0 ms');
+    expect(host.textContent).not.toContain('28465 ms');
     expect(errors).toEqual([]);
     act(() => root.unmount());
   });
