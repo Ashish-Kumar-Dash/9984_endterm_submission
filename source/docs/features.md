@@ -134,9 +134,14 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Queries, settings and what is out of scope
 
-- [ ] **Check balances, transaction history, or current allowances by chat.** Not by chat. Balances (ETH, USDC, WETH) and
-  today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
-  shown anywhere.
+- [x] **Check balances by chat (D-044).** "What is my USDC balance?", "how much ETH do I have?" or "my balance" is
+  answered from a chain read: the exact ETH and registry-token amounts (USDC, WETH), with no model, no plan and nothing
+  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters, spaces and an
+  apostrophe match, so the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
+  question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
+  reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
+- [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
+  status are in the History panel. Allowances are not shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
   chat and the Contacts panel; a pasted address is saved as untrusted for good. A name starts with an ASCII letter,
   then has only letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`); names match without case,
@@ -285,6 +290,13 @@ The 3,110-attack injection campaign is committed and summarised in
   the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
   chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
+- **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
+  marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
+  server builds it from the running config each time Settings opens (`/api/independence` in `ui/src/server.ts`,
+  `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
+  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
+  a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
+  gateway), and how many session permissions are live (the revoke kit is asked for only then).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a

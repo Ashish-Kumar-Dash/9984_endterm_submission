@@ -1,9 +1,11 @@
-import { ArrowRight, Cpu, GasPump, GearSix, Gauge, Key, Moon, PenNib, Sun, ShieldCheck, SlidersHorizontal, Wallet, Warning, X, type Icon } from '@phosphor-icons/react';
+import { ArrowRight, Cpu, GasPump, GearSix, Gauge, House, Key, Moon, PenNib, Sun, ShieldCheck, SlidersHorizontal, Wallet, Warning, X, type Icon } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
 import { GAS_MODES, type GasMode } from './gas.ts';
 import { MiniChain } from './Loader.tsx';
+import { IndependenceList } from './Independence.tsx';
+import type { IndependenceRow } from './independence.ts';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 import { defaultWallet, setDefaultWallet, wallets } from './wallet.ts';
 
@@ -214,6 +216,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
             ) : (
               <div className="flex flex-col gap-5">
                 {!loaded.saved && <p className="rounded-xl border border-warn/40 bg-warn/5 px-4 py-3 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
+
+                <IndependenceCheck token={token} />
 
                 <DefaultWallet />
 
@@ -682,6 +686,7 @@ function GasSpeed({ gas, onGas }: { gas: GasMode; onGas: (g: GasMode) => void })
 
 /** Every section of the page, in order: its anchor, its icon and the colour of its tile. The rail lists these. */
 const SECTIONS: ReadonlyArray<{ title: string; id: string; icon: Icon; tone: string }> = [
+  { title: 'Independence check', id: 'set-independence', icon: House, tone: 'bg-ok text-white' },
   { title: 'Default wallet', id: 'set-wallet', icon: Wallet, tone: 'bg-accent text-on-accent' },
   { title: 'Gas speed', id: 'set-gas', icon: GasPump, tone: 'bg-warn text-white' },
   { title: 'How transactions are signed', id: 'set-signing', icon: PenNib, tone: 'bg-ink text-bg' },
@@ -691,6 +696,22 @@ const SECTIONS: ReadonlyArray<{ title: string; id: string; icon: Icon; tone: str
   { title: 'Model hardware', id: 'set-model', icon: Cpu, tone: 'bg-ink text-bg' },
   { title: 'Your preferences', id: 'set-preferences', icon: SlidersHorizontal, tone: 'bg-accent text-on-accent' },
 ];
+
+/** What runs on this computer and what does not, read from the running server each time Settings opens. */
+function IndependenceCheck({ token }: { token: string }) {
+  const [rows, setRows] = useState<IndependenceRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    post(token, '/api/independence')
+      .then((r) => (r.status === 200 && Array.isArray(r.body.rows) ? setRows(r.body.rows as IndependenceRow[]) : setFailed(true)))
+      .catch(() => setFailed(true));
+  }, [token]);
+  return (
+    <Section title="Independence check" text="For each part this app needs: whether it runs on this computer, read from the running setup, and how to stop needing what does not.">
+      {rows ? <IndependenceList rows={rows} /> : failed ? <p className="text-sm text-bad">Could not reach the local server.</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}
+    </Section>
+  );
+}
 
 function Section({ title, text, children }: { title: string; text?: string; children: ReactNode }) {
   const meta = SECTIONS.find((m) => m.title === title);
