@@ -1,4 +1,4 @@
-// "Can you send Soham 0.001 ETH?" (BUGS #107): the resolver stops before anything is built and asks only the ability
+// "Can you send Soham 0.001 ETH?" (BUGS #110): the resolver stops before anything is built and asks only the ability
 // question when nothing else is wrong; anything else wrong (balance, missing amount) asks its own question instead.
 // After "Initiate payment" (`initiated`) the same words resolve like the command they now are.
 import { describe, expect, it } from 'vitest';
@@ -28,7 +28,7 @@ async function run(text: string, opts: { balanceWei?: bigint; initiated?: boolea
   });
 }
 
-describe('"can you send…?" is answered, never built (BUGS #107)', () => {
+describe('"can you send…?" is answered, never built (BUGS #110)', () => {
   it('ready: asks only the ability question, nothing else is wrong', async () => {
     const r = await run('Can you send Soham 0.001 ETH?');
     expect(r.status).toBe('HALT_CLARIFY');

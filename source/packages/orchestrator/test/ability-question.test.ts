@@ -1,5 +1,5 @@
 /**
- * "Can you send 0.05 ETH to Alice?" (BUGS #107) must never build, sign or broadcast by itself, even inside a live session
+ * "Can you send 0.05 ETH to Alice?" (BUGS #110) must never build, sign or broadcast by itself, even inside a live session
  * permission that signs the same command automatically. "Initiate payment" (`initiated`) runs the same words through the
  * whole pipeline and ends on the confirmation screen, never signed automatically. Real sanitiser [1a], resolver [5],
  * bridge and policy [6]; only the planner [3] is scripted (it proposes EXECUTE, as a model following its prompt does).
@@ -77,7 +77,7 @@ function rig(grantRecipient: Address | null = null) {
   return { submit, builder };
 }
 
-describe('"can you send…?" (BUGS #107)', () => {
+describe('"can you send…?" (BUGS #110)', () => {
   it('control: the same payment as a command is signed automatically in this setup', async () => {
     const { submit } = rig();
     expect((await submit('Send 0.05 ETH to Alice')).state).toBe('AUTO_REDEEM');
@@ -105,7 +105,7 @@ describe('"can you send…?" (BUGS #107)', () => {
     expect(builder.mock.calls.length).toBeLessThanOrEqual(2); // "maybe" and "explain" may prepare, never sign
   });
 
-  it('a grant made for Alice herself (the bug 105 case): the question to Alice is still never signed automatically', async () => {
+  it('a grant made for Alice herself (the bug 108 case): the question to Alice is still never signed automatically', async () => {
     const { submit, builder } = rig(ALICE);
     expect((await submit('Send 0.05 ETH to Alice')).state).toBe('AUTO_REDEEM'); // control: the command is
     const s = await submit('Can you send 0.05 ETH to Alice?');

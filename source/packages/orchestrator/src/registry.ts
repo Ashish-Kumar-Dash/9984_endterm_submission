@@ -88,7 +88,7 @@ export interface SanitizeInput {
    */
   skip_auto_redeem?: boolean;
   /**
-   * @security The user pressed "Initiate payment" on the yes/no answer to "can you send…?" (BUGS #107): the same words are
+   * @security The user pressed "Initiate payment" on the yes/no answer to "can you send…?" (BUGS #110): the same words are
    * read as the command the button gave. Set only by the trusted UI button handler. Never signed automatically: the
    * request always pauses on the full confirmation screen, as with `skip_auto_redeem`.
    */
