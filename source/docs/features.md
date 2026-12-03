@@ -287,7 +287,9 @@ The 3,110-attack injection campaign is committed and summarised in
 - **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
   characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
   answered from the typed words alone, on both help routes (a bare code, and the backup route when the planner asks);
-  the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`).
+  the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`). A quote
+  is known by the Quote button's own marker on its segment (`quote: true`, `markQuotes`), not by its "> " lines: text
+  typed or pasted from elsewhere that starts with ">" is ordinary pasted text. The marker adds no trust.
 - **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space added next,
   typed or pasted, takes that space's place, and a pasted trailing comma stays pasted without marking the typed name
   pasted (`ui/app/contact-insert.ts`, `effectiveMask` in `ui/app/provenance.ts`).

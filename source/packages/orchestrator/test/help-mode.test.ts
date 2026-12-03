@@ -104,12 +104,21 @@ describe('help mode', () => {
     expect(h.builder).not.toHaveBeenCalled();
   });
 
-  // The UI's Quote: "> " lines from a reply, pasted, then the user's own question below them.
+  // The UI's Quote: "> " lines from a reply, pasted and marked `quote` by the Quote button, then the user's own question.
   const QUOTE = '> Blocked: Lumen Pay is new to you\n';
-  const quoteAnd = (...rest: Array<{ text: string; pasted: boolean }>) => {
-    const segments = [{ text: QUOTE, pasted: true }, ...rest];
+  const quoteAnd = (...rest: Array<{ text: string; pasted: boolean; quote?: true }>) => {
+    const segments = [{ text: QUOTE, pasted: true, quote: true as const }, ...rest];
     return [segments.map((s) => s.text).join(''), { segments }] as const;
   };
+
+  // The marker, not the "> ", makes a quote: the same lines pasted from elsewhere stay ordinary pasted text.
+  it('pasted "> " lines without the Quote marker are not a quote: help sees pasted text and refuses', async () => {
+    const h = setup(() => intent('EXPLAIN', 'NONE'));
+    const segments = [{ text: QUOTE, pasted: true }, { text: 'how do I add a contact?', pasted: false }];
+    const s = await h.submit(segments.map((x) => x.text).join(''), { segments });
+    expect(s.explanation).toMatchObject({ status: 'HELP', answer: null, rejection_reasons: ['PASTED'] });
+    expect(h.helpCalls).toEqual([]);
+  });
 
   it('a quote with a typed question reaches the help model, without the quoted text', async () => {
     const h = setup(() => intent('EXPLAIN', 'NONE'));
