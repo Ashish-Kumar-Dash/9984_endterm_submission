@@ -47,6 +47,7 @@ import {
   type EnsLookupClient,
   type FxQuote,
   type HardenedLLMClient,
+  type ModelProfile,
   type NormalisedDoc,
   type ResolverEnvironment,
   type SimulatedBundle as WalSimulatedBundle,
@@ -196,8 +197,8 @@ export interface RealOptions {
   knownContracts: readonly string[];
   /** Reads the mined transaction for K6. */
   getTransaction: (hash: Hex) => Promise<{ chainId: number; from?: Address | null; to: Address | null; value: bigint; input: Hex; maxFeePerGas?: bigint | null; effectiveGasPrice?: bigint | null } | null>;
-  /** Model profile id, e.g. 'qwen3-4b-2507'. Absent means the access layer's own default. */
-  profile?: string;
+  /** Model profile id or resolved ModelProfile. Absent means the access layer's own default. */
+  profile?: string | ModelProfile;
   /**
    * The model behind the planner [3] (`createModelClients()` in an app). Absent means no model: every request ends in
    * a clarifying question, which is safe but does nothing.
@@ -310,6 +311,7 @@ export function createReal(opts: RealOptions): Components {
       ...(opts.readerClient ? { readerClient: opts.readerClient } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
       ...(ctx.confirm_fx_conversion ? { confirmFxConversion: true } : {}),
+      ...(ctx.initiated ? { initiated: true } : {}),
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
       onIntentCompiled: (intent) => { proposed = structuredClone(intent); },

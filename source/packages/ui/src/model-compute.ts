@@ -43,6 +43,8 @@ const Running = z.object({
   pid: z.number().int().positive(),
   started_at: z.string(),
   note: z.string().nullable(),
+  model_hash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  model_path: z.string().optional(),
 }).strict();
 export type Running = z.infer<typeof Running>;
 

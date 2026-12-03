@@ -1,8 +1,8 @@
 /** The parts of App's Turn this file reads (App.tsx is JSX, which the root typecheck does not compile). */
-type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean; retryable?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
+type Savable = { id: string; segments: unknown[]; documents?: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean; retryable?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean; typed?: boolean };
 
 /** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
-const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
+const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED', 'STOPPED']);
 
 /**
  * The conversation, kept in this browser per chain and account so a reload or a server restart does not lose it.
@@ -42,13 +42,31 @@ export function toSaved<T extends Savable>(turns: readonly T[], keepText = false
     return {
       ...(rest as T),
       segments: keepThis ? t.segments : [],
-      ...(keepThis ? {} : { hashAnswer: undefined }),
+      ...(keepThis ? {} : { documents: undefined, hashAnswer: undefined }),
       running: false,
       error: ended ? t.error : t.staleWallet ? INTERRUPTED : t.error ?? INTERRUPTED,
       // Retry needs this server's job too (a restart, or an earlier session, has none): never offered on a restored turn.
       view: t.view && { ...t.view, retryable: false, ...(ended ? {} : { pending: null, sign_request: null, hash_question: false }) },
     };
   });
+}
+
+/**
+ * The messages Up and Down bring back in the composer, oldest first: only what the user sent from the composer
+ * (`typed`), never an app-made turn. Same limits as saving: nothing the sanitiser blocked or redacted, no unanswered or
+ * refused transaction-hash question, and nothing before a message that completed a secret across turns. With
+ * transcripts off, restored turns carry no text, so only this page's messages come back. Repeats in a row count once.
+ */
+export function recallable(turns: readonly Savable[]): string[] {
+  const out: string[] = [];
+  for (const t of turns) {
+    if (t.view?.cross_turn_secret) out.length = 0;
+    if (!t.typed || t.view?.blocked || t.view?.redacted || t.view?.cross_turn_secret || t.view?.state === 'BLOCKED_SECRET') continue;
+    if (t.view?.hash_question ? t.hashAnswer !== 'yes' : t.hashAnswer === 'no') continue;
+    const text = (t.segments as Array<{ text?: unknown }>).map((s) => (typeof s.text === 'string' ? s.text : '')).join('');
+    if (text && text !== out.at(-1)) out.push(text);
+  }
+  return out;
 }
 
 export function loadTurns<T extends Savable>(chainId: number, from: string): T[] {

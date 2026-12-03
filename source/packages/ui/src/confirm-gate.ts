@@ -39,9 +39,10 @@ export type ConfirmRefusal =
  */
 export function confirmGate(pending: PendingForConfirm, input: ConfirmInput, opts: { askTwice?: boolean } = {}): ConfirmRefusal | null {
   if (input.digest.toLowerCase() !== pending.digest.toLowerCase()) return { status: 409, error: 'DIGEST_MISMATCH' };
-  // The page shows the box when a value on the screen came from content the user did not type (Chat.tsx `taint`).
+  // The same condition as the page's box (Chat.tsx `taint`): every explicit confirmation, also one for typed values (an
+  // unknown spender typed back, a near look-alike, bug 104), except one raised only by an ask-twice preference.
   const rm = pending.render_model;
-  if (rm.confirmation === 'TAINT_EXPLICIT' && rm.fields.some((f) => f.untrusted) && !input.taint_ack) {
+  if (rm.confirmation === 'TAINT_EXPLICIT' && (!opts.askTwice || rm.fields.some((f) => f.untrusted)) && !input.taint_ack) {
     return { status: 428, error: 'TAINT_ACK_REQUIRED' };
   }
   // `words_check` is in the render model the digest binds, so it is the server's copy, not the page's, that asks here.
