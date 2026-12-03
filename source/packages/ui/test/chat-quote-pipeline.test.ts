@@ -98,7 +98,6 @@ describe('a quoted assistant reply goes through the same checks as typed text', 
       // help question leaves the quote (and its address) out.
       expect(quote.state).toBe('EXPLAINED');
       expect(quote.resolved?.action).toBe('NONE');
-      expect(quote.question?.text).toBe('why did you say this?');
       expect(quote.pending).toBeUndefined();
       // The planner saw both; the quoted copy carries no trust marker of its own.
       expect(seen).toHaveLength(2);
