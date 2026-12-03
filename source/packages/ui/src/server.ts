@@ -783,7 +783,7 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
-  /** The yes-or-no answer to "can you send…?" (readiness.ts, BUGS #107). A yes offers "Initiate payment" (`/api/initiate`). */
+  /** The yes-or-no answer to "can you send…?" (readiness.ts, BUGS #110). A yes offers "Initiate payment" (`/api/initiate`). */
   readiness?: Readiness;
   /** "Initiate payment" was pressed for this answer: it starts one fresh request, once. */
   initiated?: true;
@@ -1042,7 +1042,7 @@ function startRequest(
     reminderId?: string;
     /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
     keepPending?: boolean;
-    /** "Initiate payment" on a yes to "can you send…?" (BUGS #107). Only `/api/initiate` sets it. */
+    /** "Initiate payment" on a yes to "can you send…?" (BUGS #110). Only `/api/initiate` sets it. */
     initiated?: boolean;
   },
 ): string {
@@ -1103,7 +1103,7 @@ function startRequest(
         documents,
       };
     }
-    // "Can you send…?" (BUGS #107): the yes-or-no answer. The request stopped before anything was built; this only reads.
+    // "Can you send…?" (BUGS #110): the yes-or-no answer. The request stopped before anything was built; this only reads.
     if (s.flow.state === 'CLARIFYING' || s.flow.state === 'DENIED') {
       const answer = await readinessOf(s.resolved, s.verdict, balanceFor);
       if (answer) job.readiness = answer;
@@ -2291,7 +2291,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     );
   }
 
-  // "Initiate payment" on a yes to "can you send…?" (BUGS #107): the same words again as a fresh request through the whole
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the same words again as a fresh request through the whole
   // pipeline (resolver, policy, build, verifier), read as the command the button gave. It ends on the confirmation screen:
   // never signed automatically (pipeline: `initiated` turns R9's automatic signing off). Once per answer.
   if (path === '/api/initiate') {

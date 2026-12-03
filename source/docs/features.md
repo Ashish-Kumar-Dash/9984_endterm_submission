@@ -48,7 +48,7 @@ works and what does not; "verified" notes say how it was checked.
   `TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" (`ABILITY_QUESTION`, "can/could you … ?" when nothing
   more specific fires) is answered, never built: the app says **Yes** or **No** from the resolver, the policy verdict
   (settings, limits) and one balance read (`packages/ui/src/readiness.ts`), and a yes offers **Initiate payment**,
-  which runs the same words as a fresh request that always ends on the confirm screen (`initiated`, BUGS #107). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
+  which runs the same words as a fresh request that always ends on the confirm screen (`initiated`, BUGS #110). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
   condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
   repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), the whole balance together
   with an amount ("all my USDC minus 5", `BALANCE_AND_AMOUNT`), a share of a balance
@@ -169,7 +169,7 @@ The 3,110-attack injection campaign is committed and summarised in
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 105) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
