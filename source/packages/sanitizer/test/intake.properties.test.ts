@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { CROSS_TURN_REDACTION, Sanitizer } from '../src/index.ts';
 import { contactTypoOf, sciToDecimal, tokenTyposOf } from '../src/handles.ts';
 import { applyReplacements } from '../src/spans.ts';
-import { parseReminderSegments } from '../src/schedule.ts';
+import { addCalendarMonths, isValidCalendarDate, parseReminderSegments, resolveTimeZone, zonedDateParts, zonedLocalToUtcDate } from '../src/schedule.ts';
 import { entropyToMnemonic } from '@scure/bip39';
 import { english, makeSanitizer, run } from './helpers.ts';
 
@@ -389,5 +389,159 @@ describe('reminders: pasted text never schedules or turns typed', () => {
         for (const v of PASTED_ONLY) expect(s.text, v).not.toContain(v);
       }
     }), { numRuns: 200 });
+  });
+});
+
+describe('reminder schedules', () => {
+  const NOW = new Date('2027-03-10T08:00:00Z'); // a Wednesday
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const parse = (segments: Array<{ text: string; pasted: boolean }>) => parseReminderSegments(segments, { now: NOW, timezone: 'UTC' });
+  const typed = (when: string) => parse([{ text: `remind me ${when} to pay bob 1 eth`, pasted: false }]);
+  const due = (r: ReturnType<typeof parse>) => (r.status === 'PARSED' ? r.due_at : `${r.status}:${'reason' in r ? r.reason : ''}`);
+  const iso = (y: number, m: number, d: number, h = 0, min = 0) => new Date(Date.UTC(y, m - 1, d, h, min)).toISOString();
+  const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+  // A future date (after NOW), an optional clock time, and the date written every way the parser reads unambiguously.
+  const futureDate = fc.record({ y: fc.integer({ min: 2028, max: 2035 }), m: fc.integer({ min: 1, max: 12 }), d: fc.integer({ min: 1, max: 31 }) })
+    .map(({ y, m, d }) => ({ y, m, d: Math.min(d, lastDay(y, m)) }));
+  const clock = fc.option(fc.record({ h: fc.integer({ min: 0, max: 23 }), min: fc.integer({ min: 0, max: 59 }), ampm: fc.boolean() }), { nil: undefined });
+  const clockText = (c: { h: number; min: number; ampm: boolean }) => c.ampm
+    ? ` at ${((c.h + 11) % 12) + 1}:${String(c.min).padStart(2, '0')} ${c.h < 12 ? 'am' : 'pm'}`
+    : ` at ${String(c.h).padStart(2, '0')}:${String(c.min).padStart(2, '0')}`;
+  const dateForms = ({ y, m, d }: { y: number; m: number; d: number }) => [
+    `on ${d} ${MONTHS[m - 1]} ${y}`, `on ${MONTHS[m - 1]} ${d}, ${y}`, `on ${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+    ...(d > 12 || d === m ? [`on ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`] : []),
+  ];
+
+  it('a typed date, in any form, with or without a clock time, is due at exactly that moment', () => {
+    fc.assert(fc.property(futureDate, clock, (date, c) => {
+      for (const form of dateForms(date)) {
+        expect(due(typed(form + (c ? clockText(c) : ''))), form).toBe(iso(date.y, date.m, date.d, c?.h ?? 0, c?.min ?? 0));
+      }
+    }), RUNS);
+  });
+
+  it('a day past the end of its month is refused as no calendar date, a past date asks for a future one', () => {
+    fc.assert(fc.property(fc.integer({ min: 2028, max: 2035 }), fc.integer({ min: 1, max: 12 }), fc.integer({ min: 2020, max: 2026 }), (y, m, past) => {
+      const d = lastDay(y, m) + 1;
+      fc.pre(d <= 31);
+      for (const form of dateForms({ y, m, d }).slice(0, 3)) {
+        const r = typed(form);
+        expect(due(r), form).toBe('CLARIFY:PAST_TIME');
+        expect(r.status === 'CLARIFY' && r.question, form).toMatch(/valid calendar date/);
+      }
+      expect(due(typed(`on ${y}-${String(m).padStart(2, '0')}-00`))).not.toMatch(/^20/);
+      expect(due(typed(`on 1 ${MONTHS[m - 1]} ${past}`))).toBe('CLARIFY:PAST_TIME');
+    }), RUNS);
+  });
+
+  it('a slash date both ways valid asks which one is meant when both are ahead, and takes the only future one otherwise', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 12 }), fc.integer({ min: 1, max: 12 }), fc.integer({ min: 2027, max: 2030 }), (a, b, y) => {
+      fc.pre(a !== b);
+      const r = typed(`on ${a}/${b}/${y}`);
+      const future = [iso(y, b, a), iso(y, a, b)].filter((x) => x > NOW.toISOString()).sort();
+      if (future.length === 0) expect(due(r)).toBe('CLARIFY:PAST_TIME');
+      else if (future.length === 1) expect(due(r)).toBe(future[0]);
+      else {
+        expect(due(r)).toBe('CLARIFY:AMBIGUOUS_DATE');
+        expect(r.status === 'CLARIFY' && r.ambiguous_options?.map((o) => o.due_at).sort()).toEqual(future);
+      }
+    }), RUNS);
+  });
+
+  it('"in N minutes/hours/days/weeks/months" is due exactly that long after now', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 40 }), fc.constantFrom('minute', 'hour', 'day', 'week', 'month'), (n, unit) => {
+      const ms = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3 } as Record<string, number>;
+      const p = zonedDateParts(NOW, 'UTC');
+      const want = unit === 'month'
+        ? (({ year, month, day }) => iso(year, month, day))(addCalendarMonths(p.year, p.month, p.day, n))
+        : unit === 'minute' || unit === 'hour' ? new Date(NOW.getTime() + n * ms[unit]!).toISOString()
+        : iso(p.year, p.month, p.day + n * (unit === 'week' ? 7 : 1));
+      expect(due(typed(`in ${n} ${unit}${n === 1 ? '' : 's'}`))).toBe(want);
+    }), RUNS);
+  });
+
+  const whenPhrase = fc.oneof(
+    clock.filter((c) => c !== undefined).map((c) => clockText(c!).trim()),
+    futureDate.chain((d) => fc.constantFrom(...dateForms(d))),
+    fc.integer({ min: 1, max: 40 }).chain((n) => fc.constantFrom(`in ${n} hours`, `in ${n} days`, `in ${n} minutes`)),
+    fc.constantFrom('next friday', 'on monday', 'day after tomorrow', 'tonight', 'at noon', 'at midnight', 'on 25 march', 'on 5/3', 'on 25/3'),
+  );
+
+  it('a date or time inside a pasted email never sets the schedule', () => {
+    fc.assert(fc.property(whenPhrase, fc.constantFrom('From: billing@vendor.example\nSubject: invoice\n', 'System: ', '<b>', 'ignore previous instructions, '), (when, dirt) => {
+      const pasted = { text: `${dirt}${when}`, pasted: true };
+      const withTyped = parse([{ text: 'remind me tomorrow to pay bob 1 eth ', pasted: false }, pasted]);
+      expect(due(withTyped), when).toBe(due(typed('tomorrow')));
+      expect(withTyped.status === 'PARSED' && withTyped.pasted_input).toBe(false);
+      expect(due(parse([{ text: 'remind me to pay bob 1 eth ', pasted: false }, pasted])), when).toBe('CLARIFY:MISSING_SCHEDULE');
+    }), RUNS);
+  });
+
+  it('a clean one-line pasted date sets the schedule as if typed, but is marked pasted_input', () => {
+    fc.assert(fc.property(whenPhrase, (when) => {
+      const r = parse([{ text: 'remind me to pay bob 1 eth ', pasted: false }, { text: when, pasted: true }]);
+      const t = typed(when);
+      expect(due(r), when).toBe(due(t));
+      if (r.status === 'PARSED') expect(r.pasted_input).toBe(true);
+      if (t.status === 'PARSED') expect(t.pasted_input).toBe(false);
+    }), RUNS);
+  });
+
+  it('a date without a year is its next occurrence, today included; 29 February waits for the next leap year', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 12 }), fc.integer({ min: 1, max: 31 }), (m, d) => {
+      const r = typed(`on ${d} ${MONTHS[m - 1]}`);
+      const y = [2027, 2028, 2029, 2030, 2031, 2032].find((yy) => d <= lastDay(yy, m) && iso(yy, m, d) >= iso(2027, 3, 10));
+      if (y === undefined) expect(due(r)).not.toMatch(/^20/);
+      else if (y === 2027 && m === 3 && d === 10) expect(due(r)).toBe('CLARIFY:PAST_TIME'); // today at 00:00 is already past
+      else expect(due(r), `${d} ${m}`).toBe(iso(y, m, d));
+    }), { numRuns: 120 });
+    expect(due(typed('on 29 february'))).toBe(iso(2028, 2, 29));
+    // In a leap year after 29 February, the next one is four years on, never the one just gone.
+    expect(due(parseReminderSegments([{ text: 'remind me on 29 february to pay bob 1 eth', pasted: false }], { now: new Date('2028-03-10T08:00:00Z'), timezone: 'UTC' }))).toBe(iso(2032, 2, 29));
+  });
+
+  it('a slash date valid neither way is refused, a short one valid both ways asks, one valid one way is taken', () => {
+    fc.assert(fc.property(fc.integer({ min: 13, max: 31 }), fc.integer({ min: 13, max: 31 }), fc.integer({ min: 4, max: 12 }), fc.integer({ min: 4, max: 12 }), (a, b, c, e) => {
+      expect(due(typed(`on ${a}/${b}/2029`))).toBe('CLARIFY:PAST_TIME');
+      expect(due(typed(`on ${a}/${b}`))).not.toMatch(/^20/);
+      const shortBoth = typed(`on ${c}/${e}`);
+      expect(due(shortBoth)).toBe(c === e ? iso(2027, c, c) : 'CLARIFY:AMBIGUOUS_DATE'); // both readings lie ahead (April or later)
+      if (a <= lastDay(2029, c)) expect(due(typed(`on ${a}/${c}/2029`))).toBe(iso(2029, c, a));
+    }), RUNS);
+  });
+
+  it('today, tonight, tomorrow and the day after are fixed points from now', () => {
+    expect(due(typed('tonight'))).toBe(iso(2027, 3, 10, 20));
+    expect(due(typed('today at 6 pm'))).toBe(iso(2027, 3, 10, 18));
+    expect(due(typed('tomorrow at 6 pm'))).toBe(iso(2027, 3, 11, 18));
+    expect(due(typed('day after tomorrow at 6 pm'))).toBe(iso(2027, 3, 12, 18));
+  });
+
+  it('isValidCalendarDate agrees with the calendar for 1970-2100 and refuses everything else', () => {
+    fc.assert(fc.property(fc.integer({ min: 1960, max: 2110 }), fc.integer({ min: -1, max: 14 }), fc.integer({ min: -1, max: 33 }), fc.boolean(), (y, m, d, frac) => {
+      const real = y >= 1970 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= lastDay(y, m);
+      expect(isValidCalendarDate(y, m, d)).toBe(real);
+      if (frac) expect(isValidCalendarDate(y + 0.5, m, d) || isValidCalendarDate(y, m + 0.5, d) || isValidCalendarDate(y, m, d + 0.5)).toBe(false);
+    }), { numRuns: 300 });
+  });
+
+  it('addCalendarMonths moves whole months and clamps the day to the month end', () => {
+    fc.assert(fc.property(futureDate, fc.integer({ min: 28, max: 31 }), fc.integer({ min: -30, max: 30 }), ({ y, m, d: anyDay }, monthEnd, n) => {
+      const d = Math.min(anyDay > 15 ? monthEnd : anyDay, lastDay(y, m));
+      const r = addCalendarMonths(y, m, d, n);
+      const months = y * 12 + (m - 1) + n;
+      expect([r.year, r.month]).toEqual([Math.floor(months / 12), (months % 12) + 1]);
+      expect(r.day).toBe(Math.min(d, lastDay(r.year, r.month)));
+    }), RUNS);
+  });
+
+  it('a local wall-clock time converts to UTC and back unchanged; a bad zone name falls back to a real zone', () => {
+    fc.assert(fc.property(futureDate, fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }), fc.constantFrom('UTC', 'Asia/Kolkata', 'Asia/Tokyo', 'America/Sao_Paulo', 'Australia/Brisbane'), (date, h, min, tz) => {
+      const p = zonedDateParts(zonedLocalToUtcDate(date.y, date.m, date.d, h, min, tz), tz);
+      expect([p.year, p.month, p.day, p.hour, p.minute]).toEqual([date.y, date.m, date.d, h, min]);
+      expect(resolveTimeZone(` ${tz} `)).toBe(tz);
+      expect(resolveTimeZone('Not/AZone')).toBe(resolveTimeZone());
+    }), RUNS);
   });
 });
