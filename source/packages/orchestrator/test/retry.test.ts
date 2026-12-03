@@ -61,6 +61,18 @@ describe('retry', () => {
     expect((await orch.retry(again, 'r-blocked-4')).state).toBe('AWAITING_CONFIRM');
   });
 
+  it('keeps the first run\'s question without the quoted reply, under the new request id', async () => {
+    const { orch, settings } = rig();
+    settings.limits = [{ ...LIMIT, hard_cap: parseEther('0.01').toString() }];
+    const first = await send(orch, 'r-quote');
+    expect(first.state).toBe('DENIED');
+    expect(first.question).toBeUndefined();
+    // As withoutQuotes leaves it when the message carried a quote: the typed words, no quoted $doc.
+    first.question = { ...first.intake, text: 'Send 0.05 ETH to Alice', handles: first.intake.handles.filter((x) => x.kind !== 'DOC') };
+    const again = await orch.retry(first, 'r-quote-2');
+    expect(again.question).toEqual({ ...first.question, request_id: 'r-quote-2' });
+  });
+
   it('builds and verifies again after a mined revert, and waits for the user with a fresh digest', async () => {
     const { orch, builder } = rig();
     const s = await send(orch, 'r-reverted');

@@ -176,11 +176,13 @@ const r12: Rule = (pi) => {
   return pi.contract_unknown || badToken ? [fire('R12', 'BLOCK_VIOLATION', 'Unknown contract or token: explain only, no signing.')] : [];
 };
 
+/** What the payee came from, as R13 names it: a reply the user quoted from this chat is a message, not a document. */
+const payeeSource = (pi: PolicyInput) => (pi.quoted_reply ? 'The quoted message' : 'The document');
 const unlabelledPayee = (pi: PolicyInput) =>
   (pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE') && pi.recipient !== null && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_PAYEE_UNLABELLED');
 const r13: Rule = (pi) => [
   ...(pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []),
-  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', 'The document does not say this address is the one to pay.')] : []),
+  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', `${payeeSource(pi)} does not say this address is the one to pay.`)] : []),
 ];
 
 const r14: Rule = (pi) =>
@@ -242,7 +244,7 @@ function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
 
 const TITLE = new Map<string, string>(INVARIANTS.map((i) => [i.id, i.title]));
 
-const UNLABELLED_PAYEE_QUESTION = 'The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay.';
+const unlabelledPayeeQuestion = (pi: PolicyInput) => `${payeeSource(pi)} does not say this address is the one to pay. Check it with the sender, then tell me who to pay.`;
 
 /** Fixed clarification text, in the order the question is chosen. */
 const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
@@ -306,7 +308,7 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
   const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
   const asked = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[0] : undefined;
   const unlabelledOnly = asked === 'R13' && !pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r));
-  const question = asked === 'R8' ? r8Question(pi) : asked === 'R5' ? r5Question(pi) : unlabelledOnly ? UNLABELLED_PAYEE_QUESTION : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
+  const question = asked === 'R8' ? r8Question(pi) : asked === 'R5' ? r5Question(pi) : unlabelledOnly ? unlabelledPayeeQuestion(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
   return {
     version: 'I4.v2',
     request_id: pi.request_id,

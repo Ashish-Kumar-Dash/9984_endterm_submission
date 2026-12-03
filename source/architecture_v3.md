@@ -191,11 +191,12 @@ One flat record per request: `mode`, `action` (plus the never-proposable `DELEGA
 only, with the token named in `limits.token`), `approval`, `permission_change`, `within_delegation_scope`,
 `verifier_passed`, `drift`, `ambiguity_flags`, `conflict_flags`, `reader_rules_fired`, `lookalike_of_known`,
 `recipient_is_contract`, `spender_confirmed`, `lookalike_domain`, `first_time_recipient`, `saved_from_paste`,
-`vendor_name_match`, `lookalike_link`, `doc_chain_mismatch`, `contract_unknown`, `calldata_has_note_or_pii`,
+`vendor_name_match`, `lookalike_link`, `doc_chain_mismatch`, `quoted_reply`, `contract_unknown`, `calldata_has_note_or_pii`,
 `disclosure_beyond_policy`, `user_preferences` (R18: up to 64 `UserPreference` records from settings, each
 `{ id, effect: BLOCK | CONFIRM_TWICE, counterparties, token, above }`). The optional fields (`pasted_text`,
 `recipient_is_contract`, `spender_confirmed`, `saved_from_paste`, `vendor_name_match`, `lookalike_link`,
-`doc_chain_mismatch`, `user_preferences`) mean "no" or "none" when absent. The bridge always sets `delegate` and `target`
+`doc_chain_mismatch`, `quoted_reply`, `user_preferences`) mean "no" or "none" when absent. `quoted_reply` (every document
+in the request is a reply the user quoted from this chat) changes only R13's wording. The bridge always sets `delegate` and `target`
 to null. Fields are named after the rule that reads them (`invariants.ts`, `reads`).
 
 ### 3.7 I4 `PolicyVerdict` (`i4.ts`), producer [6]
@@ -793,7 +794,7 @@ settings store assigned. The clarification question is the first of R13, R7, R5,
 
 | Rule | Question                                                                            |
 | ---- | ----------------------------------------------------------------------------------- |
-| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." |
+| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." ("The quoted message" instead of "The document" when `quoted_reply` is set) |
 | R7   | "A value is different from what you said earlier. Which one should be used?"        |
 | R5   | `r5Question`: for a pasted approval, "This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address."; otherwise "<address> is an unknown spender: it is not on your allowlist. Check the address before you approve it." |
 | R8   | `r8Question`: "Please check …" naming the missing slots and the conflicting fields in fixed words (`R8_PARTS`, `SLOT_PARTS`); "Some details are missing or conflicting. Please provide them." when it can name none |
