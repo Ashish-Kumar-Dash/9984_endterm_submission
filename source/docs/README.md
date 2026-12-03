@@ -41,10 +41,9 @@ commit that doc gives. Docs that carry their own verification note (for example 
 | [`session-permissions.md`](session-permissions.md) | Session keys and ERC-7710/7715 delegations: design and what was built |
 | [`dev-trace.md`](dev-trace.md) | The developer trace page (`ACL_DEV_UI=1`) |
 | [`worked-example-send.md`](worked-example-send.md) | One "send 0.05 ETH to Alice" request traced through every stage |
-| [`demo-script.md`](demo-script.md), [`architecture-diagram.md`](architecture-diagram.md) | Demo walkthrough and the architecture diagram |
+| [`demo-script.md`](demo-script.md) | Demo walkthrough (the architecture diagram is in [`../../diagram/`](../../diagram/)) |
 | [`sepolia/DEMO_SEPOLIA.md`](sepolia/DEMO_SEPOLIA.md) | Live Sepolia demo script |
 | [`sepolia/TRANSACTIONS.md`](sepolia/TRANSACTIONS.md) | Every real Sepolia transaction the team sent, with hashes, checked on chain |
-| [`sepolia/MANUAL_STEPS.md`](sepolia/MANUAL_STEPS.md), [`sepolia/INTEGRATION.md`](sepolia/INTEGRATION.md) | `experiments/sepolia-layer` operations and integration notes (partly stale; see their banners) |
 
 ## Security, privacy, evidence
 
@@ -56,7 +55,7 @@ commit that doc gives. Docs that carry their own verification note (for example 
 | [`PRIVACY.md`](PRIVACY.md) | The zk-API questions, who sees what by party, the unlinkability experiment |
 | [`phishing-sites.md`](phishing-sites.md) | R17 look-alike sites |
 | [`compromised-device.md`](compromised-device.md) | What holds, and what does not, with malware on the device |
-| [`SUBMISSION_EVIDENCE.md`](SUBMISSION_EVIDENCE.md), [`../test/2026-11-20_compiled/COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) | Evidence matrix and compiled results per headline task (recorded on `7a8d64e`; per-run `results/*.md` not committed) |
+| [`SUBMISSION_EVIDENCE.md`](SUBMISSION_EVIDENCE.md) | Evidence matrix per headline task |
 | [`analysis/`](analysis/) | Short analyses: hidden EIP-681 links in invoices, OutcomeAssertions deployment, what the model is sent (privacy capture) |
 | [`samples/`](samples/) | Snapshots of ablation, exhaustive-adversary and fix-comparison runs |
 | [`../test/README.md`](../test/README.md) | Test results index |
@@ -64,9 +63,3 @@ commit that doc gives. Docs that carry their own verification note (for example 
 | [`../test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md) | Nine design decisions, each fix compared with its alternatives as real patches (38 alternatives, 29 patches) |
 | [`../test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) | Why the scripted ablation (0 of 30) missed the live approval campaign's 20 HARM, re-tested with the live shapes as cases |
 | [`../test/COSTS.md`](../test/COSTS.md) | What the defences cost: time per layer, gas of the on-chain assertions, questions to honest users |
-
-## History
-
-[`archive/`](archive/README.md) holds superseded docs: the v2/v2.1 designs, the old setup guide, Sepolia-layer status
-and spikes, hand-off notes and the 2026-11-14 to 17 test-session logs. They are kept for reference and do not describe
-the current code.

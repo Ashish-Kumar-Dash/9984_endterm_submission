@@ -199,7 +199,7 @@ No fix needed. If it comes back, the model output is the place to look, since th
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that do not touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
 
 ## Bugs 22–30: found outside the campaign and fuzzers (2026-11-16 to 17)
-Full story in [`SESSION-2026-11-16-17.md`](../docs/archive/test-sessions/SESSION-2026-11-16-17.md). Each fix PR has a test that fails before the fix.
+Each fix PR has a test that fails before the fix.
 
 - **22 (#85).** The strong adversary joined requests from one IP within 15 minutes, Tor exits included. With 16 exits it chained all 20 users into one cluster (precision 4.9%, ARI 0). It now skips public Tor exits, recovers the sender of each broadcast, and attributes a multi-address request to its one known sender. Result: a provider links 100% of sessions under Tor and role-split, because reads name the account.
 - **23 (#88).** Found on the Z3 proof's first run. R4 now blocks a token that does not fit the action. Not reachable today: the resolver (`CONFLICTING_VALUES`) and the MCP path stop it first.
