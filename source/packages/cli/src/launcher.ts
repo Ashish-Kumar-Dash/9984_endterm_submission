@@ -4,7 +4,7 @@ import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
 import { dockerEnv } from './detect.ts';
 import { buildUiDist, ensureOllamaServing } from './installers.ts';
-import { ensurePortFree, killProcessTree } from './port-guard.ts';
+import { describeBlockedPort, ensurePortFree, killProcessTree } from './port-guard.ts';
 import { startSpinner, statusLine } from './ui.ts';
 
 const MIME: Readonly<Record<string, string>> = {
@@ -76,7 +76,11 @@ export async function startStaticUiServer(distDir: string, apiPort = 8787, uiPor
     await listen();
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== 'EADDRINUSE') throw err;
-    await ensurePortFree(uiPort);
+    const freed = await ensurePortFree(uiPort);
+    if (!freed.freed) {
+      if (freed.blockedBy.length > 0) statusLine('warn', describeBlockedPort(uiPort, freed.blockedBy));
+      throw err;
+    }
     await listen();
   }
   return server;
@@ -134,8 +138,9 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
   for (const port of portsToFree) {
     const res = await ensurePortFree(port);
     if (res.killedPids.length > 0) {
-      statusLine('warn', `Freed port ${port} (stopped PID ${res.killedPids.join(', ')})`);
+      statusLine('warn', `Freed port ${port} (stopped a leftover Heimdall process, PID ${res.killedPids.join(', ')})`);
     }
+    if (res.blockedBy.length > 0) statusLine('warn', describeBlockedPort(port, res.blockedBy));
   }
 
   const children: ChildProcess[] = [];
@@ -147,7 +152,8 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
     stopping = true;
     for (const c of children) {
       if (c.pid) {
-        killProcessTree(c.pid);
+        // Our own children: a tree kill on Windows; SIGTERM elsewhere, so Anvil can save its state.
+        killProcessTree(c.pid, process.platform === 'win32');
       } else {
         try { c.kill('SIGTERM'); } catch { /* ignore */ }
       }
