@@ -181,7 +181,7 @@ const UNSUPPORTED_REQUEST = /\b(?:swap\w*|exchang\w*|trade|trading|bridg\w*|buy|
 const CAPABILITIES_NOTE = 'This app cannot swap, trade, bridge, buy, sell or stake tokens. It can send ETH or a supported token, approve or revoke a spender, explain a transaction, and grant or end a spending permission. Say what you want to send, and to whom.';
 
 /** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
-const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
+const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'BALANCE_AND_AMOUNT', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
 /**
  * Shape questions a reply settles without giving a new amount (a question, a what-if, a later time). The original words
  * stay in the joined message, so without this every answer was asked the same question again for ever: a dead end. The
@@ -758,6 +758,7 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  if (conflictFields.has('batch')) return 'Please say clearly which amount goes to which recipient, for example "0.01 ETH to Alice and 0.02 ETH to Bob".';
   const specific = (Object.keys(CLARIFY_TEXT) as Array<keyof typeof CLARIFY_TEXT>).find((f) => flags.has(f));
   if (specific) return CLARIFY_TEXT[specific];
   if (conflictFields.has('amount')) return CLARIFY_TEXT.AMOUNT_MULTIPLE;
@@ -1119,11 +1120,11 @@ export class DeterministicResolver {
 
     resolvedAsset = resolveAssetForSlot(intent.slots.asset, intent.action);
 
-    // "Pay this invoice": the planner never sees the document, so when the token is the document's (a doc_role), its
-    // pick between TRANSFER_NATIVE and TRANSFER_ERC20 is a guess. Take the transfer kind from the document's token
-    // instead of asking about a conflict the user never made. A token the user named still conflicts below.
+    // "Pay this invoice" (doc_role) or a clarification reply ("eth" / "usdc" after "which token?"): the planner's
+    // pick between TRANSFER_NATIVE and TRANSFER_ERC20 can lag the clarified token. Take the transfer kind from the
+    // resolved token instead of raising a token_action conflict the user never made.
     const isTransferAction = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
-    if (resolvedAsset && isTransferAction && intent.slots.asset?.kind === 'doc_role') {
+    if (resolvedAsset && isTransferAction && (intent.slots.asset?.kind === 'doc_role' || intake.answer !== undefined)) {
       const kind = resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
       if (kind !== intent.action) intent = { ...intent, action: kind };
     }
