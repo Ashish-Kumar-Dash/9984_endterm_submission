@@ -1,6 +1,6 @@
 # Sepolia Layer: Consolidated Manual Operations Checklist
 
-> **Historical checklist, partly stale (audited 2026-11-20, checked against the code 2026-11-24).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default). The steps below prepare the `experiments/sepolia-layer` spikes; the repo holds no record that MS-013 to MS-015 (the live smoke run and the two rehearsals) were carried out, and the session-permission flow has not been run against a real MetaMask on Sepolia (README, known limits).
+> **Historical checklist, partly stale (audited 2026-11-20, checked against the code 2026-11-24).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#run-on-sepolia-the-default). The steps below prepare the `experiments/sepolia-layer` spikes; the repo holds no record that MS-013 to MS-015 (the live smoke run and the two rehearsals) were carried out, and the session-permission flow has not been run against a real MetaMask on Sepolia (README, known limits).
 
 This document consolidates all manual human operations required for the Sepolia testnet layer into a single, strictly ordered checklist with explicit dependency tracking. Following `architecture_v3.md`, autonomous agents are strictly forbidden from handling raw private keys, broadcasting live transactions, or signing public network payloads.
 
@@ -129,12 +129,12 @@ flowchart TD
 
 - **ID**: `MS-004`
 - **Depends on**: `MS-001`
-- **why**: In accordance with architecture §9.1 (I-E10) and §10.2, default consumer wallet settings leak transaction simulation metadata, IP addresses, and browsing activity to remote RPCs and analytics vendors. Hardening these settings isolates wallet communication to our local checking listener.
+- **why**: In accordance with architecture §9.1 (I-E10) and §10.2, default consumer wallet settings leak transaction simulation metadata, IP addresses, and browsing activity to remote RPCs and analytics vendors. Hardening these settings confines wallet communication to the local checking listener.
 - **exact commands**:
   ```text
   1. Open a clean browser profile (Chrome or Firefox).
   2. Install the official MetaMask extension (v12.x+) from https://metamask.io/download/.
-  3. Pin MetaMask to your browser toolbar for instant access.
+  3. Pin MetaMask to the browser toolbar.
   4. Import the Demo User throwaway account generated in MS-001.
   5. Open MetaMask Settings and apply the following hardening configuration:
      a. Settings -> Advanced:
@@ -314,7 +314,7 @@ flowchart TD
 
 - **ID**: `MS-010`
 - **Depends on**: `MS-004`
-- **why**: Helios verifies RPC responses against Ethereum consensus without requiring a full node. Running Helios on internal port 8546 behind our hardened checking listener (port 8545) enforces DNS-rebinding protection and blocks unauthorized origins. Pointing MetaMask at `http://127.0.0.1:8545` ensures every RPC query is verified and hardened.
+- **why**: Helios verifies RPC responses against Ethereum consensus without requiring a full node. Running Helios on internal port 8546 behind the hardened checking listener (port 8545) enforces DNS-rebinding protection and blocks unauthorized origins. Pointing MetaMask at `http://127.0.0.1:8545` ensures every RPC query is verified and hardened.
 - **As built (the app, not this spike)**: `pnpm app:sepolia` needs none of the commands below. Where a `helios` binary is on PATH or in `~/.helios/bin` (there is no Windows build), `RpcBackendManager` starts it itself on `127.0.0.1:8546` and fetches the checkpoint; otherwise the gateway runs on public providers, cross-checked. The app reads neither `SEPOLIA_CONSENSUS_RPC_URL` nor `SEPOLIA_CHECKPOINT`; only `experiments/sepolia-layer/src/helios.ts` does. In the app, `SEPOLIA_RPC_URL` means your own node, and a URL on one of the built-in public providers (such as the publicnode one below) is ignored (`resolveOwnNode` in `packages/ui/src/ports.ts`). Helios's own port has no guard in front of it (`docs/compromised-device.md`).
 - **exact commands**:
   ```bash
@@ -359,7 +359,7 @@ flowchart TD
   ```
 - **expected output**:
   (This spike tool sends the old method name `wallet_grantPermissions`; the app itself uses `wallet_requestExecutionPermissions`, and MetaMask refuses ERC-7710 typed data for its own accounts, so there is no typed-data fallback: `docs/INTERFACE_CHANGES.md`.) Browser displays diagnostic JSON output indicating whether `wallet_grantPermissions` succeeded or failed with error `-32601` (Method Not Found), recommending the ERC-7710 fallback builder.
-- **what to paste back**: The diagnostic JSON output and your explicit fallback decision: `Decision: Proceed with ERC-7710 EIP-712 Fallback Builder`.
+- **what to paste back**: The diagnostic JSON output and the explicit fallback decision: `Decision: Proceed with ERC-7710 EIP-712 Fallback Builder`.
 - **which file it unlocks**: `packages/builder/src/permission.ts` (the old `delegation.ts` is removed), `docs/archive/sepolia/spikes/erc7715.md`, and unlocks `MS-012`, `MS-013`.
 
 ---
@@ -420,7 +420,7 @@ flowchart TD
   # 3. Record elapsed time per step and total demo duration.
   ```
 - **expected output**:
-  All steps execute smoothly without errors; total demo time strictly under 10 minutes.
+  All steps complete without errors; total demo time under 10 minutes.
 - **what to paste back**: Benchmark table of step timings and confirmation of successful completion.
 - **which file it unlocks**: Unlocks `MS-015`.
 
@@ -439,6 +439,6 @@ flowchart TD
   # 4. Export video to demo_sepolia.webm / .mp4
   ```
 - **expected output**:
-  High-definition recording showcasing full end-to-end execution, clear security boundaries, and zero secret leakage.
+  A high-definition recording of the full end-to-end run that shows the security boundaries and no secret leakage.
 - **what to paste back**: Confirmation that the final demo video deliverable is recorded and matches the script in `docs/sepolia/DEMO_SEPOLIA.md`.
 - **which file it unlocks**: Milestone complete; submission artifact deliverable ready.
