@@ -26,8 +26,8 @@ describe('R15 near tier', () => {
   it('a near look-alike needs the explicit confirmation, shows a warning, and is never automatic', () => {
     const v = evaluatePolicy({ ...BASE, near_lookalike: true });
     expect(v.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
-    // R3, not R15: the I4 schema allows R15 only BLOCK_VIOLATION (bug 103, source/docs/INTERFACE_CHANGES.md).
-    expect(v.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R3', status: 'REQUIRE_EXPLICIT_TAINT_CONFIRM', detail: 'Resembles a known address at both ends: check every character.' }));
+    // R15, which I4 now lets ask for the explicit confirmation (bug 103, source/docs/INTERFACE_CHANGES.md).
+    expect(v.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R15', status: 'REQUIRE_EXPLICIT_TAINT_CONFIRM', detail: 'Resembles a known address at both ends: check every character.' }));
     expect(v.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R9', status: 'REQUIRE_CONFIRM' }));
     expect(v.warnings).toContain('NEAR_LOOKALIKE');
   });
