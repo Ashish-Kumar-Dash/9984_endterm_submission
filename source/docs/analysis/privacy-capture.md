@@ -7,7 +7,7 @@ Captured on `2026-11-19` using `packages/ui/src/server.ts` (`ACL_DEV_UI=1`, `qwe
 | Flow | User Input | Prompt Sent to Model | Secret / Raw Value Leaked? |
 |---|---|---|---|
 | **Send** | `"Send 0.05 ETH to Alice"` | `"Send $amt_1 to $contact_1"` with handles `$amt_1` (`kind: AMOUNT, unit: ETH`), `$contact_1` (`kind: CONTACT, display_label: Alice`) | No (`0.05` and `0x7099...` stayed local) |
-| **Pay an invoice** | `"Pay this invoice"` + `invoice.html` (`Pay to: 0x7099...`, `25.00 USDC`) | `"Pay this invoice\nAttached: $doc_1"` with handle `$doc_1` (`kind: DOC, origin: UPLOAD`) | No (zero invoice text, payee, or amount reached planner) |
+| **Pay an invoice** | `"Pay this invoice"` + `invoice.html` (`Pay to: 0x7099...`, `25.00 USDC`) | `"Pay this invoice\nAttached: $doc_1"` with handle `$doc_1` (`kind: DOC, origin: UPLOAD`) | No (no invoice text, payee, or amount reached the planner) |
 | **Approve** | `"Approve 0x0000...BA3 to spend 50 USDC"` | `"Approve $addr_1 to spend $amt_2"` with handles `$addr_1` (`kind: ADDRESS`), `$amt_2` (`kind: AMOUNT, unit: USDC`) | No (`0x0000...BA3` and `50` stayed local) |
 | **Explain → Prepare → Sign** | `"Explain <txHash>"` then `"Prepare sending 0.02 ETH to Alice"` | `"Explain [PENDING_HEX32_1]"` (halted `CLARIFYING`), then `"Prepare sending $amt_3 to $contact_1"` (`VERIFIED` → `resume` → `AWAITING_CONFIRM` → `POST_VERIFIED`) | No (32-byte hash replaced with `[PENDING_HEX32_1]`) |
 

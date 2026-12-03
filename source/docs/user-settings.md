@@ -71,8 +71,8 @@ to set a limit in settings.
 `daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
 Approvals count toward it too (`spentToday` in `packages/orchestrator/src/history-store.ts`): an allowance is money the
-spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. The
-cost: after a large approval, fewer payments fit in the same 24 hours.
+spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. As a
+consequence, fewer payments fit in the 24 hours after a large approval.
 
 ## 3. Privacy level
 
@@ -89,7 +89,7 @@ The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT`
 
 ## Your preferences (R18)
 
-Rules in the user's own words, for example "never pay Shivam_2 any ETH", "alice gets no ETH, ever" or "ask me twice
+Rules in the user's own words, for example "never pay Morgan_2 any ETH", "alice gets no ETH, ever" or "ask me twice
 for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.json` next to the settings file
 (`packages/ui/src/preferences-api.ts`). The rule logic is in `packages/settings/src/preferences.ts`.
 
@@ -97,7 +97,7 @@ for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.
 stored rule.
 
 1. **Code finds the values.** It finds every address and every amount written in the sentence. A contact's name is
-   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Shivam_2" or "Shivam 2" is never read
+   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Morgan_2" or "Morgan 2" is never read
    as an amount. Amounts must be written in digits.
 2. **The local model reads the sentence once.** Its output grammar is built for that sentence, and every field is an
    enum of options code made:
@@ -113,7 +113,7 @@ stored rule.
    a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
    or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
-   ETH to Shivam_2 (0x90F7…b906).") and warns when:
+   ETH to Morgan_2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
    - a name or amount in the sentence is used by no rule;
    - the rule blocks every payment.
@@ -193,7 +193,7 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 
 ## 4. MetaMask Hardened Privacy Settings & Egress Baseline (§9.1, §10.2)
 
-To prevent the browser extension from leaking transaction simulations, IP addresses, or token balances to external telemetry providers prior to policy evaluation:
+The following MetaMask settings prevent the extension from disclosing transaction simulations, IP addresses or token balances to external telemetry providers before policy evaluation.
 
 | MetaMask Setting | Required Value | Threat Mitigated |
 | --- | --- | --- |
