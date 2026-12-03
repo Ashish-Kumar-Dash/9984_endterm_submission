@@ -76,18 +76,23 @@ describe('contacts file', () => {
 });
 
 describe('provenance (address-book laundering)', () => {
-  it('saves a pasted address as ADDRESS_BOOK_FROM_EXTERNAL and a typed one as ADDRESS_BOOK', () => {
+  // Saving a contact (Contacts form or /save) is the user's own confirmed act, and nobody types 42 hex characters, so a
+  // pasted address is saved as ADDRESS_BOOK; the preview still asks the user to check it first (decision 2026-12-03).
+  it('saves a pasted address as ADDRESS_BOOK, like a typed one, after a check-it warning', () => {
     const book = new ContactBook({ path: tmp(), chainId: 1 });
+    expect(book.preview({ label: 'Dave', address: DAVE, pasted: true }).warnings.map((w) => w.code)).toEqual(['FROM_EXTERNAL']);
+    expect(book.preview({ label: 'Dave', address: DAVE, pasted: false }).warnings).toEqual([]);
     expect(book.add({ label: 'Carol', address: CAROL, pasted: false }).provenance).toBe('ADDRESS_BOOK');
-    expect(book.add({ label: 'Dave', address: DAVE, pasted: true }).provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
-    expect(book.entries.map((e) => e.provenance)).toEqual(['ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL']);
+    expect(book.add({ label: 'Dave', address: DAVE, pasted: true }).provenance).toBe('ADDRESS_BOOK');
+    expect(book.entries.map((e) => e.provenance)).toEqual(['ADDRESS_BOOK', 'ADDRESS_BOOK']);
   });
 
-  it('keeps the pasted mark through a rename and a reload', () => {
+  it('keeps the pasted mark of a contact saved before that change through a rename and a reload', () => {
     const path = tmp();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ version: 'CB.v1', chains: { '1': [{ contact_id: 'd', label: 'Dave', address: DAVE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL', added_at: '2026-01-01T00:00:00.000Z' }] } }));
     const book = new ContactBook({ path, chainId: 1 });
-    const d = book.add({ label: 'Dave', address: DAVE, pasted: true });
-    expect(book.rename(d.contact_id, 'David').provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
+    expect(book.rename('d', 'David').provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
     expect(new ContactBook({ path, chainId: 1 }).find('david')?.provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
   });
 

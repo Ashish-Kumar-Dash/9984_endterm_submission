@@ -8,8 +8,9 @@
  * treats an address-book recipient better than a typed or pasted one (R3, R11). So the book is a laundering target
  * (ADDRESS_BOOK_LAUNDERING in invariants.ts): get an attacker's address saved once, and every later payment to that name
  * looks routine. Hence:
- *   - an address that was pasted (from a chat, an email, a document) is saved as ADDRESS_BOOK_FROM_EXTERNAL, never as
- *     ADDRESS_BOOK, and keeps that label for good: renaming does not change it;
+ *   - an address that was pasted into the save (Contacts form or /save) is saved as ADDRESS_BOOK like a typed one, after
+ *     a warning that asks the user to check it: saving is the user's own confirmed act (decision 2026-12-03). A contact
+ *     saved as ADDRESS_BOOK_FROM_EXTERNAL before that keeps the label for good: renaming does not change it;
  *   - an address that resembles a saved one (address poisoning, the lookalike rule) and an address already saved under
  *     another name are reported before the user confirms;
  *   - a name that looks like a saved name (homoglyphs, one-letter changes) is refused, so "Al1ce" cannot sit next to
@@ -256,7 +257,9 @@ export class ContactBook {
     const domain = checkDomainName(input.domain ?? '');
     const own = this.#opts.ownAddresses?.() ?? [];
     if (own.some((a) => a.toLowerCase() === address.toLowerCase())) throw new ContactRefused('ADDRESS_OWN');
-    const provenance: Provenance = input.pasted ? 'ADDRESS_BOOK_FROM_EXTERNAL' : 'ADDRESS_BOOK';
+    // Saving is the user's own confirmed act, and nobody types 42 hex characters: a pasted address is saved as
+    // ADDRESS_BOOK too, after the FROM_EXTERNAL warning below asks the user to check it (decision 2026-12-03).
+    const provenance: Provenance = 'ADDRESS_BOOK';
     const warnings: SaveWarning[] = [];
     const same = this.entries.filter((e) => e.address.toLowerCase() === address.toLowerCase());
     if (same.length) warnings.push({ code: 'DUPLICATE_ADDRESS', message: `This address is already saved as ${same.map((e) => e.label).join(', ')}.` });
@@ -268,8 +271,8 @@ export class ContactBook {
         message: `This address starts and ends like ${twin.label ?? 'a saved address'} but is a different address. Address-poisoning scams send you a look-alike so you copy it by mistake. Save it only if you checked every character with the person.`,
       });
     }
-    if (provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
-      warnings.push({ code: 'FROM_EXTERNAL', message: 'The address was pasted, so the contact is marked "pasted". Payments to it will ask you to check it again.' });
+    if (input.pasted) {
+      warnings.push({ code: 'FROM_EXTERNAL', message: 'The address was pasted. Check it with the person before saving: once saved, payments to this contact are treated like any contact of yours, and can be signed automatically inside a session permission.' });
     }
     return { label, address, groups: addressGroups(address), provenance, ...(domain ? { domain } : {}), warnings };
   }
