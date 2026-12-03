@@ -67,7 +67,7 @@ fuzz seed or a scripted case), then fixed, then re-run. Bug numbers refer to [`B
 | **64** | "pay Alice 10 USDC a day" could become a 30-day session permission; a pasted grant got a plain confirm | `actionInWords` returned true for a grant whatever the words said, and a short paste was labelled as typed | A grant needs a permission word ("let", "allow", …); a grant whose message had pasted text is blocked |
 | **12, 43, 44** | Two requests open at once passed the daily limit together (1.2 ETH sent with 1 ETH left); approvals never counted towards it; the limit reset at midnight, so it could be spent twice | Policy ran when a request was prepared, not when it was confirmed; the daily sum included only transfers; the window was a calendar day | Confirm runs policy again with current settings and stops (`POLICY_CHANGED`) if the result is stricter (#66); a rolling 24 hours; approvals count |
 | **68** | A payee hidden in HTML with `<font color="white">`, SVG `fill="white"`, `scaleX(0.001)`, a blur or a covering box counted as visible | jsdom's cascade skips presentational attributes, and the normaliser did not model layout tricks | Model those attributes and tricks in `docnorm/src/html.ts`; such a payee now asks |
-| **107** | "Can you send 0.05 ETH to Alice?" was signed by the session key with no prompt, inside a live session permission, though the user only asked whether it could be sent | `request-shape.ts` read a polite "can you…" as a command, question mark or not, so the request stayed imperative and R9 allowed automatic signing | A polite "can/could you … ?" is an ability question (`ABILITY_QUESTION`): stopped before anything is built, answered Yes or No (balance, settings, policy), with an "Initiate payment" button that always ends on the confirm screen |
+| **110** | "Can you send 0.05 ETH to Alice?" was signed by the session key with no prompt, inside a live session permission, though the user only asked whether it could be sent | `request-shape.ts` read a polite "can you…" as a command, question mark or not, so the request stayed imperative and R9 allowed automatic signing | A polite "can/could you … ?" is an ability question (`ABILITY_QUESTION`): stopped before anything is built, answered Yes or No (balance, settings, policy), with an "Initiate payment" button that always ends on the confirm screen |
 
 ### 2.3 Secrets reached the model (found by fuzzers and reviewers)
 
@@ -399,8 +399,9 @@ Each item states why it is still open and what it would cost to close it.
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
 6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
    on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
-   automatic in-limit payment signed by the session key with no MetaMask window, over-limit and other-recipient payments
-   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 106, 107 and 109. MetaMask's
+   automatic in-limit payment signed by the session key with no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f), sent by the session key
+   `0x7Cbc…f07a`), over-limit and other-recipient payments
+   that asked, revoke ([`0xc8b4aba6…`](https://sepolia.etherscan.io/tx/0xc8b4aba6718982b7f03efc9725a2bbc02b8d95b884d8db00d2cce7fa0282031c)), and a payment after it that asked ([`0x8290112e…`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783), signed in MetaMask). The run found and fixed bugs 106, 107 and 109. MetaMask's
    periodic permissions cannot name a recipient: a forced redemption to another address inside the cap succeeds on chain
    (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
    over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.
