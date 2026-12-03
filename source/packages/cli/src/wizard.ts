@@ -711,7 +711,7 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
           cur = await detectEnvironment(appRoot);
         }
         if (!cur.docker.running) {
-          await confirm(dockerStatusHint(report.docker), true);
+          await confirm(dockerStatusHint(cur.docker), true);
           continue;
         }
         const wantGguf = await confirm('Mount a GGUF model in Docker? (No = Stub mode)', true);
