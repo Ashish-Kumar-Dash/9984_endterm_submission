@@ -197,6 +197,8 @@ const r14: Rule = (pi) =>
 /** TODO(decision): v2.1 M9 wants the known address named here; PolicyInput only has a boolean (docs/INTERFACE_CHANGES.md). */
 const r15: Rule = (pi) => [
   ...(pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION', 'Looks like a known address. If it is legitimate, save it on the address-book screen.')] : []),
+  // The near tier asks for the explicit confirmation. I4 allowed R15 only BLOCK_VIOLATION, so the flow refused this
+  // verdict as schema-invalid (bug 103); RULE_OUTCOMES.R15 now allows both (docs/INTERFACE_CHANGES.md, I4 change 4).
   ...(pi.near_lookalike && !pi.lookalike_of_known ? [fire('R15', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'Resembles a known address at both ends: check every character.')] : []),
   ...(pi.recipient_is_contract ? [fire('R15', 'BLOCK_VIOLATION', 'The recipient is a contract (a spender or a token), not a person: tokens sent to it are lost.')] : []),
 ];
