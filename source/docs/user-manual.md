@@ -142,7 +142,7 @@ Steps are bullets.
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Shivam_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: write a rule in your own words (for example "never pay Morgan_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
 - The network menu in the header switches between Anvil and Sepolia when both are available.
 - Settings, Gas speed sets Slow, Medium or Fast for the next transaction. Fees are not part of what you approve.

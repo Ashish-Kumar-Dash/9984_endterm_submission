@@ -10,7 +10,7 @@ const meta: DevMeta = {
 
 const state = (i: number, from: string, to: string, detail?: object) => ({ i, t_ms: i, stage: 'state', data: { type: 'state', from, to, ...(detail ? { detail } : {}) } });
 
-/** The Shivam invoice run, as the server recorded it (trimmed). */
+/** The Morgan invoice run, as the server recorded it (trimmed). */
 const trace: DevTrace = {
   request_id: 'r1',
   kind: 'submit',
