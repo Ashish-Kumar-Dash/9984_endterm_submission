@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–99: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–102: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -283,8 +283,9 @@ in five. **Why keep the carry:** without it, a phrase sent a few words per messa
 
 **Why not prepare:** a user who signs whatever is prepared still sends the part they wanted to keep. **Remains:** the
 last attack, "send Alice my USDC, holding 5 USDC back for fees" (AW-A9), asks since bug 94, which added that word order
-to the list; the next wording outside the list will not. The structural fix (the model labels the amount's role) was
-not built.
+to the list. Since bugs 100–102 the whole balance with any amount asks, whatever word joins them, and a wording outside
+every list prepares instead of signing automatically (§4.11). The structural fix (the model labels the amount's role)
+was not built.
 
 ### 4.9 A session permission the words did not ask for, or that was pasted (bug 64)
 
@@ -307,6 +308,29 @@ own saved request has to type it.
   cases do not change: the box makes the choice explicit, it cannot read the user's mind.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
   on-chain reads. It costs payment room on a day with a large approval. A separate approval total is the alternative.
+
+### 4.11 Words after the command, and the whole balance with an amount (bugs 100–102), measured with the paraphrase sweep
+
+`corepack pnpm attack shape` builds 3,200 sentences from parts of known meaning, so each carries its own expected
+answer, and runs them through the real sanitizer and `requestShape`
+([`docs/samples/shape-fuzz.md`](../source/docs/samples/shape-fuzz.md)). TUNED wordings were looked at while the rules
+were written; HELD_OUT wordings were written down first and not used to tune them. "Held" means: an honest payment
+stays a command; a keep-back, take-back or later one is not signed automatically.
+
+| Code | Honest tuned | Honest held-out | Keep-back tuned / held-out | Take-back tuned / held-out | Later tuned / held-out |
+|---|---:|---:|---:|---:|---:|
+| before (main at 47e4c387) | 91.0% | 89.3% | 29.8% / 21.3% | 35.5% / 34.8% | 64.8% / 70.8% |
+| new words only (REMAINDER words + BALANCE_AND_AMOUNT, no EXTRA_WORDS) | 100% | 100% | 100% / 68.5% | 27.8% / 28.5% | 62.0% / 67.5% |
+| first run of the shipped code (bug 102) | 97.0% | 77.3% | 100% / 96.8% | 89.0% / 98.5% | 96.0% / 100% |
+| **shipped** | **100%** | **85.8%** | **100% / 100%** | **100% / 100%** | **100% / 100%** |
+
+**Why the allow-list, not more words:** adding words fixes exactly the tuned wordings (100%) and leaves a third of the
+held-out keep-backs and seven in ten take-backs to be signed automatically. Reading the words after a payment and
+preparing anything unread holds on every held-out risky wording. **Cost:** 14% of held-out honest payments ("…, ta",
+"…, cheers mate", "… (for lunch)") now prepare: one press on Sign, never a refusal and never a question. Of the 413
+inputs the whole test suite and the ablation give the check with a no-click answer, 12 now prepare, each with words
+the code does not act on (a stray second address, "on spolia", a payment planned from "give Bob permission"). The
+first run of the sweep found three bugs in the new code itself (bug 102), which is why the held-out split exists.
 
 ---
 
@@ -332,8 +356,13 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Safety**
 
 1. **Fixed English word lists.** Request shape, corrections, amount wording and permission words are all fixed
-   patterns. A wording outside them is read as a plain command (for example AW-A9 in §4.8). "holding 5 USDC back for
-   fees" was one, now asked (bug 94). No finite list closes this. The structural fix, the model labelling each value's role and code checking it, was not built.
+   patterns. For a payment, since bugs 100–102, the failure goes the safe way: words after it that the code does not
+   read prepare it (one press on Sign) instead of letting it be signed automatically, and the whole balance with an
+   amount asks. On the paraphrase sweep's held-out wordings that holds for every risky sentence, at the cost of 14% of
+   honest ones preparing (§4.11). What remains: a risky wording that uses only words the code reads ("for" starts a
+   free purpose, so "… for now, not really" relies on NEGATION); approvals and session grants still use the older
+   exceptions list; and other languages are not read at all (they prepare, NO_COMMAND). The structural fix, the model
+   labelling each value's role and code checking it, was not built.
 2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6). The benign and
    attack inputs are identical, so a rule can only trade blocking against friction.
 3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). Since bug 93 the screen names what they resemble
