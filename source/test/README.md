@@ -7,11 +7,9 @@
 | [`fuzz/`](fuzz/README.md) | Automatic fuzzing: C4 compromised-model kit, attackgen, older harness campaign, [seed sweeps](fuzz/sweeps.md) | Many ways a recovery phrase or private key reached the model or the log (G5; the newest, bugs 37–40, fixed in #162); ETH confirm screen hid the token (G8, fixed by #49) |
 | [`api-probe/`](api-probe/probe.ts) | 37 hostile requests against the local API (12) and the checking RPC gateway, `startCheckingRpcListener` (25) ([results](api-probe/results.txt)) | none |
 | [`two-open/`](two-open/two-open.ts) | Two open requests through the real server (`--stub`, own Anvil): daily limit at confirm ([results](two-open/results.txt)) | bug 12 seen end to end; fixed by #66 |
-| [`docs/archive/test-sessions/`](../docs/archive/test-sessions/) | Session logs 2026-11-14 to 17 (history: what was run, found and fixed each session) | |
 | [`BUGS.md`](BUGS.md) | **Every bug found, its cause and its fix PR** | bugs 1–113, each with its fix PR or commit in the table; 2 not reproduced (6, 7), 1 model randomness (4), 3 fixed in part (41, 45, 58), 1 open (93) |
 | [`FIX-COMPARISON.md`](FIX-COMPARISON.md) | Each fix against its alternatives on the same cases: 9 decisions, 29 alternative patches (`node packages/ablation/scripts/fixes.ts`) | |
 | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) | Why the scripted ablation said 0 and the live approval campaign found harm; the 2026-11-24 live rerun | bugs 46–52, 59–61 |
 | [`COSTS.md`](COSTS.md) | What the defences cost: gas, time per request, questions to honest users | |
-| [`2026-11-20_compiled/`](2026-11-20_compiled/COMPILED_RESULTS.md) | A dated snapshot of results as of 2026-11-20; later runs supersede its numbers | |
 
-Unit tests stay next to their code in `packages/*/test` (`corepack pnpm test`). How to run every kind of test: [`docs/testing.md`](../docs/testing.md).
+Unit tests stay next to their code in `packages/*/test` (`pnpm test`). How to run every kind of test: [`docs/testing.md`](../docs/testing.md).

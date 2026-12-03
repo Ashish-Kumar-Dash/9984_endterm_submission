@@ -1,7 +1,7 @@
 # Tests
 
 All test source lives under [`../source/`](../source/), and each test sits next to the code it tests, in
-`source/packages/<pkg>/test/`. That way its imports keep working. This folder is the entry point:
+`source/packages/<pkg>/test/`, so that its imports keep working. This folder is the entry point for:
 
 - **How to run** the tests.
 - **Where each required category** is tested.
@@ -14,18 +14,18 @@ bash tests/run.sh          # macOS / Linux / Git Bash
 pwsh tests/run.ps1         # Windows PowerShell
 ```
 
-Both scripts do the same steps:
+Both scripts perform the same steps:
 
 1. Install from the lockfile.
 2. Typecheck.
 3. Run every vitest file (unit, integration, adversarial).
 4. Write [`results.json`](results.json).
 
-The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), else a `pnpm` on your
-PATH, else `npx pnpm@10.18.0` (Node 25+ ships no corepack; npx needs the network once to fetch it). It takes about 15 min on a 12-core, 16 GB
-laptop.
+The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), otherwise a `pnpm` on
+the `PATH`, otherwise `npx pnpm@10.18.0` (Node 25 and later ship no corepack; npx needs the network once to fetch it).
+It takes about 15 min on a 12-core, 16 GB laptop.
 
-Other suites, all run from `source/` (with `corepack pnpm` instead of `pnpm` if you have corepack and no pnpm):
+Other suites, all run from `source/` (use `corepack pnpm` instead of `pnpm` where corepack is installed and pnpm is not):
 
 | Command | What |
 |---|---|
@@ -51,12 +51,26 @@ all 90 adversarial files, grouped by target.
 
 ## Results
 
-- **[`results.json`](results.json):** every vitest test, with its file, name, status and time. It lists failures and
-  skips first, with the platform and commit it ran on. [`run.sh`](run.sh) rewrites it.
-- **Skipped tests (6).** These depend on the machine. They need a running llama-server, a mainnet RPC URL, or a
-  non-Windows file system. When a tool is missing, the test skips itself:
-  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. Three more
-  (the Anvil backstop) skip until `forge build` has written `source/out/`, which makes 9.
+- **[`results.json`](results.json)** holds every failure, in this order:
+  - `found_failures.bugs`: the 114 bugs found by attacking the system, one entry per row of
+    [`BUGS.md`](../source/test/BUGS.md) (bug, severity, what found it, fix, status).
+  - `found_failures.campaign_rows`: the 72 failing rows (LOSS 5, HARM 58, ERROR 9) of the committed campaign data in
+    [`source/test/onchain-campaign/data/`](../source/test/onchain-campaign/data/README.md), each with its file and
+    what was sent. A row rerun later in the same file is marked `superseded`.
+  - `vitest_failures`, `skipped` and `tests`: every vitest test of the latest run, with its file, name, status and
+    time, and the platform and commit it ran on.
+
+  `summary` counts both. Its `vitest.failed` is 0 because the suite checks the current code, where each fixed bug
+  has a regression test that now passes; the failures themselves, open ones included, are the `found_failures`. [`run.sh`](run.sh) rewrites the whole file;
+  `node tests/summarize.mjs tests/results.json tests/results.json` refreshes only `found_failures`.
+- **Skipped tests (9 in the latest run).** The latest run (2026-12-03, commit `9b6e8abb`, Windows 11, Node 26.13.1,
+  Foundry `anvil` installed) had 8,421 tests in 1,109 files: 8,412 passed, 9 skipped, 0 failed. Eight of the skips
+  depend on the machine: a test skips itself when `forge build` has not written `source/out/` (3, the Anvil backstop),
+  when no llama-server is running (2), when no RPC URL is set (1), or on a Windows file system (2). Without Foundry
+  `anvil`, 12 more skip.
+  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. The remaining
+  skip is a probe marked as an open specification question
+  (`wallet-access-layer/test/attackerAudit.test.ts`, Probe 7b).
 - **Failures found by attacking the system** are in these files:
   - [`source/test/BUGS.md`](../source/test/BUGS.md) lists every bug: its cause, its fix and what is still open.
   - [`source/test/README.md`](../source/test/README.md) has the campaigns run outside vitest:

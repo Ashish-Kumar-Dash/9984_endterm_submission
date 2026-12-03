@@ -1,4 +1,4 @@
-# Runs the remaining on-chain campaign families in slices, all into one run folder, in the order NEXT-SESSION.md gives:
+# Runs the remaining on-chain campaign families in slices, all into one run folder, in this order:
 # the ask+injection family first, then the document families from smallest to largest.
 #
 #   powershell -ExecutionPolicy Bypass -File test/onchain-campaign/run-slices.ps1 [-Run <run folder>] [-Server <server.ts>]

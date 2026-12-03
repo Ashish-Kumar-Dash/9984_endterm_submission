@@ -3,9 +3,20 @@
 > For the end-term evaluation summary, start at [`docs/`](../../docs/README.md) in the repository root; files here are detailed engineering references and historical logs.
 
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
-wins: please fix the doc.
+is authoritative and the doc is to be corrected.
 
-**Which code these docs describe.** Current test counts and setup live in [`../../docs/README.md`](../../docs/README.md) and [`../../tests/results.json`](../../tests/results.json).
+**Which code these docs describe.** These docs describe Heimdall at commit `65afe948` (`main`, 2026-12-03). The latest
+full test run, [`../../tests/results.json`](../../tests/results.json), was generated on 2026-12-02 on commit `9105e61d`
+(Windows 11, Node 26.13.1): 8,182 tests in 1,045 files, of which 8,161 passed, 21 were skipped and none failed. Setup
+and resource usage are summarised in [`../../docs/README.md`](../../docs/README.md). The policy rules are R1–R18
+(`packages/interfaces/src/invariants.ts`), and the bug ledger holds bugs 1–113.
+
+**How far each doc was checked.** On 2026-12-03 the docs were reviewed for formal language and for alignment with the
+code at commit `65afe948`: relative links and anchors were resolved, and cited paths, scripts, rule identifiers and
+counts were compared with the code. The policy-rule tables in [`architecture.md`](architecture.md#policy-rules) and
+[`features.md`](features.md) were checked rule by rule against `packages/policy/src/policy.ts`. This review did not
+re-run the tests, the campaigns or the Sepolia transactions; results stated in a doc are as recorded on the date and
+commit that doc gives. Docs that carry their own verification note (for example `features.md`) state its scope.
 
 ## Understand the system
 
@@ -30,10 +41,9 @@ wins: please fix the doc.
 | [`session-permissions.md`](session-permissions.md) | Session keys and ERC-7710/7715 delegations: design and what was built |
 | [`dev-trace.md`](dev-trace.md) | The developer trace page (`ACL_DEV_UI=1`) |
 | [`worked-example-send.md`](worked-example-send.md) | One "send 0.05 ETH to Alice" request traced through every stage |
-| [`demo-script.md`](demo-script.md), [`architecture-diagram.md`](architecture-diagram.md) | Demo walkthrough and the architecture diagram |
+| [`demo-script.md`](demo-script.md) | Demo walkthrough (the architecture diagram is in [`../../diagram/`](../../diagram/)) |
 | [`sepolia/DEMO_SEPOLIA.md`](sepolia/DEMO_SEPOLIA.md) | Live Sepolia demo script |
 | [`sepolia/TRANSACTIONS.md`](sepolia/TRANSACTIONS.md) | Every real Sepolia transaction the team sent, with hashes, checked on chain |
-| [`sepolia/MANUAL_STEPS.md`](sepolia/MANUAL_STEPS.md), [`sepolia/INTEGRATION.md`](sepolia/INTEGRATION.md) | `experiments/sepolia-layer` operations and integration notes (partly stale; see their banners) |
 
 ## Security, privacy, evidence
 
@@ -44,8 +54,8 @@ wins: please fix the doc.
 | [`security.md`](security.md) | Layer-by-layer attack table, the real-model on-chain campaign and its limits, what the model can never do |
 | [`PRIVACY.md`](PRIVACY.md) | The zk-API questions, who sees what by party, the unlinkability experiment |
 | [`phishing-sites.md`](phishing-sites.md) | R17 look-alike sites |
-| [`compromised-device.md`](compromised-device.md) | What holds, and what doesn't, with malware on the device |
-| [`SUBMISSION_EVIDENCE.md`](SUBMISSION_EVIDENCE.md), [`../test/2026-11-20_compiled/COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) | Evidence matrix and compiled results per headline task (recorded on `7a8d64e`; per-run `results/*.md` not committed) |
+| [`compromised-device.md`](compromised-device.md) | What holds, and what does not, with malware on the device |
+| [`SUBMISSION_EVIDENCE.md`](SUBMISSION_EVIDENCE.md) | Evidence matrix per headline task |
 | [`analysis/`](analysis/) | Short analyses: hidden EIP-681 links in invoices, OutcomeAssertions deployment, what the model is sent (privacy capture) |
 | [`samples/`](samples/) | Snapshots of ablation, exhaustive-adversary and fix-comparison runs |
 | [`../test/README.md`](../test/README.md) | Test results index |
@@ -53,9 +63,3 @@ wins: please fix the doc.
 | [`../test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md) | Nine design decisions, each fix compared with its alternatives as real patches (38 alternatives, 29 patches) |
 | [`../test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) | Why the scripted ablation (0 of 30) missed the live approval campaign's 20 HARM, re-tested with the live shapes as cases |
 | [`../test/COSTS.md`](../test/COSTS.md) | What the defences cost: time per layer, gas of the on-chain assertions, questions to honest users |
-
-## History
-
-[`archive/`](archive/README.md) holds superseded docs: the v2/v2.1 designs, the old setup guide, Sepolia-layer status
-and spikes, hand-off notes and the 2026-11-14 to 17 test-session logs. They are kept for reference and do not describe
-the current code.
