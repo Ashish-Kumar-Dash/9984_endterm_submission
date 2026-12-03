@@ -141,10 +141,10 @@ says so; as with batching, the upgrade is the user's choice in MetaMask's own se
 Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
 (`buildDisableCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
 `disabledDelegations(hash)` is true. After a revoke is mined, K6 reads again for up to 30 s
-(`waitUntilDisabled`), since a provider can be a block behind the receipt (bug 106, seen live). Revoking in MetaMask's
+(`waitUntilDisabled`), since a provider can be a block behind the receipt (bug 109, seen live). Revoking in MetaMask's
 own permissions screen should also work for an ERC-7715 grant (not tried). MetaMask adds a `NonceEnforcer` caveat to
 every ERC-7715 grant, so raising the user's nonce there revokes all of them at once; `isDisabledOnChain` checks both
-`disabledDelegations(hash)` and that nonce (bugs 103, 104). A revoke made outside the app is noticed before the session
+`disabledDelegations(hash)` and that nonce (bugs 106, 107). A revoke made outside the app is noticed before the session
 key signs: `autoRedeem` reads it on chain and stops the automatic payment, and an unreadable chain counts as disabled.
 The permission is still *listed* as live here until the user presses Revoke in the app; for a delegation the chain
 already has disabled, that marks it revoked and sends nothing (`ALREADY_REVOKED_ON_CHAIN`), since `disableDelegation`

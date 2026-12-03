@@ -422,7 +422,7 @@ export class Orchestrator {
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
   private readonly within = new Map<string, boolean | null>();
-  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 105). */
+  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 108). */
   private readonly grantRecipient = new Set<string>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
@@ -487,7 +487,7 @@ export class Orchestrator {
       // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
       // R12: no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false,
-      // R9 (bug 105): only from an address compare against the matched grant's own recipient, never from a label.
+      // R9 (bug 108): only from an address compare against the matched grant's own recipient, never from a label.
       ...(this.permissions && within === true && this.grantRecipient.has(request_id) ? { recipient_is_grant_recipient: true } : {}),
       calldata_has_note_or_pii: built ? calldataCarriesText(built.payload, disclosurePhrases(built.intake)) : false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
@@ -887,7 +887,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
     // Revoked already (in MetaMask's own screen, by a raised nonce, or a revoke whose check failed): disableDelegation
-    // would revert with AlreadyDisabled, so mark it revoked here and send nothing (BUGS #106).
+    // would revert with AlreadyDisabled, so mark it revoked here and send nothing (BUGS #109).
     if (revokeTarget && this.permissions && (await isDisabledOnChain(revokeTarget.delegation, this.ethCall).catch(() => false))) {
       this.permissions.store.markRevoked(revokeTarget.id, null);
       this.log.append({ request_id, event: 'permission.revoked', data: { id: revokeTarget.id, tx_hash: null, already_on_chain: true } });
@@ -1159,7 +1159,7 @@ export class Orchestrator {
     let post_verified = await this.registry.components.postVerify(toSign, tx_hash, maxFeeCapWei).catch(() => false);
     // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
     if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
-      // Read until the chain shows it (a provider can lag the receipt by a block, BUGS #106). Unreadable or still live
+      // Read until the chain shows it (a provider can lag the receipt by a block, BUGS #109). Unreadable or still live
       // after that is not proof of a revoke: the request fails K6 and the permission stays listed.
       post_verified = await waitUntilDisabled(s.permission_record.delegation, this.ethCall);
       if (post_verified) {
