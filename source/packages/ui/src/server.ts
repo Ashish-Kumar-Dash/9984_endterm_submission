@@ -41,7 +41,7 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
-import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -321,10 +321,20 @@ const BOOK = contactBook.entries;
  * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
  * `--stub`, which runs no model.
  */
-const llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
+const llmConfig = (() => {
+  if (useStubs) return undefined;
+  try {
+    return llmConfigFromEnv(process.env, profileId ? { profileId } : {});
+  } catch (e) {
+    console.error(`[ui-server] model startup check failed: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
+const llm = llmConfig ? { planner: new HardenedLLMClient(llmConfig), reader: new HardenedLLMClient(llmConfig) } : undefined;
 if (llm) {
   const p = llm.planner.getProvider();
-  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+  const h = llm.planner.getModelHash();
+  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${llm.planner.getProfileId()}${h ? `, sha256 ${h}` : ''}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
 } else {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }
@@ -453,7 +463,7 @@ const userSettings = new SettingsApi({
  * engine enforces (R18). The compile step has its own client, so it shares no record/replay state with [3] or [4];
  * with no model, existing rules still apply and only adding a new one waits.
  */
-const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, profileId ? { profileId } : {}));
+const prefsModel = llmConfig ? new HardenedLLMClient(llmConfig) : undefined;
 const preferences = new PreferencesApi({
   path: preferencesPath(),
   tokens: () => tokenChoices(network),
@@ -640,7 +650,7 @@ function orchestratorFor(from: string): Orchestrator {
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
     ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
-    ...(profileId ? { profile: profileId } : {}),
+    ...(llm?.planner.getProfile() ? { profile: llm.planner.getProfile() } : profileId ? { profile: profileId } : {}),
   });
   // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
   const documents = createDocumentStage({
