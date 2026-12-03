@@ -411,10 +411,17 @@ Each item states why it is still open and what it would cost to close it.
 
 **Privacy**
 
-8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
-   A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
-   then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
-   sees it once, on the turn it is typed (at most 31 hex digits of a key, or 3–4 words of a phrase).
+8. **Some secret encodings still reach the local model, and nothing keeps or sends what it makes of them:**
+   NATO-spelled hex, pig latin, words scattered through a sentence. No detector can list every reversible spelling, so
+   what holds is where the model's copy can go. The planner runs only on this machine (`localOnly`, loopback checked
+   in `wallet-access-layer/src/provider.ts`), and transactions are built from fixed templates with no free-text field.
+   Since 2026-12-03 a free-text value the planner writes into a slot (an amount in words, a chain, an expiry) is kept
+   in the audit log, and so in the browser's saved conversation, only with transcripts on, like the request text
+   (`slotsForAudit` in `orchestrator/src/pipeline.ts`, `orchestrator/test/audit-slot-text.test.ts`). Before that, a key
+   spelled out and copied into the amount was kept whatever the setting. A secret sent in pieces over several turns is
+   blocked at the piece that completes it, and the earlier pieces are then taken out of the planner's history (#58).
+   The first piece is ordinary text on its own, so the planner still sees it once, on the turn it is typed (at most 31
+   hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the

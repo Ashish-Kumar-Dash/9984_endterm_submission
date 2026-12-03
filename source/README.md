@@ -536,7 +536,9 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 9. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
-   scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
+   scattered through a sentence. They reach only the local planner, and since 2026-12-03 a free-text value it copies
+   into a slot (an amount in words, a chain) is kept in the audit log only with transcripts on, like the request text
+   (`slotsForAudit` in `packages/orchestrator/src/pipeline.ts`, `packages/orchestrator/test/audit-slot-text.test.ts`). WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
    is blocked at the piece that completes it, and since 2026-11-30 the earlier pieces are also taken out of the
    planner's history then, so no later prompt holds them (#58; `packages/sanitizer/src/scrub.ts`,
    `packages/sanitizer/test/cross-turn-scrub.test.ts`). What remains: a first piece is ordinary text on its own, so
