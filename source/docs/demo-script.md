@@ -129,12 +129,13 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
     example `your address (a balance read)`, `each address read inside a batch of 8 (7 decoys)`, `your IP address`) and
     `Why:` (for example `to price the amount`, `to send your signed transaction`). The mined transaction is listed
     under `everyone (the public chain)`. The last line says whether Tor was on, off or on for some of it. With Tor on
-    in Settings, the same request shows `through Tor` and `Tor: on for everything that went out`.
+    in Settings, the same request shows `through Tor` and `Tor: on for everything this app sent out`. When the only outside party is the public chain (or MetaMask's own RPC),
+    the line reads `Tor: not used, this app sent nothing out itself.`
 - **Input 2 (Option A, Anvil):** Open the receipt under step 4's `DENIED` reply.
   - **Expected Screen:** `Privacy receipt: nothing left this machine`. Opened: `Nothing left this machine for this
     request.`, what stayed on this computer (the model, and the local chain if it was read) and `Tor: not needed, nothing went to an
-    outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A mined Anvil transaction is not this
-    case: the receipt lists the public chain for it.
+    outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A transaction mined on Anvil stays
+    here too: it is listed as `the transaction, on the local test chain (not public)`.
 
 ### 11. Balance Question and Independence Check
 - **Input 1:** `what is my USDC balance?`
