@@ -10,7 +10,7 @@ export { ACCEPT, MAX_DOC_BYTES, formatSize, precheck } from './documents-check.t
 export interface StoredDoc {
   id: string;
   name: string;
-  type: 'pdf' | 'html' | 'text';
+  type: 'pdf' | 'html' | 'text' | 'image';
   size: number;
   added_at: string;
 }
@@ -20,8 +20,9 @@ export function uploadError(name: string, e: unknown): string {
   const code = e instanceof DocApiError ? e.code : null;
   switch (code) {
     case 'too_large': return `${name} is over the ${MAX_DOC_LABEL} limit.`;
-    case 'unsupported_type': return `${name} is not a PDF, HTML or text file (checked from its contents, not its name).`;
+    case 'unsupported_type': return `${name} is not a PDF, HTML, text file or QR code image (checked from its contents, not its name).`;
     case 'contains_secret': return `${name} contains what looks like a secret (a seed phrase or private key), so it was not stored.`;
+    case 'no_qr_code': return `${name} is an image without a readable QR code. Only PNG or JPEG QR codes can be read; paste any other details as text.`;
     case 'unreadable': return `${name} could not be read.`;
   }
   return `${name} could not be uploaded. Is the local server running?`;

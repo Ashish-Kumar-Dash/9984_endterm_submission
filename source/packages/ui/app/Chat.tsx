@@ -169,7 +169,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onContinueSt
                 {t.documents && t.documents.length > 0 && (
                   <ul className="flex flex-wrap justify-end gap-2" aria-label="Attached documents">
                     {t.documents.map((d) => {
-                      const badge = d.type === 'text' ? 'TXT' : d.type.toUpperCase();
+                      const badge = d.type === 'text' ? 'TXT' : d.type === 'image' ? 'QR' : d.type.toUpperCase();
                       return (
                         <li
                           key={d.id}

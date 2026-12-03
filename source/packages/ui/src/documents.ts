@@ -7,7 +7,8 @@
  *
  * The browser checks the extension and the size first, for a quick answer; neither is trusted here. The body is capped
  * before it is read (`uploadBodyLimit`), the decoded bytes are capped at 5 MB, and the type is sniffed from the bytes
- * (`sniffType`), never taken from the file name: images and binaries are refused whatever they are called.
+ * (`sniffType`), never taken from the file name: binaries are refused whatever they are called, and an image is kept only
+ * when it holds a readable QR code (its text is all [1b] reads from it).
  *
  * An upload is also run once through the full normaliser, so a document holding a secret (a seed phrase, a private
  * key) is refused instead of stored, and an unreadable one is refused instead of failing later. Passing that check
@@ -71,9 +72,10 @@ export function documentRoutes(storeOf: () => DocumentStore, opts: DocumentRoute
       if (bytes.length === 0) return { status: 400, body: { error: 'empty' } };
       if (bytes.length > MAX_DOC_BYTES) return { status: 413, body: { error: 'too_large', max_bytes: MAX_DOC_BYTES } };
       const type = sniffType(bytes);
-      if (type !== 'pdf' && type !== 'html' && type !== 'text') return { status: 415, body: { error: 'unsupported_type', detected: type } };
+      if (type === 'binary') return { status: 415, body: { error: 'unsupported_type', detected: type } };
       const doc = await normaliseDocument(bytes, { origin: 'UPLOAD', ...(opts.sandbox === false ? { sandbox: false } : {}), ...(opts.secrets ? { secrets: opts.secrets() } : {}) });
       if (doc.blocked) return { status: 422, body: { error: 'contains_secret', kind: doc.blocked.kind } };
+      if (type === 'image' && doc.doc_flags.includes('UNSUPPORTED_TYPE')) return { status: 422, body: { error: 'no_qr_code' } };
       if (doc.doc_flags.includes('PARSE_ERROR') || doc.doc_flags.includes('UNSUPPORTED_TYPE')) return { status: 422, body: { error: 'unreadable' } };
       return { status: 200, body: { document: listed(store.add({ name: input.name, type, bytes })) } };
     }
