@@ -21,7 +21,9 @@ Every arrow is code except [3], [4], [4b] and, for a help question, the help ans
 down the explain path as `EXPLAIN` / `NONE`, which ends at `EXPLAINED`; a message that is exactly one catalogue code
 ("R5") goes there before the planner runs. The model is called once
 more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
-(`ui/src/preferences-api.ts`).
+(`ui/src/preferences-api.ts`). A typed balance question ("what is my USDC balance?") does not enter this flow: the
+server matches it against a words-only grammar and answers from a chain read through [13], with no model and nothing to
+sign (D-044, `ui/src/balance-question.ts`).
 
 ```
 [U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
@@ -250,6 +252,11 @@ checked rule by rule against `packages/policy/src/policy.ts` at commit `65afe948
 | Chainlink price feeds (read via the gateway) | Only for USD amounts | Stale or invalid rounds are dropped (default max age 3600 s); a sign-time move beyond 1% slippage stops signing (`wallet-access-layer/src/fx.ts`) |
 | Tor SOCKS5 at `127.0.0.1:9050` | Only with Broadcast: Through Tor | Strict fail-closed: no direct fallback |
 | Windows PowerShell (DPAPI) | Windows | The server stops at start without it |
+
+The app shows which of these the running setup depends on in Settings, **Independence check**: the model, chain access,
+the wallet and the exit kit, each marked as on this computer, partly outside, an outside service or not running, with
+how to remove it. The server builds the rows from its running config on each request (`/api/independence`,
+`independenceCheck` in `ui/app/independence.ts`).
 
 ## Where to go next
 

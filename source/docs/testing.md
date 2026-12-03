@@ -24,6 +24,7 @@ Run everything from `source/` (the project root).
 | `forge test` | The Solidity tests in `packages/assertions/test` (`foundry.toml`): 12 test functions in `OutcomeAssertions.t.sol`, 7 gas measurements in `OutcomeAssertionsGas.t.sol` | Foundry |
 | `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}`; with `--snapshot` also the committed `docs/samples/ablation.md` | — |
 | `pnpm ablation:exhaustive`, `pnpm ablation:exhaustive-batch` | The exhaustive adversary on the 38 cases and on batches → `results/ablation-exhaustive*.{md,json}` (see [Campaigns](#campaigns-outside-vitest)) | — |
+| `pnpm repro` | One-command failure reproduction, offline: the ablation with its time cost per design, both exhaustive sweeps, bugs 45 and 58 (open in part) and fixed bug 111 (a regression check, fast-check seed `1270267317`) replayed with fixed inputs and seeds → `results/repro.{md,json}`. `--quick` skips the sweeps. Exits 1 only on a regression (harm or a run that threw under the full design, harm or errors in a sweep, or bug 111 back); prints a warning when an open bug no longer reproduces; a known open bug does not fail it | — |
 | `pnpm run doctor` | `scripts/doctor.ts`: what this machine has for each way of running the app, and what is missing. Not `pnpm doctor`, which is pnpm's own built-in command | — |
 
 `results/*` is gitignored except `results/canary_tests.*` and `results/linkability.*`, which are committed reports
@@ -146,6 +147,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 |---|---|---|
 | `pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
 | `pnpm ablation` | The layer-by-layer table in [`security.md`](security.md) | — |
+| `pnpm repro` | Harmful runs, false blocks, errors and cost per design, the exhaustive sweeps' totals and the bugs replayed, in one table (`packages/ablation/scripts/repro.ts`) | — |
 | `pnpm attack survey` | 874 chat and 3,063 document attacks against the oracles | — |
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
 | `pnpm ablation:exhaustive` / `pnpm ablation:exhaustive-batch` (`node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts`) | Exhaustive planner/reader enumeration; `--snapshot` also rewrites the committed samples ([single action](samples/ablation-exhaustive.md), [batches](samples/ablation-exhaustive-batch.md)) | — |

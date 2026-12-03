@@ -69,4 +69,24 @@ describe('UI crash guards', () => {
     act(() => root.unmount());
     host.remove();
   });
+
+  it('the chat renders a balance answer, and a failed read, without throwing', async () => {
+    const { Thread } = await import('../app/Chat.tsx');
+    Element.prototype.scrollTo ??= () => {};
+    const answer = { account: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', rows: [{ symbol: 'USDC', decimals: 6, amount: '12500000' }, { symbol: 'WETH', decimals: 18, amount: null }], failed: false, network: 'Foundry Anvil Local' };
+    const turn = (id: string, balance_answer: unknown) => ({ id, segments: [{ text: 'what is my USDC balance?', pasted: false }], events: [], running: false, view: { state: 'EXPLAINED', lookalike: [], balance_answer } });
+    const noop = () => {};
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(createElement(Thread, {
+      turns: [turn('b1', answer), turn('b2', { ...answer, rows: null, failed: true })], selected: null, session: null, onSelect: noop, onAct: noop,
+      onAnswerHash: noop, onAnswerFx: noop, onAnswerClarification: noop, onSuggest: noop, onConnect: noop, onLocal: noop, onQuote: noop,
+    } as never)));
+    expect(host.textContent).toContain('12.5 USDC');
+    expect(host.textContent).toContain('WETH could not be read');
+    expect(host.textContent).toContain('node did not answer');
+    act(() => root.unmount());
+    host.remove();
+  });
 });
