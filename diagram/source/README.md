@@ -24,10 +24,12 @@ Serif, all SIL Open Font License) inlined as base64 WOFF2, cut down to the chara
 
 ## How to read the diagram
 
-- **Zones are trust boundaries.** *Untrusted* (top): the user's message, documents, an outside agent and the local
+- **Zones are trust boundaries.** The dark strip on the left numbers the three tiers: 01 propose, 02 check, build
+  and bind the digest, 03 publish. *Untrusted* (top): the user's message, documents, an outside agent and the local
   model can only propose. *Access layer*: deterministic code on the user's computer. *Authority*: the user, the wallet
   and the optional session signer, the only places a signature can come from. *Third parties*: RPC providers, MetaMask's
-  own RPC and the chain; the team runs none of them and each can be replaced.
+  own RPC and the chain; the team runs none of them and each can be replaced. Dashed zone borders mark the two
+  zones the system does not trust.
 - **Components.** Each box names its stage number (`[1a]`-`[13]`, `[S]`, `[U]`), matching
   [`source/docs/architecture.md`](../../source/docs/architecture.md). A box tagged `CHECK` can stop a request and never
   signs.
