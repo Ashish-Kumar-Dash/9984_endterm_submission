@@ -61,6 +61,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
 import { analyzeReminderSegments, mergeReminderPayReply, reminderRoutes, ReminderSchemas, replaySegmentsForExecution, resolveExplicitDateTime, contactWarningFor, type ReminderClarificationState, type ReminderPayQuestionState, type ReminderProposal } from './reminders.ts';
 import { lookalikeNotes, refusalReason } from './lookalike-notes.ts';
+import { clarificationDetails } from './clarification-details.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
@@ -961,6 +962,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -981,6 +983,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -1073,6 +1076,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -1094,6 +1098,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -1135,6 +1140,7 @@ function view(job: Job) {
     // R15/R17: which saved contact or known site this resembles, in the resolver's fixed sentence (contact labels are
     // the user's own; a document's host is never in it). Only when the matching rule fired.
     lookalike: lookalikeNotes(s),
+    clarification_details: state === 'CLARIFYING' ? clarificationDetails(s) : [],
     verdict: s?.verdict ? { status: s.verdict.status, reason: refusalReason(s) ?? s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,

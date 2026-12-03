@@ -690,7 +690,7 @@ function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswer
         const isDocContactMatch = Boolean(pc && pc.options.length > 0 && pc.options.every((o) => o.candidate_id.startsWith('doc-contact:')));
         return (
           <div className="space-y-3">
-            <Note tone="warn">{question}</Note>
+            <Note tone="warn" details={v.clarification_details}>{question}</Note>
             {isDocContactMatch && pc && !turn.clarificationAnswer && !turn.clarificationCancelled && (
               <DocContactMatchDialog
                 options={pc.options}
@@ -1025,7 +1025,16 @@ function ReminderClarifyCard({
 }) {
   return (
     <div className="space-y-3">
-      <Note tone="warn">{clarify.question}</Note>
+      <Note
+        tone="warn"
+        details={
+          clarify.ambiguous_options && clarify.ambiguous_options.length >= 2
+            ? [`Two interpretations: ${clarify.ambiguous_options.map((o) => o.label).join(' vs ')}.`]
+            : undefined
+        }
+      >
+        {clarify.question}
+      </Note>
       <div className="flex flex-wrap gap-2">
         {clarify.ambiguous_options?.map((o) => (
           <button
@@ -1139,10 +1148,17 @@ function ReminderPayQuestionCard({
 }
 
 const TONE = { bad: 'border-bad/60 bg-bad/5 text-ink', warn: 'border-warn/60 bg-warn/5 text-ink', neutral: 'border-line bg-panel text-ink' };
-function Note({ tone, children, more }: { tone: keyof typeof TONE; children: ReactNode; more?: ReactNode }) {
+function Note({ tone, children, more, details }: { tone: keyof typeof TONE; children: ReactNode; more?: ReactNode; details?: readonly string[] }) {
   return (
     <div className={`lift rounded-xl border-l-2 px-4 py-3 text-[15px] leading-relaxed ${TONE[tone]}`}>
       <p>{children}</p>
+      {details && details.length > 0 && (
+        <ul className="mt-2 space-y-1 break-words border-t border-warn/20 pt-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
+          {details.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
       {more}
     </div>
   );

@@ -124,6 +124,8 @@ export interface View {
   prepared_because: string | null;
   /** R15/R17 blocked: which saved contact or known site this resembles, as fixed sentences (src/lookalike-notes.ts). */
   lookalike: string[];
+  /** Why a CLARIFYING request is ambiguous or conflicting (src/clarification-details.ts). */
+  clarification_details?: string[];
   /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
   verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
