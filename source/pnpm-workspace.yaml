@@ -2,3 +2,6 @@ packages:
   - "packages/*"
   - "experiments/sepolia-layer"
   - "experiments/linkability"
+overrides:
+  # GHSA-ghv9-86vm-4v8m (critical): reached through @modelcontextprotocol/sdk and @stryker-mutator/core.
+  "cross-spawn@>=7.0.0 <7.1.0": "^7.1.2"

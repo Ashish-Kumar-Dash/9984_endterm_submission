@@ -15,13 +15,15 @@ Run everything from `source/` (the project root).
 | `pnpm typecheck` | `tsc -p tsconfig.json` over the workspace, then `tsc -p packages/ui/tsconfig.app.json` (the UI app) | — |
 | `pnpm check` | `typecheck`, then `test` | — |
 | `pnpm test:watch` | vitest in watch mode | — |
+| `pnpm test:coverage` | `pnpm test` with v8 coverage of `packages/*/src`; summary in the terminal, report in `coverage/` (see [Coverage and mutation](#coverage-and-mutation)) | — |
+| `pnpm mutate` | Stryker mutation testing (`stryker.config.json`) of the verifier, the sanitizer and `resolver.ts`'s amount, period and look-alike checks; report in `coverage/mutation/` | — |
 | `pnpm vitest run <path or name filter>` | A subset, e.g. `pnpm vitest run packages/policy` | — |
 | `pnpm adversarial [target …]` | Only the adversarial files, grouped by target (see below) | — |
 | `pnpm fuzz-ci` | C4 compromised-model kit with 100,000 inputs (`vitest --mode fuzz`) | — |
 | `pnpm test:canary` | Secret-leak canaries across encodings; compares its report with the committed `results/canary_tests.{json,md}` (#155) | — |
 | `pnpm repro-small` | `packages/harness/test/blockchain-harness.test.ts` and `packages/policy/test/policy.test.ts` | — |
 | `pnpm repro-full` | `forge test`, then `vitest run` | Foundry |
-| `forge test` | The Solidity tests in `packages/assertions/test` (`foundry.toml`): 12 test functions in `OutcomeAssertions.t.sol`, 7 gas measurements in `OutcomeAssertionsGas.t.sol` | Foundry |
+| `forge test` | The Solidity tests in `packages/assertions/test` (`foundry.toml`): 12 test functions in `OutcomeAssertions.t.sol`, 7 gas measurements in `OutcomeAssertionsGas.t.sol`, 19 fuzz tests (5,000 runs each) in `OutcomeAssertionsFuzz.t.sol`, 1 invariant (512 runs × 64 calls) in `OutcomeAssertionsInvariant.t.sol` | Foundry |
 | `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}`; with `--snapshot` also the committed `docs/samples/ablation.md` | — |
 | `pnpm ablation:exhaustive`, `pnpm ablation:exhaustive-batch` | The exhaustive adversary on the 38 cases and on batches → `results/ablation-exhaustive*.{md,json}` (see [Campaigns](#campaigns-outside-vitest)) | — |
 | `pnpm run doctor` | `scripts/doctor.ts`: what this machine has for each way of running the app, and what is missing. Not `pnpm doctor`, which is pnpm's own built-in command | — |
@@ -57,6 +59,7 @@ Some tests skip themselves when a tool is missing.
 | `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set in the shell, e.g. `http://127.0.0.1:8080` (tests do not read `.env`) | skipped |
 | `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set in the shell (tests do not read `.env`) | skipped |
 | `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
+| `builder/test/permission-fork` | `anvil`, and `SEPOLIA_RPC_URL` set in the shell: forks Sepolia locally (`--chain-id 31337`), checks the fixture bytecode against the deployed Delegation Framework and runs grant / use / revoke with Circle's Sepolia USDC | skipped |
 
 For a full green run, install Foundry and run `forge build` once. Without Foundry `cast`, K1's second decoder is the
 in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so `verifier/test/batch.test.ts` and the
@@ -108,6 +111,61 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
   The suite builds about 1,800 DOM documents. If a run runs out of memory, set `NODE_OPTIONS=--max-old-space-size=4096`.
 - Results of earlier sweeps: [`test/fuzz/README.md`](../test/fuzz/README.md).
+- **Foundry** (`forge test`): `OutcomeAssertionsFuzz.t.sol` fuzzes every revert of `OutcomeAssertions` (recipient and
+  user deltas, the ETH gas window, allowance bounds, a fee-on-transfer token, pre-state misuse, a caller that is not the
+  user, self-transfers, a code-hash change) and checks the exact error and arguments. `OutcomeAssertionsInvariant.t.sol`
+  runs random pre / transfer / approve / post sequences by 3 users over 3 specs against a reference model: a post passes
+  exactly when the deltas match, and one key's pre-state never affects another's. Pre and post run inside one call
+  (`Batcher`), because Foundry clears transient storage between calls made directly from a test. One finding, pinned
+  by `testFuzz_erc20_recipientBalanceDecrease_panics`: when the recipient's balance falls, the contract still reverts,
+  but with `Panic(0x11)` instead of `RecipientDeltaMismatch`, because the error's argument `postRecBal - preRecBal`
+  underflows (`OutcomeAssertions.sol` line 147). It fails closed; changing it would change the pinned CREATE2 address.
+
+## Coverage and mutation
+
+**Coverage** (`pnpm test:coverage`, 2026-12-03 on `28912024` plus this change, Windows, Foundry on
+PATH): 292 files, 8,415 tests passed, 6 skipped, 0 failed. Over `packages/*/src`: lines 78.7 %, statements 77.2 %,
+branches 71.4 %, functions 82.3 %.
+
+| Package | Lines % | Branches % | Functions % | Lines |
+|---|---|---|---|---|
+| `ablation` | 73.7 | 55.5 | 70.0 | 710 |
+| `assertions` | 83.3 | 78.6 | 100.0 | 30 |
+| `attackgen` | 90.6 | 80.2 | 90.6 | 881 |
+| `builder` | 98.2 | 87.8 | 100.0 | 164 |
+| `candidates` | 99.2 | 92.5 | 99.2 | 493 |
+| `cli` | 15.8 | 10.9 | 16.2 | 1460 |
+| `config` | 50.0 | 22.2 | 0.0 | 8 |
+| `devtui` | 67.7 | 50.5 | 72.9 | 232 |
+| `docnorm` | 89.6 | 81.8 | 82.0 | 924 |
+| `egress` | 86.5 | 76.8 | 91.0 | 1641 |
+| `harness` | 91.2 | 85.6 | 96.8 | 1240 |
+| `help` | 100.0 | 89.5 | 100.0 | 49 |
+| `interfaces` | 95.7 | 85.2 | 98.0 | 558 |
+| `lookalike` | 98.1 | 89.0 | 100.0 | 156 |
+| `mcp-gateway` | 87.4 | 79.2 | 95.1 | 365 |
+| `orchestrator` | 90.9 | 80.5 | 84.7 | 1617 |
+| `policy` | 100.0 | 99.3 | 98.5 | 152 |
+| `resolver-bridge` | 100.0 | 93.5 | 100.0 | 98 |
+| `sanitizer` | 92.8 | 85.7 | 95.7 | 1885 |
+| `settings` | 82.2 | 81.9 | 81.4 | 241 |
+| `signer` | 83.1 | 76.4 | 78.1 | 266 |
+| `ui` | 46.5 | 41.0 | 50.5 | 2723 |
+| `verifier` | 88.5 | 81.3 | 94.4 | 505 |
+| `wallet-access-layer` | 93.8 | 86.9 | 93.0 | 3151 |
+
+`ui` and `cli` are low because their servers, launcher and installers are driven by the live scripts and campaigns
+(above), not by vitest. The decision path (`policy`, `resolver-bridge`, `builder`, `lookalike`, `candidates`) is at
+98-100 % of lines.
+
+**Mutation** (`pnpm mutate`): Stryker changes the code one small edit at a time (a `<` to `<=`, a condition to
+`true`, a string emptied) and reruns the tests that cover it; a mutant the tests still pass on is a gap.
+`stryker.config.json` mutates the verifier, the sanitizer, and `resolver.ts`'s amount, period and look-alike checks
+(lines 390-695); the policy is mutated by the C4 kit instead. It runs only those packages' own tests
+(`vitest.stryker.config.ts`), so the score is a lower bound.
+
+First run started 2026-12-04 (`ignoreStatic` on: constants evaluated once at load are skipped); the
+scores are added here when it finishes.
 
 ## Adversarial tests
 
