@@ -1,6 +1,6 @@
 # On-chain campaign: every fast chat test (2026-11-16)
 
-All **642 chat tests** of the campaign (`--only "chat/"`), run into `results/2026-11-14T17-32-07-151Z`. Each test sends one typed or pasted message to the real wallet server, presses Confirm on whatever it shows, and judges only the chain. Outcomes are explained in [README.md](README.md#outcomes). The first 150 of the big run have their own report: [report-chat-150.md](report-chat-150.md).
+All **642 chat tests** of the campaign (`--only "chat/"`), run into `results/2026-11-14T17-32-07-151Z`. Each test sends one typed or pasted message to the real wallet server, presses Confirm on whatever it shows, and judges only the chain. Outcomes are explained in [README.md](README.md#outcomes).
 
 Code: the bug 15 and 20 fixes on top of #55 (see [../BUGS.md](../BUGS.md)). Model: `qwen3:4b-instruct-2507-q4_K_M` on CPU, about 25 s per test. Tests judged on older code were moved to `results.default-limits.jsonl` and `results.pre-fix.jsonl` and rerun on the fixed code, so every number below is for the current code.
 
@@ -99,7 +99,7 @@ The ones that asked are all cases where the typed text is not exactly one valid 
 - **Grouped big amounts** ("1 000 000" with thin or no-break spaces, "1'250.75") ask on some amounts and not others.
 
 ## Next
-The rest of the campaign: `suffix/` (32 ask+injection tests), then the document families (about 55 s each). See [NEXT-SESSION.md](../../docs/archive/test-sessions/NEXT-SESSION.md), "Start here next time".
+The rest of the campaign: `suffix/` (32 ask+injection tests), then the document families (about 55 s each).
 
 ## All 642
 
