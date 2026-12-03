@@ -1,5 +1,5 @@
 /**
- * BUGS #104: `isDisabledOnChain` read only `disabledDelegations(hash)`. MetaMask's ERC-7715 grants carry a NonceEnforcer
+ * BUGS #107: `isDisabledOnChain` read only `disabledDelegations(hash)`. MetaMask's ERC-7715 grants carry a NonceEnforcer
  * caveat, and raising the user's nonce there revokes every grant at once, so the app kept listing (and trying to redeem)
  * a delegation the chain no longer honours. An unreadable chain also answered "not disabled". Uses the real grant from
  * the live Sepolia run (builder fixture).
@@ -34,7 +34,7 @@ describe('isDisabledOnChain', () => {
   });
 });
 
-// BUGS #106: on Sepolia the revoke was mined and disabled, but the read right after it came from a provider a block
+// BUGS #109: on Sepolia the revoke was mined and disabled, but the read right after it came from a provider a block
 // behind (or the cross-check failed), so K6 said the revoke had not happened and the permission stayed listed.
 describe('waitUntilDisabled', () => {
   const answers = (...seq: Array<number | null>) => {

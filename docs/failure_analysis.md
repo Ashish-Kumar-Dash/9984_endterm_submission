@@ -378,7 +378,7 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
    on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
    automatic in-limit payment signed by the session key with no MetaMask window, over-limit and other-recipient payments
-   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 103, 104 and 106. MetaMask's
+   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 106, 107 and 109. MetaMask's
    periodic permissions cannot name a recipient: a forced redemption to another address inside the cap succeeds on chain
    (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
    over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.

@@ -106,7 +106,7 @@ describe('decoding a delegation back to its scope', () => {
     expect(scopeFromDelegation(withCaveats([...base, extra]), 31337).extra_restrictions).toEqual(['ValueLteEnforcer']);
   });
 
-  // BUGS #103: MetaMask's ERC-7715 grant adds a NonceEnforcer caveat (the user's revoke-all nonce), and K6 refused it.
+  // BUGS #106: MetaMask's ERC-7715 grant adds a NonceEnforcer caveat (the user's revoke-all nonce), and K6 refused it.
   it('decodes a real MetaMask ERC-7715 grant from Sepolia, NonceEnforcer listed as a narrowing extra', () => {
     const { granted } = JSON.parse(readFileSync(new URL('../fixtures/metamask-erc7715-grant-sepolia.json', import.meta.url), 'utf8'));
     // v1.3.0 NonceEnforcer per MetaMask's documents/Deployments.md, code checked on Sepolia 2026-12-02.
