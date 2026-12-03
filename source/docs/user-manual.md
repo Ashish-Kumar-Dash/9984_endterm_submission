@@ -66,12 +66,14 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - A name already taken, or one that looks too much like another contact's name, is refused.
 - Names saved before these rules were renamed once, when the app started: a space became _, other characters were dropped, and a name that clashed with another got _2 (or _3, and so on). The app lists the renames once.
 
-## paste-address: Pasting addresses
+## paste-address: Pasting addresses and quoting replies
 
 - Pasted text is highlighted in the message box and in the chat: "Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation."
 - A payment to a pasted address shows "Pasted: check it" next to it on the confirmation screen, and you must tick "Part of this came from pasted text or a document. I checked the recipient myself." before Sign works.
 - An address that looks like one of your contacts or your own account but differs is stopped (address poisoning). Compare every group of the address with where you got it.
 - Typing the address yourself, or saving it as a contact first, is safer than pasting it from a message or your history.
+- To ask about a reply, select text in it and press Quote: the message box gets the text, each line starting with "> ", after anything you typed. Select within one reply; over 1,000 characters is cut. A quote counts as pasted, since a reply can show outside data such as token names.
+- Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text.
 
 ## approve-revoke: Approving and revoking a token allowance
 
