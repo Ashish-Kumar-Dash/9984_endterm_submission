@@ -17,6 +17,7 @@ import {
   type Segment,
   type Snapshot,
 } from './provenance.ts';
+import { addQuote } from './quote.ts';
 
 export type { Segment } from './provenance.ts';
 
@@ -34,7 +35,7 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, onStop, attachButton, attachments, hasAttachments = false, insert, recall = [] }: {
+export function Composer({ disabled, onSend, onStop, attachButton, attachments, hasAttachments = false, insert, recall = [], quote }: {
   disabled: boolean;
   /** Earlier messages, oldest first, that Up and Down bring back as in a terminal (saved-turns.ts `recallable`). */
   recall?: readonly string[];
@@ -42,6 +43,8 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
   onStop?: (() => void) | undefined;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
+  /** A quote from an assistant reply (quote.ts), already formatted; added after the draft as pasted, untrusted text. */
+  quote?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
@@ -170,8 +173,9 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
   };
 
   // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
-  // user chose it; the undo history gets it like any edit.
-  useEffect(() => {
+  // user chose it; the undo history gets it like any edit. A layout effect, like the quote's below, so a key pressed
+  // straight after it meets the new textarea value.
+  useLayoutEffect(() => {
     if (!insert) return;
     const prev = current.current;
     const text = prev.text === '' ? `${SAMPLE}${insert.text}` : `${prev.text}${/\s$/.test(prev.text) ? '' : ' '}${insert.text}`;
@@ -184,6 +188,21 @@ export function Composer({ disabled, onSend, onStop, attachButton, attachments, 
     setDraft(next);
     area.current?.focus();
   }, [insert]);
+
+  // A quote goes after whatever is already typed, never over it, and is undoable like any edit.
+  // A layout effect: its setDraft renders before the next key event. A passive effect's renders at default priority,
+  // so a key pressed in between met the old textarea value and onChange read the quote as deleted.
+  useLayoutEffect(() => {
+    if (!quote) return;
+    const prev = current.current;
+    const next = addQuote(prev, quote.text);
+    const at = prev.text.length;
+    history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'pasted', ...describeEdit(prev.text, next.text, at) });
+    current.current = next;
+    restoreSel.current = { start: next.text.length, end: next.text.length };
+    setDraft(next);
+    area.current?.focus();
+  }, [quote]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
