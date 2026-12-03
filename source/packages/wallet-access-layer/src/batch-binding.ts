@@ -87,6 +87,46 @@ export function textPairs(text: string, handles: readonly Handle[], notPayee: (h
     seq.push(...rest);
   }
 
+  // Parallel lists ("pay $amt_1, $amt_2 and $amt_3 to $contact_1, $contact_2 and $contact_3 respectively", or
+  // "pay $contact_1 and $contact_2 $amt_1 and $amt_2"): N >= 2 amounts joined by commas/"and"/"&" followed by
+  // "to"/"for" and N payees joined the same way (or N payees followed by N amounts) pair 1-to-1 in order.
+  // Only when the words say so ("respectively", "in that order"): "send $amt_1 and $amt_2 to $contact_1 and $contact_2"
+  // may as well mean both amounts to each, so without them the pairs stay open and the resolver asks.
+  const parallelTaken = new Set<number>();
+  const saysInOrder = /\b(?:respectively|in\s+(?:that|this|the\s+same)\s+order|correspondingly)\b/i.test(text);
+  for (let i = 0; saysInOrder && i < seq.length; i++) {
+    if (parallelTaken.has(i)) continue;
+    const firstIsAmt = seq[i]!.amount;
+    let j = i;
+    while (j + 1 < seq.length && !parallelTaken.has(j + 1) && seq[j + 1]!.amount === firstIsAmt && listGap(seq[j]!, seq[j + 1]!)) {
+      j++;
+    }
+    const n = j - i + 1;
+    if (n < 2 || j + 1 >= seq.length || parallelTaken.has(j + 1) || seq[j + 1]!.amount === firstIsAmt) continue;
+    const bridge = text.slice(seq[j]!.end, seq[j + 1]!.start);
+    const validBridge = firstIsAmt ? /^\s*(?:to|for)\s*$/i.test(bridge) : /^\s*(?::\s*|for\s+)?$/i.test(bridge);
+    if (!validBridge) continue;
+    let k = j + 1;
+    while (k + 1 < seq.length && !parallelTaken.has(k + 1) && seq[k + 1]!.amount !== firstIsAmt && listGap(seq[k]!, seq[k + 1]!)) {
+      k++;
+    }
+    const m = k - (j + 1) + 1;
+    if (m !== n) continue;
+    for (let idx = 0; idx < n; idx++) {
+      const a = firstIsAmt ? seq[i + idx]! : seq[j + 1 + idx]!;
+      const p = firstIsAmt ? seq[j + 1 + idx]! : seq[i + idx]!;
+      addPair(pairs, a.id, p.id);
+      parallelTaken.add(i + idx);
+      parallelTaken.add(j + 1 + idx);
+    }
+    i = k;
+  }
+  if (parallelTaken.size > 0) {
+    const rest = seq.filter((_, k) => !parallelTaken.has(k));
+    seq.length = 0;
+    seq.push(...rest);
+  }
+
   for (let i = 0; i < seq.length - 1; ) {
     const a = seq[i]!;
     if (a.amount) {
