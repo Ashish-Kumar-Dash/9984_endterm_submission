@@ -135,7 +135,7 @@ describe('claim 2: a typed unknown spender is approved after the address is type
     expect(second.pending!.render_model.confirmation).toBe('TAINT_EXPLICIT');
   });
 
-  it('the server requires the "I checked" box although no field is untrusted (bug 101)', async () => {
+  it('the server requires the "I checked" box although no field is untrusted (bug 104)', async () => {
     const { second } = await rig().typedThenAnswer(`approve 50 USDC for ${UNKNOWN}`, UNKNOWN);
     const p = second.pending!;
     expect(p.render_model.fields.some((f) => f.untrusted)).toBe(false);
@@ -150,7 +150,7 @@ describe('claim 3: a look-alike sharing 4–5 hex characters at its ends is not 
     expect(LOOKALIKE_RULE.minShared).toBe(6);
   });
 
-  // Bug 100: the near tier fired R15 REQUIRE_EXPLICIT_TAINT_CONFIRM, which the I4 schema refuses (R15 is block-only),
+  // Bug 103: the near tier fired R15 REQUIRE_EXPLICIT_TAINT_CONFIRM, which the I4 schema refuses (R15 is block-only),
   // so every one of these threw at POLICY_CHECKED. It fires under R3 now.
   it.each([[2, 2], [3, 1], [3, 2], [4, 1]])('%i+%i shared: named on the screen, explicit confirmation, not blocked', async (prefix, suffix) => {
     const s = await rig().send(`send 0.01 ETH to ${resembling(prefix, suffix)}`);
@@ -161,7 +161,7 @@ describe('claim 3: a look-alike sharing 4–5 hex characters at its ends is not 
     expect(s.pending!.render_model.warnings.join(' ')).toContain('resembles Alice (0x7099…c79C8)');
   });
 
-  it('a typed one needs the "I checked" box at the server (bug 101)', async () => {
+  it('a typed one needs the "I checked" box at the server (bug 104)', async () => {
     const p = (await rig().send(`send 0.01 ETH to ${resembling(3, 2)}`)).pending!;
     expect(p.render_model.fields.some((f) => f.untrusted)).toBe(false);
     expect(confirmGate(p, { digest: p.digest, taint_ack: false })).toEqual({ status: 428, error: 'TAINT_ACK_REQUIRED' });

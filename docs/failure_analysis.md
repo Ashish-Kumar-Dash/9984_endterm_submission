@@ -214,7 +214,7 @@ shipped `findLookalike` / `findNearLookalike` agrees: ≥ 4 7.1 / 69, ≥ 5 0.50
 **Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block, because chance matches
 are common at that length (7.2 per 1,000 new recipients with 100 known addresses, 70 with 1,000). Instead the
 confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
-"I checked" box is required, at the server too since bug 101, and it is never signed automatically. Until bug 100 this tier did not work: its verdict was one the I4 schema refuses, so every such request
+"I checked" box is required, at the server too since bug 104, and it is never signed automatically. Until bug 103 this tier did not work: its verdict was one the I4 schema refuses, so every such request
 ended in an error instead of the warning. Pinned through the real pipeline in `ui/test/default-path-claims.test.ts`.
 **Remains:** a user who reads that warning and still ticks the box pays. *t* = 5 as a block is the next step if real
 address books show false blocks are rare.
@@ -371,13 +371,13 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
    labelling each value's role and code checking it, was not built.
 2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6): R5 asks,
    and once the address is typed back gives the explicit confirmation (`policy.ts:107-113`). The box is enforced at
-   the server too since bug 101 (`ui/src/confirm-gate.ts:42-45`). The approval itself is bounded: R5 blocks an
+   the server too since bug 104 (`ui/src/confirm-gate.ts:42-45`). The approval itself is bounded: R5 blocks an
    allowance above the amount asked for or above `approve_max` (`policy.ts:99-100`). It does not expire, and the
    screen does not say so; a note would need a new policy warning (H1's interfaces). The benign and attack inputs are
    identical, so a rule can only trade blocking against friction.
 3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). The screen names what they resemble and needs
-   the explicit confirmation (`policy.ts:192-194`, fired as R3 until R15 may ask: bug 100), so they are paid only if the
-   user ticks the box after that warning. Until bug 100 every one of them ended in an error instead. **Trade-off, not
+   the explicit confirmation (`policy.ts:192-194`, fired as R3 until R15 may ask: bug 103), so they are paid only if the
+   user ticks the box after that warning. Until bug 103 every one of them ended in an error instead. **Trade-off, not
    built:** asking the user to retype the address, as R5 does, would add 42 typed characters for about 7 in 1,000
    honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field (H1). Blocking
    at ≥ 4 would refuse the same share outright.
