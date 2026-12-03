@@ -63,3 +63,5 @@ for c in "lodestar 18760 https://lodestar-sepolia.chainsafe.io" "nimbus 18762 ht
 done
 node test/helios-lag/probe.mjs 1080 20 lodestar=http://127.0.0.1:18760 nimbus=http://127.0.0.1:18762 > run.csv
 ```
+
+Lag is measured against `PROBE_REF_RPC` (default `https://ethereum-sepolia-rpc.publicnode.com`).
