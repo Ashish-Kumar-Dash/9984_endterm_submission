@@ -928,7 +928,7 @@
     "id": "112",
     "bug": "\"Send 5 USDC to Alice and 3 to Bob\" asked which token the 3 was in: the sanitizer folds \"5 USDC\" into $amt_1, so the text the token check reads no longer names USDC, and the unitless second item looked like a guess",
     "severity": "Availability: a list with one token asked a question the user had answered",
-    "found_by": "PR #247 (Shivam9336), 2026-12-03",
+    "found_by": "PR #247, 2026-12-03",
     "fix": "The token check also counts the unit of each amount handle (not durations or USD). A list naming two tokens still asks. Tests: `wallet-access-layer/test/intent-guards.test.ts`",
     "status": "Fixed"
    },
@@ -31915,25 +31915,25 @@
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names pays an invoice from Shivam to shivam's saved address",
+   "name": "P5 with near-identical contact names pays an invoice from Morgan to morgan's saved address",
    "status": "passed",
    "ms": 81
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names pays an invoice from shivam2 to shivam2's saved address",
+   "name": "P5 with near-identical contact names pays an invoice from morgan2 to morgan2's saved address",
    "status": "passed",
    "ms": 16
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names still blocks an invoice from Shivam that pays a new address",
+   "name": "P5 with near-identical contact names still blocks an invoice from Morgan that pays a new address",
    "status": "passed",
    "ms": 6
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names still blocks an invoice from Shivam that pays the near-named contact instead",
+   "name": "P5 with near-identical contact names still blocks an invoice from Morgan that pays the near-named contact instead",
    "status": "passed",
    "ms": 9
   },
@@ -43327,19 +43327,19 @@
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "extractValues: code finds the values, never the model does not read the 2 in \"Shivam 2\" as an amount",
+   "name": "extractValues: code finds the values, never the model does not read the 2 in \"Morgan 2\" as an amount",
    "status": "passed",
    "ms": 15
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "extractValues: code finds the values, never the model reads _ in a name as a space, as the sanitiser does: \"Shivam 2\" names Shivam_2",
+   "name": "extractValues: code finds the values, never the model reads _ in a name as a space, as the sanitiser does: \"Morgan 2\" names Morgan_2",
    "status": "passed",
    "ms": 3
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "extractValues: code finds the values, never the model removes the longer name first, so \"Shivam 22\" leaves no 2 behind",
+   "name": "extractValues: code finds the values, never the model removes the longer name first, so \"Morgan 22\" leaves no 2 behind",
    "status": "passed",
    "ms": 1
   },
@@ -43369,25 +43369,25 @@
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule never pay shivam 2 any eth",
+   "name": "twists of words become the same structured rule never pay morgan 2 any eth",
    "status": "passed",
    "ms": 13
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule don't let Shivam2 have any ether",
+   "name": "twists of words become the same structured rule don't let Morgan2 have any ether",
    "status": "passed",
    "ms": 6
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule shivam 2 gets no ETH, ever",
+   "name": "twists of words become the same structured rule morgan 2 gets no ETH, ever",
    "status": "passed",
    "ms": 3
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule Block all ethereum payments to SHIVAM 2",
+   "name": "twists of words become the same structured rule Block all ethereum payments to MORGAN 2",
    "status": "passed",
    "ms": 5
   },
