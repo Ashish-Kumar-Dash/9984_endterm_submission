@@ -1005,7 +1005,7 @@ function Note({ tone, children, more, details }: { tone: keyof typeof TONE; chil
     <div className={`lift rounded-xl border-l-2 px-4 py-3 text-[15px] leading-relaxed ${TONE[tone]}`}>
       <p>{children}</p>
       {details && details.length > 0 && (
-        <ul className="mt-2 space-y-1 border-t border-warn/20 pt-2 text-sm text-ink-2">
+        <ul className="mt-2 space-y-1 break-words border-t border-warn/20 pt-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
           {details.map((d) => (
             <li key={d}>{d}</li>
           ))}

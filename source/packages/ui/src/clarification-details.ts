@@ -18,12 +18,9 @@ const ACTION_VERBS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:approve|allow|allowance)\b/i, 'approve a spender'],
   [/\b(?:revoke|remove\s+approval|cancel\s+approval)\b/i, 'revoke an approval'],
   [/\b(?:grant\s+permission|spending\s+limit|session\s+key|permission)\b/i, 'grant a spending permission'],
-  [/\b(?:balance|explain|check|inspect|what\s+does)\b/i, 'check or explain'],
+  [/\b(?:explain|what\s+does)\b/i, 'explain'],
 ];
 
-function shortAddr(addr: string): string {
-  return /^0x[0-9a-fA-F]{40}$/.test(addr) ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
-}
 
 function detectRequestedActions(text: string): string[] {
   const found: string[] = [];
@@ -44,7 +41,8 @@ function extractPayees(handles: ReadonlyArray<Record<string, unknown>>): string[
     } else if (h.kind === 'ENS' && typeof h.value === 'string') {
       label = h.value;
     } else if (h.kind === 'ADDRESS' && typeof h.value === 'string') {
-      label = shortAddr(h.value);
+      // Whole: a look-alike address shares its first and last characters, so a shortened one hides the difference.
+      label = h.value;
     }
     if (label && !out.includes(label)) out.push(label);
   }
@@ -103,11 +101,8 @@ export function clarificationDetails(s: ClarificationSubmission | null | undefin
   const requestedActions = detectRequestedActions(s.intake?.text ?? '');
   if (
     requestedActions.length >= 2 &&
-    (conflictFields.has('action') ||
-      resolverFlags.has('ACTION_NOT_IN_REQUEST') ||
-      s.intent?.mode === 'CLARIFY' ||
-      resolverFlags.has('CONFLICTING_VALUES') ||
-      ambiguityFlags.size > 0)
+    // Only when the request was found to ask for several actions: the words alone ("send my whole balance") are no evidence.
+    (conflictFields.has('action') || ambiguityFlags.has('MULTIPLE_ACTIONS'))
   ) {
     const prefix = requestedActions.length === 2 ? 'Two different actions' : 'Multiple actions';
     push(`${prefix} detected in your request: ${requestedActions.join(' vs ')}.`);

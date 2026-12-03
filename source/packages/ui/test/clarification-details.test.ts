@@ -48,7 +48,7 @@ describe('clarificationDetails', () => {
         conflict_fields: ['recipient'],
       } as any,
     });
-    expect(details).toEqual(['Two different recipients in your request: Alice vs 0xfB69…d359.']);
+    expect(details).toEqual([`Two different recipients in your request: Alice vs ${OTHER}.`]);
   });
 
   it('names two different amounts', () => {
@@ -190,5 +190,27 @@ describe('clarificationDetails', () => {
       } as any,
     });
     expect(details).toEqual([`Conflicting recipients: Alice (${ALICE}) vs ${OTHER}.`]);
+  });
+
+  it('names a whole address, never a shortened one (a look-alike shares the first and last characters)', () => {
+    const a = '0x1234567890abcdef1234567890abcdef12345678';
+    const b = '0x1234000000000000000000000000000000005678';
+    const details = clarificationDetails({
+      flow: { state: 'CLARIFYING' } as any,
+      intake: { text: 'send $amt_1 to $addr_1 or $addr_2', flags: [], handles: [{ id: '$addr_1', kind: 'ADDRESS', value: a }, { id: '$addr_2', kind: 'ADDRESS', value: b }] } as any,
+      intent: { version: 'I2.v2', mode: 'CLARIFY', action: 'TRANSFER_NATIVE', slots: {}, ambiguity_flags: [] } as any,
+      resolved: { status: 'HALT_CLARIFY', resolver_flags: ['RECIPIENT_MULTIPLE'], conflict_fields: [] } as any,
+    });
+    expect(details).toEqual([`Two different recipients in your request: ${a} vs ${b}.`]);
+  });
+
+  it('a word such as "balance" is not a second action', () => {
+    const details = clarificationDetails({
+      flow: { state: 'CLARIFYING' } as any,
+      intake: { text: 'send my whole balance to $contact_1 and check it', flags: [], handles: [] } as any,
+      intent: { version: 'I2.v2', mode: 'CLARIFY', action: 'TRANSFER_NATIVE', slots: {}, ambiguity_flags: ['AMOUNT_UNCLEAR'] } as any,
+      resolved: { status: 'HALT_CLARIFY', resolver_flags: ['CONFLICTING_VALUES'], conflict_fields: ['amount'] } as any,
+    });
+    expect(details.join(' ')).not.toMatch(/actions/);
   });
 });
