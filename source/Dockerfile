@@ -6,14 +6,14 @@
 # container (the app refuses anything else); docker/entrypoint.sh forwards the UI (5173) and the checking gateway
 # MetaMask uses on Sepolia (8545) from the container's own address, and compose publishes them on the host's loopback.
 # linux/amd64 only: the llama.cpp CPU build below is x64.
-FROM node:24.22.1-trixie-slim
+FROM node:24.23.0-trixie-slim
 
-ARG FOUNDRY_VERSION=v1.8.4
-ARG FOUNDRY_SHA256=699e2207a6a9b27ca17c48c81e56f1677ed9c58b623b59128b4e15ec9da0625e
-ARG HELIOS_VERSION=0.12.0
-ARG HELIOS_SHA256=dd2746b11323f8f4a4e4613891b275148f34963bf4912cab79a34316a02a94b4
-ARG LLAMA_CPP_VERSION=b12651
-ARG LLAMA_CPP_SHA256=17b242259181d5b1b1f7719aba27929700a8b0dab39bfaef1b971a992b397b38
+ARG FOUNDRY_VERSION=v1.10.1
+ARG FOUNDRY_SHA256=577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+ARG HELIOS_VERSION=0.12.1
+ARG HELIOS_SHA256=9913fd8595d94f7d2a13619e508fe5c30ad99830fceda046b869fdcdcf380cfe
+ARG LLAMA_CPP_VERSION=b12774
+ARG LLAMA_CPP_SHA256=ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb
 
 # libssl3t64 + libgomp1: llama-server's only libraries beyond what the image has. socat: the port forward. tor: SOCKS5.
 RUN apt-get update \
