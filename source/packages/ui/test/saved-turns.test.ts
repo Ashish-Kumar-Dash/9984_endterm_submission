@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { recallable, toSaved } from '../app/saved-turns.ts';
 
-type Turn = { id: string; segments: Array<{ text: string; pasted: boolean }>; events: unknown[]; view: { state: string; blocked: { kind: string; count: number } | null } | null; running: boolean; error: string | null };
+type Turn = { id: string; segments: Array<{ text: string; pasted: boolean }>; documents?: Array<{ id: string; name: string; type: string; size: number }>; events: unknown[]; view: { state: string; blocked: { kind: string; count: number } | null } | null; running: boolean; error: string | null };
 const turn = (over: Partial<Turn>): Turn => ({ id: 'r', segments: [{ text: 'send 1 ETH to Alice', pasted: false }], events: [], view: null, running: false, error: null, ...over });
 const view = (blocked: { kind: string; count: number } | null): Turn['view'] => ({ state: 'DONE', blocked });
 
@@ -63,6 +63,14 @@ describe('toSaved', () => {
     const [t] = toSaved([turn({ view: view(null), running: true })]);
     expect(t!.running).toBe(false);
     expect(t!.error).toMatch(/Interrupted/);
+  });
+  it('clears attached documents when transcripts are off or the turn is blocked, and keeps them when transcripts are on', () => {
+    const docs = [{ id: 'doc-1', name: 'invoice.pdf', type: 'pdf', size: 120 }];
+    const clean = turn({ segments: [], documents: docs, view: view(null) });
+    const blocked = turn({ segments: [], documents: docs, view: view({ kind: 'SEED_PHRASE', count: 1 }) });
+    expect(toSaved([clean], false)[0]!.documents).toBeUndefined();
+    expect(toSaved([blocked], true)[0]!.documents).toBeUndefined();
+    expect(toSaved([clean], true)[0]!.documents).toEqual(docs);
   });
 });
 

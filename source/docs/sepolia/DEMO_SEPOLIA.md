@@ -52,7 +52,7 @@ Before commencing the demonstration, verify each prerequisite item:
   - Role split on Tier 2 (the built-in default): reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts and receipt lookups to Tatum/1RPC.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
-  - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x1495188052DeeF78c8772e438173419c7534bD21`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its bytecode is not verified against this source (README, Known limits item 2). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
+  - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its code is this source's build byte for byte (`node packages/assertions/scripts/check-deployment.ts`). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
   - Verified token registry validated via `pnpm --filter sepolia-layer sepolia:check-registry`.
 - [ ] **OS-Level Traffic Monitor**:
   - Mitmweb / Wireshark active on browser network traffic, confirming zero third-party telemetry egress.
