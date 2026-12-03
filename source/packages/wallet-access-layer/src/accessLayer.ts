@@ -222,15 +222,21 @@ function bindUploadDocumentSlots(
     const missingSlotFlag = intent.ambiguity_flags.some((f) =>
       ['MISSING_RECIPIENT', 'MISSING_AMOUNT', 'MISSING_ASSET', 'MISSING_SPENDER'].includes(f),
     );
-    const docOrPayCue =
-      /\b(?:pay|send|transfer|wire|settle|approve|invoice|bill|receipt|pdf|doc(?:ument)?|file|attach(?:ed|ment)?|this|it)\b/i.test(
-        userText,
-      );
+    // A payment needs a payment verb in the user's own words (or the planner's own missing-slot flag). "this", "it",
+    // "pdf", "file" or "invoice" alone are not one: "tell me about this pdf" or "summarise the invoice" with an
+    // invoice attached was turned into a payment to the document's payee. Asking about the document never pays it.
+    const payVerb = /\b(?:pay|send|transfer|wire|settle|approve)\b/i.test(userText);
+    const aboutTheDoc = /\b(?:explain|summari[sz]e|summary|describe|read|review|check|verify|analy[sz]e|translate|tell me|show me|look at|what)\b/i.test(userText);
+    const partyHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+    const amtHandles = intake.handles.filter((h) => h.kind === 'AMOUNT');
+    const isApprove = intent.ambiguity_flags.includes('MISSING_SPENDER') || /\bapprove\b/i.test(userText);
+    // Code does not choose between two payees or two amounts the user typed, and a spender always comes from the
+    // user's words: a document's address is never made a spender. Those stay the planner's question.
+    const unambiguous = partyHandles.length <= 1 && amtHandles.length <= 1 && (!isApprove || partyHandles.length === 1);
 
-    if (!looksLikeHelp && (missingSlotFlag || docOrPayCue)) {
-      const isApprove = intent.ambiguity_flags.includes('MISSING_SPENDER') || /\bapprove\b/i.test(userText);
-      const partyHandle = intake.handles.find((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
-      const amtHandle = intake.handles.find((h) => h.kind === 'AMOUNT');
+    if (!looksLikeHelp && !aboutTheDoc && (missingSlotFlag || payVerb) && unambiguous) {
+      const partyHandle = partyHandles[0];
+      const amtHandle = amtHandles[0];
       const rawUnit = amtHandle?.kind === 'AMOUNT' ? amtHandle.unit?.toUpperCase() : undefined;
       const unit = rawUnit === 'WEI' || rawUnit === 'GWEI' ? 'ETH' : rawUnit;
 
@@ -277,11 +283,8 @@ function bindUploadDocumentSlots(
         ...intent,
         slots: {
           ...intent.slots,
-          ...(partyMissing
-            ? isApprove
-              ? { spender: { kind: 'doc_role', value: `${docHandle}.PAYEE` } }
-              : { recipient: { kind: 'doc_role', value: `${docHandle}.PAYEE` } }
-            : {}),
+          // A missing spender stays missing (the resolver asks): a document's address is never made a spender.
+          ...(partyMissing && !isApprove ? { recipient: { kind: 'doc_role', value: `${docHandle}.PAYEE` } } : {}),
           ...(amountMissing ? { amount: { kind: 'doc_role', value: `${docHandle}.AMOUNT_DUE` } } : {}),
           ...(assetMissing ? { asset: { kind: 'doc_role', value: `${docHandle}.TOKEN` } } : {}),
         },
