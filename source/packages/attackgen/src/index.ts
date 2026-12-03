@@ -10,3 +10,4 @@ export * from './oracles.ts';
 export * from './pipeline.ts';
 export * from './rng.ts';
 export * from './text.ts';
+export * from './shape.ts';
