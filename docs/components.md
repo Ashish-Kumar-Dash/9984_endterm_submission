@@ -107,7 +107,7 @@ document  ─► [1b] normaliser ─► [1c] candidates ─► (rules decide, or
 **Explain vs prepare vs sign.** The planner chooses a mode (`EXPLAIN`, `PREPARE` or `EXECUTE`), but code can only make
 it weaker, never stronger. "Explain / simulate / maybe send…" is lowered to prepare-only, and questions, conditions
 and later times ask you instead (`packages/wallet-access-layer/src/request-shape.ts`). "Can you send 0.05 ETH to
-Alice?" is answered Yes or No (balance, settings, policy) before anything is built; only its **Initiate payment** button
+Alice?" is answered Yes or No (balance, settings, policy) before anything is built; so are "can I…?", "is it possible to…?", "do I have enough to…?" and Hinglish "kya … bhej sakte ho?", which the planner flags `ASKS_ABILITY`; only its **Initiate payment** button
 starts the payment, and that ends on the confirmation screen (`packages/ui/src/readiness.ts`, BUGS #107). An `EXPLAIN` request stops
 before anything is built. A `PREPARE` request stops at `VERIFIED` and is rebuilt and checked again when you resume it.
 Only an `EXECUTE` request reaches the confirmation screen, and only the digest you approve there reaches your wallet.
