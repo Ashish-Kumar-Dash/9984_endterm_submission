@@ -1,6 +1,6 @@
 # Developer trace page
 
-A second page next to the chat that shows, for every request, where it stopped and why, in one look.
+A second page next to the chat that shows, for every request, where it stopped and why, at a glance.
 
 ## Turn it on
 
@@ -24,7 +24,7 @@ The server prints a second link next to the chat link:
   http://127.0.0.1:5173/dev.html#token=…
 ```
 
-Open it in a second tab and use the chat as usual. Each request shows up in the list on the left within about 1.5 s.
+Open it in a second tab and use the chat as usual. Each request appears in the list on the left within about 1.5 s.
 
 ## What it shows
 
@@ -56,5 +56,5 @@ Open it in a second tab and use the chat as usual. Each request shows up in the 
 ## Privacy
 
 The trace holds what the chat page never shows: the sanitised text, addresses, amounts, document candidates, and the
-full model prompts and answers. It stays in the server's memory and is gone when the server stops. Keep the switch off
-unless you are debugging. Requests proposed by an MCP agent are traced like chat requests (kind `agent_proposal`, `packages/ui/src/server.ts` `agentTrace`).
+full model prompts and answers. It stays in the server's memory and is gone when the server stops. Leave `ACL_DEV_UI` off
+except when debugging. Requests proposed by an MCP agent are traced like chat requests (kind `agent_proposal`, `packages/ui/src/server.ts` `agentTrace`).
