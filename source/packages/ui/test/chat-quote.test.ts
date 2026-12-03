@@ -8,7 +8,23 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { Composer } from '../app/Composer.tsx';
 import { EMPTY, applyEdit, buildSegments } from '../app/provenance.ts';
-import { MAX_QUOTE, addQuote, quotableSelection, quoteText } from '../app/quote.ts';
+import { MAX_QUOTE, addQuote, markQuotes, quotableSelection, quoteText } from '../app/quote.ts';
+
+describe('markQuotes', () => {
+  const q = '> Blocked: R5\n';
+  it('marks only pasted segments the Quote button inserted', () => {
+    const segs = [{ text: 'what is this? ', pasted: false }, { text: q, pasted: true }];
+    expect(markQuotes(segs, [q])).toEqual([segs[0], { text: q, pasted: true, quote: true }]);
+  });
+  it('leaves "> " text alone when it did not come from the Quote button, typed or pasted', () => {
+    const segs = [{ text: '> typed\n', pasted: false }, { text: '> pasted from mail\n', pasted: true }];
+    expect(markQuotes(segs, [])).toEqual(segs);
+    expect(markQuotes(segs, [q])).toEqual(segs);
+  });
+  it('never marks typed text, even when it matches a quote', () => {
+    expect(markQuotes([{ text: q, pasted: false }], [q])).toEqual([{ text: q, pasted: false }]);
+  });
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
