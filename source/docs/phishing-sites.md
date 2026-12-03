@@ -14,12 +14,12 @@ forward. The policy engine blocks.
 
 Both use the one rule in `@acl/lookalike` (`domains.ts`), so they cannot drift apart. The bridge maps the flag to
 `PolicyInput.lookalike_domain`. R17 blocks in PREPARE and EXECUTE. In EXPLAIN the flag is kept so the explanation can warn,
-and nothing is blocked: "is uinswap.org the real Uniswap?" deserves an answer.
+and nothing is blocked, because a question such as "is uinswap.org the real Uniswap?" should receive an answer.
 
 ## The rule
 
 A host is compared with `KNOWN_DAPP_DOMAINS` (42 dApp, wallet, bridge and explorer sites) after decoding punycode
-and removing `www.`. A known site or any subdomain of one (`app.uniswap.org`) is fine. Otherwise the strongest match wins:
+and removing `www.`. A known site or any subdomain of one (`app.uniswap.org`) is accepted. Otherwise the strongest match wins:
 
 | Reason | Example | Test |
 |---|---|---|
@@ -38,11 +38,11 @@ Hosts are found in `http(s)://` and `ws(s)://` URLs (a `user@` prefix is skipped
   for them, so `curve.com` and `safe-deposit.com` pass.
 - **Short names** (under 5 letters: Aave, Lido, ENS) get no typo check, so `dave.com` and `lidl.com` pass. `aave-claim.com`
   is still caught as added words.
-- **A real site we do not know** is never flagged; only resemblance to a listed site is.
+- **A real site not on the list** is never flagged; only resemblance to a listed site is.
 - **A legitimate look-alike** (a project's second domain) can be exempted in code: the resolver and the reader take a
   list of trusted sites (`ResolverEnvironment.trustedDomains`, `QuarantinedReaderOptions.trustedDomains`). The running
   app passes none, and the settings file and Settings panel have no field for it, so in the app there is no way to
-  unblock one yet, although the block message says to add it to the trusted sites in settings (`domains.ts`).
+  unblock one yet, even though the block message says to add it to the trusted sites in settings (`domains.ts`).
 
 ## What it does not do
 

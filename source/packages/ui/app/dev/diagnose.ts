@@ -337,7 +337,7 @@ function hintsFor(trace: DevTrace, resolved: any, pi: any): string[] {
     h.push(`Action/asset mismatch: the planner chose TRANSFER_NATIVE, but the asset resolved to ${asset.symbol}. The resolver raises CONFLICTING_VALUES.`);
   }
   if (pi?.reader_rules_fired?.includes('P5_VENDOR_MISMATCH')) {
-    h.push('R16 fires when ANY saved contact whose name fuzzy-matches the document\'s vendor line (Jaro-Winkler ≥ 0.92) has a different address, even if another contact with the same name has the right one. Check for near-duplicate contact names (e.g. "shivam" and "shivam2").');
+    h.push('R16 fires when ANY saved contact whose name fuzzy-matches the document\'s vendor line (Jaro-Winkler ≥ 0.92) has a different address, even if another contact with the same name has the right one. Check for near-duplicate contact names (e.g. "morgan" and "morgan2").');
   }
   if (pi && pi.limits && pi.token && pi.limits.token?.toLowerCase?.() !== pi.token.address?.toLowerCase?.()) {
     h.push(`Limits are set for ${pi.limits.token} but the request is for ${pi.token.address}: R4 blocks because no limit applies to this token.`);

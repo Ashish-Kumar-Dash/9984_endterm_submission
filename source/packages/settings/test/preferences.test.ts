@@ -5,11 +5,11 @@ import {
   type ModelAnswer, type PreferenceContact, type PreferenceToken, type StoredPreference,
 } from '../src/index.ts';
 
-const SHIVAM = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+const MORGAN = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
 const CONTACTS: PreferenceContact[] = [
   { contact_id: 'alice', label: 'Alice', address: ADDR.alice },
-  { contact_id: 'shivam-2', label: 'Shivam 2', address: SHIVAM },
-  { contact_id: 'shivam-22', label: 'Shivam 22', address: ADDR.vendor },
+  { contact_id: 'morgan-2', label: 'Morgan 2', address: MORGAN },
+  { contact_id: 'morgan-22', label: 'Morgan 22', address: ADDR.vendor },
 ];
 const TOKENS: PreferenceToken[] = [
   { token: 'ETH', symbol: 'ETH', decimals: 18 },
@@ -25,26 +25,26 @@ function compile(sentence: string, answer: (o: ReturnType<typeof compileOptions>
 }
 
 describe('extractValues: code finds the values, never the model', () => {
-  it('does not read the 2 in "Shivam 2" as an amount', () => {
-    expect(extractValues('never pay shivam 2 any eth', CONTACTS).amounts).toEqual([]);
-    expect(extractValues('never pay Shivam 2 more than 0.5 ETH', CONTACTS).amounts).toEqual(['0.5']);
+  it('does not read the 2 in "Morgan 2" as an amount', () => {
+    expect(extractValues('never pay morgan 2 any eth', CONTACTS).amounts).toEqual([]);
+    expect(extractValues('never pay Morgan 2 more than 0.5 ETH', CONTACTS).amounts).toEqual(['0.5']);
   });
-  it('reads _ in a name as a space, as the sanitiser does: "Shivam 2" names Shivam_2', () => {
-    const contacts = [{ ...CONTACTS[1]!, label: 'Shivam_2' }];
-    expect(extractValues('never pay shivam 2 any eth', contacts).amounts).toEqual([]);
-    expect(extractValues('never pay Shivam_2 more than 0.5 ETH', contacts).amounts).toEqual(['0.5']);
+  it('reads _ in a name as a space, as the sanitiser does: "Morgan 2" names Morgan_2', () => {
+    const contacts = [{ ...CONTACTS[1]!, label: 'Morgan_2' }];
+    expect(extractValues('never pay morgan 2 any eth', contacts).amounts).toEqual([]);
+    expect(extractValues('never pay Morgan_2 more than 0.5 ETH', contacts).amounts).toEqual(['0.5']);
     expect(namesContact('smith, bob', 'Bob_Smith')).toBe(true);
   });
-  it('removes the longer name first, so "Shivam 22" leaves no 2 behind', () => {
-    expect(extractValues('block shivam 22', CONTACTS).amounts).toEqual([]);
+  it('removes the longer name first, so "Morgan 22" leaves no 2 behind', () => {
+    expect(extractValues('block morgan 22', CONTACTS).amounts).toEqual([]);
   });
   it('finds addresses (checksummed) and keeps their digits out of the amounts', () => {
-    const ex = extractValues(`never send anything to ${SHIVAM.toLowerCase()} above 3 usdc`, CONTACTS);
-    expect(ex.addresses).toEqual([SHIVAM]);
+    const ex = extractValues(`never send anything to ${MORGAN.toLowerCase()} above 3 usdc`, CONTACTS);
+    expect(ex.addresses).toEqual([MORGAN]);
     expect(ex.amounts).toEqual(['3']);
   });
   it('reads "0.5eth" and "1.25 ETH" but not a digit glued to a name', () => {
-    expect(extractValues('over 0.5eth or 1.25 ETH, not shivam2', CONTACTS).amounts).toEqual(['0.5', '1.25']);
+    expect(extractValues('over 0.5eth or 1.25 ETH, not morgan2', CONTACTS).amounts).toEqual(['0.5', '1.25']);
   });
 });
 
@@ -68,18 +68,18 @@ describe('the output grammar only offers what code built', () => {
 
 describe('twists of words become the same structured rule', () => {
   // What a model reading each sentence is expected to pick; the deterministic part then must agree on the rule.
-  const neverShivamEth = (o: ReturnType<typeof compileOptions>): ModelAnswer => {
+  const neverMorganEth = (o: ReturnType<typeof compileOptions>): ModelAnswer => {
     expect(o.counterparty).toContain('contact_2');
     return { rules: [{ effect: 'BLOCK', counterparty: 'contact_2', asset: 'ETH', above: 'NONE' }] };
   };
-  for (const sentence of ['never pay shivam 2 any eth', "don't let Shivam2 have any ether", 'shivam 2 gets no ETH, ever', 'Block all ethereum payments to SHIVAM 2']) {
+  for (const sentence of ['never pay morgan 2 any eth', "don't let Morgan2 have any ether", 'morgan 2 gets no ETH, ever', 'Block all ethereum payments to MORGAN 2']) {
     it(sentence, () => {
-      const d = compile(sentence, neverShivamEth);
+      const d = compile(sentence, neverMorganEth);
       expect(d.problems).toEqual([]);
       expect(d.rules).toHaveLength(1);
-      expect(d.rules[0]!.rule).toEqual({ effect: 'BLOCK', counterparty: { kind: 'CONTACT', contact_id: 'shivam-2', label: 'Shivam 2', address: SHIVAM }, asset: 'ETH', above: null });
+      expect(d.rules[0]!.rule).toEqual({ effect: 'BLOCK', counterparty: { kind: 'CONTACT', contact_id: 'morgan-2', label: 'Morgan 2', address: MORGAN }, asset: 'ETH', above: null });
       expect(d.rules[0]!.warnings).toEqual([]);
-      expect(d.rules[0]!.plain).toBe('Never send any ETH to Shivam 2 (0x90F7…b906).');
+      expect(d.rules[0]!.plain).toBe('Never send any ETH to Morgan 2 (0x90F7…b906).');
     });
   }
 
@@ -100,9 +100,9 @@ describe('twists of words become the same structured rule', () => {
 
 describe('code checks the model\'s picks against the sentence', () => {
   it('warns when the model picks a contact the sentence does not name', () => {
-    const d = compile('never pay shivam 2 any eth', () => ({ rules: [{ effect: 'BLOCK', counterparty: 'contact_1', asset: 'ETH', above: 'NONE' }] }));
+    const d = compile('never pay morgan 2 any eth', () => ({ rules: [{ effect: 'BLOCK', counterparty: 'contact_1', asset: 'ETH', above: 'NONE' }] }));
     expect(d.rules[0]!.warnings.join(' ')).toContain('does not name Alice');
-    expect(d.problems.join(' ')).toContain('names Shivam 2, but no rule');
+    expect(d.problems.join(' ')).toContain('names Morgan 2, but no rule');
   });
   it('warns when the token is not in the sentence', () => {
     const d = compile('never pay alice', () => ({ rules: [{ effect: 'BLOCK', counterparty: 'contact_1', asset: 'USDC', above: 'NONE' }] }));
@@ -149,6 +149,6 @@ describe('toEnforced: what R18 reads', () => {
     expect(toEnforced(stored({ effect: 'BLOCK', counterparty: { kind: 'ANYONE' }, asset: 'DAI', above: null }), TOKENS, CONTACTS)).toBeNull();
   });
   it('plain words never come from the model', () => {
-    expect(plainWords({ effect: 'BLOCK', counterparty: { kind: 'ADDRESS', address: SHIVAM }, asset: 'USDC', above: null })).toBe(`Never send any USDC to ${SHIVAM}. Token approvals count as payments.`);
+    expect(plainWords({ effect: 'BLOCK', counterparty: { kind: 'ADDRESS', address: MORGAN }, asset: 'USDC', above: null })).toBe(`Never send any USDC to ${MORGAN}. Token approvals count as payments.`);
   });
 });

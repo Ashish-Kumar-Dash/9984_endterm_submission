@@ -7,8 +7,7 @@
 - **Produces:** AuditEvent
 - **Consumes:** all
 
-Shared types
-and the approval digest come from `@acl/interfaces` (D-006, D-010); nothing here redefines them.
+Shared types and the approval digest come from `@acl/interfaces` (D-006, D-010); nothing here redefines them.
 
 ## `src/machine.ts`
 
@@ -49,7 +48,7 @@ stateDiagram-v2
   FAILED --> [*]
 ```
 
-`test/diagram.test.ts` fails if this diagram and `EDGES` ever differ. Edges marked `*` are not in the §4.2 diagram
+`test/diagram.test.ts` fails if this diagram and `EDGES` differ. Edges marked `*` are not in the §4.2 diagram
 (open decision 1).
 
 ### Guards (tested in `test/machine.test.ts`)
@@ -66,7 +65,7 @@ stateDiagram-v2
 
 A fast-check property drives random call sequences (3,000 runs, fixed seed) and checks that every logged transition is
 in `EDGES`, that `SENT_TO_WALLET` always follows an approval of the same digest, and that `AUTO_REDEEM` only follows
-`ALLOW_AUTO`. It also asserts the runs actually reach those states, so it cannot pass vacuously. Tests use the shared
+`ALLOW_AUTO`. It also asserts that the runs reach those states, so it cannot pass vacuously. Tests use the shared
 `fixtures` from `@acl/interfaces` (T1 batch, render model, bundle, verdicts).
 
 ### How callers use it
@@ -104,7 +103,7 @@ user opted into transcript retention. Uncaught exceptions take the same path (`i
 **Runtime honeytoken.** One random fake secret per install, stored only in this encrypted database. If it appears in a log line
 it is redacted and raises `alert.honeytoken` and `onAlert` (tested in `audit.test.ts`). It is a tripwire for accidental
 leaks into the log. The egress gateway does not look for it: its outbound check is `containsSecret` from
-`@acl/sanitizer` (`packages/egress/src/index.ts`), and it only sees traffic through our gateway.
+`@acl/sanitizer` (`packages/egress/src/index.ts`), and it sees only traffic that passes through the gateway.
 
 **Tools** (key from the `AUDIT_DB_KEY` environment variable, never the command line):
 
