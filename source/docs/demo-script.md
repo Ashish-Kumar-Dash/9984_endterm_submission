@@ -124,17 +124,20 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
 
 ### 10. Privacy Receipt
 - **Input 1 (Option B, Sepolia):** After step 2 is mined, click the **Privacy receipt** line under the reply.
-  - **Expected Screen:** The line reads `Privacy receipt: N outside parties · Tor off`. Opened, it lists each party
-    with its route (`direct (sees your IP address)` or `through Tor`), then `Saw:` in kind, never the value (for
-    example `your address (a balance read)`, `each address read inside a batch of 8 (7 decoys)`, `your IP address`) and
-    `Why:` (for example `to price the amount`, `to send your signed transaction`). The mined transaction is listed
-    under `everyone (the public chain)`. The last line says whether Tor was on, off or on for some of it. With Tor on
-    in Settings, the same request shows `through Tor` and `Tor: on for everything this app sent out`. When the only outside party is the public chain (or MetaMask's own RPC),
-    the line reads `Tor: not used, this app sent nothing out itself.`
+  - **Expected Screen:** The line reads `Privacy receipt: N outside parties · Tor off`, N counting each provider once.
+    Opened, a table with the columns `Who`, `What it saw` and `Why` (stacked cards in a narrow window). Who is the
+    provider's host with its job under it (`reads the chain`, `checks answers`, `estimates the fee`, `sends your
+    transaction`) and `via MetaMask` for MetaMask's calls through the gateway. What it saw is in kind, never the value
+    (for example `Your address, hidden among 7 decoys.`, `The draft transaction: from, to, amount.`). Why is one reason
+    (for example `to price the amount`, `to send your signed transaction`). Each provider and job appears once. The
+    mined transaction is listed under `Everyone (the public chain)`. Under the table: `Tor is off, so each provider here
+    saw your IP address.` With Tor on in Settings: `Tor is on for everything this app sent, so those providers saw a
+    Tor relay’s address, not yours.` When the only outside party is the public chain (or MetaMask's own RPC), it reads
+    `Tor was not used: this app sent nothing out itself.`
 - **Input 2 (Option A, Anvil):** Open the receipt under step 4's `DENIED` reply.
   - **Expected Screen:** `Privacy receipt: nothing left this machine`. Opened: `Nothing left this machine for this
-    request.`, what stayed on this computer (the model, and the local chain if it was read) and `Tor: not needed, nothing went to an
-    outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A transaction mined on Anvil that this
+    request.`, what stayed on this computer (the model, and the local chain if it was read) and `Tor was not needed: nothing went to
+    an outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A transaction mined on Anvil that this
     app signed (the Anvil test account) stays here too: it is listed as `the transaction, on the local test chain (not
     public)`. Signed in MetaMask, MetaMask sends it through its own RPC, so the receipt lists that RPC as one outside
     party, with `Tor not used`.

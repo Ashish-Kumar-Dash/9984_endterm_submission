@@ -221,15 +221,22 @@ once per hour, and the Audit tab shows them as one row per hour (`backgroundFile
 the console still prints every call).
 
 **Privacy receipt, under each reply (2026-12-03):** the same events, per party, folded under every finished reply in
-the chat: who (provider and role, Helios and its upstream, MetaMask's RPC, a remote model, the public chain), what it
-saw in kind ("your address (a balance read)", "the ENS name you looked up", "your IP address" when Tor did not carry
-it), why the app asked (resolve a name, price the amount, cross-check, send the transaction), and whether Tor was on,
-off or on for part of it. Local work (the model on this computer, a local chain, a transaction mined on the local test chain: `chain_id` 31337 on
+the chat as a three-column table, Who, What it saw and Why (stacked cards in a column narrower than 520 px). Who is
+the provider's host as the audit log stores it (Helios and its upstream, MetaMask's own RPC, a remote model, the public
+chain), with its job in plain words under it ("reads the chain", "checks answers", "estimates the fee", "sends your
+transaction") and a small "via MetaMask" tag for MetaMask's calls through the gateway. What it saw is in kind ("Your
+address, hidden among 7 decoys.", "The draft transaction: from, to, amount.", "Only general network info (block,
+fees). Nothing about you."), and Why is one reason ("to read the chain for this request", "a second provider, to
+compare answers", "to send your signed transaction"). Rows for the same provider and job are merged into one line, with
+their saw-items and reasons de-duplicated; nothing is dropped. The IP address is said once, under the table: "Tor is
+off, so each provider here saw your IP address", or with Tor on that the providers saw a Tor relay's address; when Tor
+carried only part of it, the rows that went without it are marked "saw your IP". The summary line counts distinct
+parties, so a provider with two jobs counts once. Local work (the model on this computer, a local chain, a transaction mined on the local test chain: `chain_id` 31337 on
 the `on_chain` event) is listed as staying here, and a
 request that reached no outside party says "nothing left this machine". A "Chain calls" line counts each JSON-RPC call
 the request made, local or outside, from the egress rows' own method lists (`calls` on the `egress` event, repeats
 kept): a balance answer shows, for example, "eth_getBalance ×1, eth_call ×2". A transaction MetaMask broadcast is listed
-under "the RPC your wallet is set to" unless the wallet-route probe (`ui/src/wallet-route.ts`) saw MetaMask's own reads
+under "MetaMask’s own RPC" unless the wallet-route probe (`ui/src/wallet-route.ts`) saw MetaMask's own reads
 reach this app's gateway; then the broadcast event carries `wallet_route: gateway`, and the gateway's own rows say where
 it went (the local chain on Anvil). The Audit panel follows the same rule (`packages/ui/app/privacy-receipt.ts`; tests:
 `packages/ui/test/privacy-receipt.test.ts`, `privacy-receipt-screen.test.ts`). Model requests were not recorded per
