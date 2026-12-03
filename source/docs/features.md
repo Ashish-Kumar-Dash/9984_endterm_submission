@@ -128,7 +128,7 @@ The 3,110-attack injection campaign is committed and summarised in
   today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
   shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
-  chat and the Contacts panel; a pasted address is saved as your contact after a "check it" warning (since 2026-12-03; contacts saved from a paste before then stay untrusted). Limits: the Settings panel and
+  chat and the Contacts panel; a pasted address is saved as untrusted for good. Limits: the Settings panel and
   `pnpm settings`, never through the model; raising a limit needs a second confirmation.
 - [ ] **Swaps and wrapping ETH to WETH.** Not supported: there is no swap or wrap action, and R1 blocks arbitrary
   contract calls.
@@ -236,7 +236,7 @@ The 3,110-attack injection campaign is committed and summarised in
   pasted values stay untrusted.
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
-- **Panels:** contacts (with laundering checks: a pasted address must be checked before it is saved, look-alike addresses are reported, look-alike names are refused),
+- **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
