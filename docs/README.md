@@ -59,6 +59,7 @@ pnpm run doctor
 | Goal                                                | Needs                             | Commands                                                                                                                   |
 | --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Run the tests and the attack table                  | Node, pnpm                        | `pnpm install`, `pnpm test`, `pnpm ablation`                                                                               |
+| Reproduce the failures in one command               | Node, pnpm                        | `pnpm install`, `pnpm repro` (attack table with its cost, exhaustive sweeps, open bugs)                                    |
 | Click through the app with no model                 | + Foundry                         | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model on a local chain        | + llama.cpp and the GGUF          | §2, then §4                                                                                                                |
 | The app on Sepolia                                  | + MetaMask with Sepolia ETH       | §2, then §3                                                                                                                |
@@ -147,6 +148,7 @@ pnpm test           # unit, integration and end-to-end tests
 pnpm typecheck
 pnpm adversarial    # only the adversarial tests, grouped by target
 pnpm ablation       # the layer-by-layer attack table
+pnpm repro          # the failures in one command: attack table with cost, exhaustive sweeps, open bugs
 ```
 
 On a 16 GB laptop, use `pnpm exec vitest run --maxWorkers=3` if workers crash with exit code `0xC0000142`. Tests that
@@ -180,6 +182,7 @@ graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, r
 | `pnpm test`                                                                 | 235 s on an idle machine; about 19 min with `--maxWorkers=3` on a loaded one |
 | `pnpm typecheck`                                                            | 16 s                                                                         |
 | `pnpm ablation`                                                             | 17.7 s (760 runs)                                                            |
+| `pnpm repro`                                                                | 91–125 s (sweeps on 4 jobs); `--quick` 16 s                                  |
 | The 50-test on-chain slice with the real model                              | about 25 min on a CPU                                                        |
 | The full on-chain campaign (2,468 document tests)                           | 11.5 h on an RTX 3050 laptop GPU                                             |
 
