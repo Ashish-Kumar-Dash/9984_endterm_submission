@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where the v2.1 design (removed; in git history)
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
