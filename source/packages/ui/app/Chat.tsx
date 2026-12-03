@@ -436,7 +436,7 @@ function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswer
           </button>
         </div>
       );
-    case 'EXPLAINED': {
+    case 'STOPPED':
       if (v.stopped) {
         return (
           <div className="space-y-3">
@@ -454,6 +454,8 @@ function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswer
           </div>
         );
       }
+      return <Note tone="neutral">Stopped. Nothing was signed or sent.</Note>;
+    case 'EXPLAINED': {
       if (v.reminder_cancelled) {
         return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
       }
