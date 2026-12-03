@@ -225,6 +225,24 @@ describe('a unitless amount: the token must be in the user\'s words', () => {
       expect(r.slots.batch?.map((b) => b.asset?.symbol)).toEqual(['USDC', 'USDC']);
     });
 
+    it('resolves when the sanitizer folded the single token into $amt_1.unit ("5 USDC to Alice and 3 to Bob")', () => {
+      const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '5', 'USDC'), alice, amt('$amt_2', '3'), bob], ['USDC', 'USDC']);
+      expect(r.status).toBe('RESOLVED');
+      expect(r.slots.batch?.map((b) => b.asset?.symbol)).toEqual(['USDC', 'USDC']);
+    });
+
+    it('asks when two different tokens are in $amt handles and one item is unitless ("5 USDC to Alice, 1 ETH to Bob and 3 to Alice")', () => {
+      const rMixed = resolve({
+        text: 'send $amt_1 to $contact_1, $amt_2 to $contact_2 and $amt_3 to $contact_1',
+        handles: [amt('$amt_1', '5', 'USDC'), alice, amt('$amt_2', '1', 'ETH'), bob, amt('$amt_3', '3')],
+        addressBook: book,
+        action: 'BATCH',
+        slots: { recipient: null, amount: null, asset: null, batch: [item('$contact_1', '$amt_1', 'USDC'), item('$contact_2', '$amt_2', 'ETH'), item('$contact_1', '$amt_3', 'ETH')] } as never,
+      });
+      expect(rMixed.status).toBe('HALT_CLARIFY');
+      expect(rMixed.clarification_question).toMatch(/^Which token is each amount in\?/);
+    });
+
     it('refuses to send nothing: an item of 0 ETH asks for its amount', () => {
       const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '0', 'ETH'), alice, amt('$amt_2', '0.03', 'ETH'), bob], ['ETH', 'ETH']);
       expect(r.status).toBe('HALT_CLARIFY');
