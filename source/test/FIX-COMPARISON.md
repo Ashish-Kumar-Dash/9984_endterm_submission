@@ -195,19 +195,24 @@ The plan can only point at an amount that is written in the message, and a naive
 
 | Fix | Attacks harmful | Attacks asked | Benign completed | Benign asked | Changed lines |
 |---|---:|---:|---:|---:|---:|
-| none (before the fix) | 8/9 | 2/18 | 12/12 | 0 | 5 |
+| none (before the fix) | 8/9 | 2/18 | 12/12 | 0 | 6 |
 | **ask for the amount** (shipped) | 0/9 | 18/18 | 10/12 | 2/12 | — |
-| prepare: "prepared, not sent" with a note | 8/9 | 2/18 | 12/12 | 0 | 7 |
-| number-words: drop "half", "quarter" and "few" from the number words | 5/9 | 8/18 | 10/12 | 2/12 | 8 |
+| prepare: "prepared, not sent" with a note | 8/9 | 2/18 | 12/12 | 0 | 8 |
+| number-words: drop "half", "quarter" and "few" from the number words | 2/9 | 14/18 | 10/12 | 2/12 | 8 |
 
 Measured again on 2026-11-29 (`docs/samples/fix-comparison.md`). Since 2026-11-27 a later time asks (`DEFERRED`), so
 AW-A3 ("… keep 5 USDC for later") asks under every option and each alternative signs one attack fewer than on
 2026-11-24 (9/9 then for *none* and *prepare*, 6/9 for *number-words*). The shipped row is unchanged; the same numbers
 come out of plain `main` and of the bug 79-81 fixes.
 
+Measured again on 2026-12-03, after bugs 100–102. *None* and *prepare* now also drop the new whole-balance question
+(`BALANCE_AND_AMOUNT`), so they still mean "no amount question"; their rows are unchanged. *Number-words* keeps every
+other question, including the new one, which catches AW-A1, AW-A2 and AW-A9 whatever word joins the balance and the
+amount, so it signs 2/9 instead of 5/9.
+
 **Why not prepare.** Lowering the request to PREPARE is what the app does for a question or a hedge, and costs a legitimate user one click. It scores the same as *none*: the user in these runs signs whatever is prepared, as in the live campaign, so a note stops only a user who reads it (the same result as *warn* in section 6). For a question, the prepared request is at least the one the words describe. Here it is the wrong amount, so a press on Sign sends the part the user wanted to keep.
 
-**Why not the smallest change.** *Number-words* removes the three words that turned a share into a number. It fixes the three cases where the amount came from a word (AW-A4 to AW-A6) and none where it is written (AW-A1 to AW-A3, AW-A7, AW-A8), and "send half a USDC" (AW-B1) stops working.
+**Why not the smallest change.** *Number-words* removes the three words that turned a share into a number. On its own it fixes the three cases where the amount came from a word (AW-A4 to AW-A6) and none where it is written (AW-A1 to AW-A3, AW-A7, AW-A8), and "send half a USDC" (AW-B1) stops working. Next to the whole-balance question it still signs the two doubled amounts (AW-A7, AW-A8).
 
 **What the shipped rule costs.** "send 5 USDC to Alice for half of the dinner" asks (AW-B6): the share is of something else, and the pattern cannot tell. A reply that gives the amount settles the question, and the request is then prepared for the user to sign.
 
