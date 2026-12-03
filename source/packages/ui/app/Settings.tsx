@@ -515,7 +515,7 @@ function ModelCompute({ token }: { token: string }) {
 }
 
 /**
- * Preferences in the user's own words ("never pay Shivam 2 any ETH"). Checking a sentence runs the local model once; the
+ * Preferences in the user's own words ("never pay Morgan 2 any ETH"). Checking a sentence runs the local model once; the
  * server shows back what it understood in fixed words, with a warning wherever the sentence does not support it, and
  * stores it only on "Turn on". From then on the policy engine enforces the stored rule on every transaction, including
  * ones an outside agent proposes. This component only displays and forwards; the server decides.
@@ -592,7 +592,7 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
 
   const rules = view?.status === 'ok' ? view.rules : [];
   return (
-    <Section title="Your preferences" text="Write a rule in your own words, for example “never pay Shivam 2 any ETH” or “ask me twice for anything over 0.5 ETH”. The local model reads it once and you check what it understood before it is turned on. After that it applies to every payment, without the model.">
+    <Section title="Your preferences" text="Write a rule in your own words, for example “never pay Morgan 2 any ETH” or “ask me twice for anything over 0.5 ETH”. The local model reads it once and you check what it understood before it is turned on. After that it applies to every payment, without the model.">
       {view?.status === 'invalid' && <p className="mb-3 text-sm text-bad">Your preferences file ({view.path}) could not be read, so every request is refused until it is fixed: {view.error}</p>}
 
       {rules.length > 0 && (
@@ -624,7 +624,7 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
           maxLength={300}
           spellCheck={false}
           aria-label="New preference"
-          placeholder="e.g. never pay Shivam 2 any ETH"
+          placeholder="e.g. never pay Morgan 2 any ETH"
           className="min-h-10 flex-1 rounded-lg border border-line bg-bg px-3 text-sm text-ink placeholder:text-ink-3 focus:border-ink-3"
         />
         <button onClick={() => void check()} disabled={!text.trim() || busy !== null || view?.model_available === false} className="min-h-10 rounded-lg border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
