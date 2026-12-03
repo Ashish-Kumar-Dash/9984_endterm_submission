@@ -776,6 +776,9 @@
     "near_lookalike": {
       "type": "boolean"
     },
+    "recipient_is_grant_recipient": {
+      "type": "boolean"
+    },
     "doc_chain_mismatch": {
       "type": "boolean"
     },
