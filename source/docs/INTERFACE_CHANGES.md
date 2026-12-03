@@ -77,7 +77,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 - **Impact.** `policy-input.ts`, `rules.ts`, `invariants.ts` (R18, docs regenerated), `@acl/policy`, the bridge's
   `PolicyContext.user_preferences`, the orchestrator's `Settings.preferences`, `schemas/policy.PolicyInput.schema.json`.
 
-## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 105), 2026-12-03
+## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 108), 2026-12-03
 
 - **Problem.** In the live MetaMask session test on Sepolia, R9 refused to auto-sign a payment inside the session
   grant only because its recipient was a contact saved from a paste (`ADDRESS_BOOK_FROM_EXTERNAL`). Yet the user had

@@ -1,5 +1,5 @@
 /**
- * Bug 105: R9 refused to auto-sign a session payment whose recipient is a contact saved from pasted text
+ * Bug 108: R9 refused to auto-sign a session payment whose recipient is a contact saved from pasted text
  * (ADDRESS_BOOK_FROM_EXTERNAL), even when that recipient is exactly the one the live grant names. The user confirmed
  * that address on the grant's own confirmation screen (digest-bound; the ERC-7715 recipient lives in the permission
  * record), so only that address, compared as an address, may auto-sign. Everything else keeps its confirmation.
@@ -64,7 +64,7 @@ function run(resolved: Resolved, opts: { grant?: PermissionRecord; session?: boo
   return o.submit({ request_id: resolved.request_id, turn: 1, text: 'send 0.05 ETH to Bob', segments: [{ text: 'send 0.05 ETH to Bob', pasted: false }] });
 }
 
-describe('bug 105: a contact saved from a paste, on the session path', () => {
+describe('bug 108: a contact saved from a paste, on the session path', () => {
   it('(a) is auto-signed when it is exactly the recipient the live grant names', async () => {
     const s = await run(pay(BOB), { grant: grantTo(BOB), session: true });
     expect(s.verdict?.status).toBe('ALLOW_AUTO');
@@ -93,7 +93,7 @@ describe('bug 105: a contact saved from a paste, on the session path', () => {
   });
 });
 
-describe('bug 105: R9 itself', () => {
+describe('bug 108: R9 itself', () => {
   const slot = (label: 'ADDRESS_BOOK_FROM_EXTERNAL' | 'USER') => ({ value: BOB, label, selected_by: null, from_hidden_block: false, pasted: false });
   const pi = (over: Partial<PolicyInput>): PolicyInput => ({
     version: 'PI.v1', request_id: 'r', mode: 'EXECUTE', action: 'TRANSFER_NATIVE', path: 'SESSION', act_mode: true, imperative: true, prescheduled: false,
