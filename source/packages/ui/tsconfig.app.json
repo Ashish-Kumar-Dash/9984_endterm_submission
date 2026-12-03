@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["app", "vite.config.ts", "test/statement.test.ts", "test/tour.test.ts", "test/trace-hooks.test.ts", "test/ui-crash-guards.test.ts", "test/words-check-screen.test.ts", "test/privacy-receipt-screen.test.ts", "test/chat-quote.test.ts"]
+  "include": ["app", "vite.config.ts", "test/statement.test.ts", "test/tour.test.ts", "test/trace-hooks.test.ts", "test/ui-crash-guards.test.ts", "test/words-check-screen.test.ts", "test/privacy-receipt-screen.test.ts", "test/chat-quote.test.ts", "test/contact-insert.test.ts"]
 }

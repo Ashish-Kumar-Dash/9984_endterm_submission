@@ -92,7 +92,7 @@ describe('Composer with a quote', () => {
     act(() => root.render(createElement(Composer, { ...props, insert })));
     act(() => root.render(createElement(Composer, { ...props, insert, quote: { text: '> Blocked\n', n: 1 } })));
     const area = host.querySelector('textarea')!;
-    expect(area.value).toBe('send 0.001 ETH to Alice\n> Blocked\n');
+    expect(area.value).toBe('send 0.001 ETH to Alice \n> Blocked\n');
     expect(document.activeElement).toBe(area);
     expect(host.querySelector('mark')?.textContent).toBe('\n> Blocked\n');
     expect(host.querySelector('#composer-paste-hint')).not.toBeNull();
@@ -102,7 +102,7 @@ describe('Composer with a quote', () => {
 
   it.each([
     ['quote', '> Blocked\n', '> Blocked\n'],
-    ['insert', 'Alice', 'send 0.001 ETH to Alice'],
+    ['insert', 'Alice', 'send 0.001 ETH to Alice '],
   ] as const)('keeps the %s when a key is pressed straight after it', async (prop, added, shown) => {
     // Real scheduling, as in the browser: under act every update flushes at once and hides the race.
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
