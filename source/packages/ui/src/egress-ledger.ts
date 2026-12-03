@@ -47,12 +47,15 @@ export function egressAuditData(rec: EgressRecord, labels: ContractLabels): Reco
   const where = whereOf(rec);
   const reads = Array.from(new Set((rec.call_targets ?? []).map((a) => labels.get(a.toLowerCase()) ?? 'contract call')));
   const methods = rec.methods ?? (rec.blocked ? [] : rec.purpose.replace(/^[a-z-]+:/, '').split(',').filter(Boolean));
+  // Every JSON-RPC call in the request, repeats kept (`methods` is de-duplicated), so the receipt can count them.
+  const calls = rec.blocked ? [] : rec.purpose.replace(/^[a-z-]+:/, '').split(',').filter((m) => /^[a-z]+_[A-Za-z]+$/.test(m));
   return {
     dest: rec.dest.replace(/^https?:\/\//, ''),
     where,
     kind: kindOf(rec),
     caller: rec.caller ?? 'app',
     methods,
+    ...(calls.length ? { calls } : {}),
     ...(reads.length ? { reads } : {}),
     ...(rec.role ? { role: rec.role } : {}),
     ...(rec.padded ? { padded: rec.padded } : {}),

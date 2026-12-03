@@ -31,6 +31,8 @@ export interface Receipt {
   tor: 'on' | 'off' | 'partly' | 'unused';
   /** True when no outside party received anything for this request. */
   nothingLeft: boolean;
+  /** Each chain call made, counted from the egress rows ("eth_getBalance ×1"), local and outside alike; blocked ones are not. */
+  calls: string[];
 }
 
 const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
@@ -121,6 +123,7 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
   const local = new Set<string>();
   let torOn = 0;
   let torOff = 0;
+  const calls = new Map<string, number>();
   for (const raw of events) {
     if (!raw || typeof raw !== 'object') continue;
     // Accepts either the bare data object or an audit event ({ event, data }).
@@ -141,6 +144,7 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
       continue;
     }
     const where = str(item.where);
+    if (where && where !== 'blocked') for (const m of list(item.calls)) calls.set(m, (calls.get(m) ?? 0) + 1);
     if (!where) {
       if (str(item.purpose) === 'broadcast' && item.by === 'wallet') {
         order.push({ who: 'the RPC your wallet (MetaMask) is set to', saw: ['the signed transaction (public once mined)'], why: 'MetaMask sent the transaction itself', route: 'set in MetaMask, not by this app' });
@@ -194,7 +198,8 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
 
   const outside = parties.filter((p) => !p.stopped);
   const tor = torOn + torOff === 0 ? 'unused' : torOff === 0 ? 'on' : torOn === 0 ? 'off' : 'partly';
-  return { parties, local: [...local], tor, nothingLeft: outside.length === 0 };
+  const counted = [...calls].map(([m, n]) => `${m} ×${n}`);
+  return { parties, local: [...local], tor, nothingLeft: outside.length === 0, calls: counted };
 }
 
 /**
