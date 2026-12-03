@@ -1,7 +1,8 @@
 # User manual
 
-What the app shows and how to use it, written from the screens themselves (`packages/ui/app`). Help mode answers
-questions from these sections: each `## id: Title` heading is one section, and its id never changes. Steps are bullets.
+This manual describes what the app shows and how to use it, as written from the screens themselves (`packages/ui/app`).
+Help mode answers questions from these sections: each `## id: Title` heading is one section, and its id never changes.
+Steps are bullets.
 
 ## overview: What you can ask
 
@@ -18,7 +19,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - On Sepolia, start the server with `pnpm app:server`. On a local Anvil chain, run `pnpm anvil`, then `pnpm anvil:setup`, then `pnpm app:anvil`.
 - Start the page with `pnpm app:ui`, then open the link the server prints. It looks like `http://127.0.0.1:5173/#token=…` and carries a fresh launch token, so open that exact link.
 - The model name shows in the header. If it says Stubbed, some parts run without the model.
-- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks stay the same.
+- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks remain the same.
 
 ## wallets: Connecting a wallet: MetaMask or the session key
 
@@ -102,7 +103,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days", and confirm it.
 - It needs a MetaMask smart account: turn on the smart account in MetaMask's settings, then reconnect.
 - Settings, Session permissions shows the session key, its gas, and each live permission with a Revoke button.
-- The session key needs a little ETH for gas: press "Send it 0.005 ETH for gas". "Return its ETH to my account" sends its balance back to you.
+- The session key needs a small amount of ETH for gas: press "Send it 0.005 ETH for gas". "Return its ETH to my account" sends its balance back to you.
 - To revoke, press Revoke in Settings, Session permissions, or type "revoke the session permission".
 - Save revoke kit saves the exact transaction that ends each permission, so you can revoke it even without this app.
 - Automatic payments also need Settings, How transactions are signed set to "Sign automatically within my limits".
@@ -141,11 +142,11 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Shivam_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: write a rule in your own words (for example "never pay Morgan_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
-- The network menu in the header switches between Anvil and Sepolia when both are available. On Sepolia a second menu chooses how the app reads the chain: Tier 1 (Helios), Tier 2 (cross-checked) or Tier 2 + account proofs.
-- The Gas menu in the header sets slow, medium or fast for the next transaction. Fees are not part of what you approve.
-- The sun or moon button switches the light and dark theme.
+- The network menu in the header switches between Anvil and Sepolia when both are available.
+- Settings, Gas speed sets Slow, Medium or Fast for the next transaction. Fees are not part of what you approve.
+- The sun or moon button, in the header and in Settings, switches between the light and dark theme.
 
 ## privacy: Privacy
 
@@ -159,7 +160,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 ## history: History, Session and the trace
 
-- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: it may well have gone through, so open the transaction link before retrying. The arrow opens the block explorer.
+- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: the transaction may have been mined, so open the transaction link before retrying. The arrow opens the block explorer.
 - Press Statement in the History tab to see your transactions by month and day. Print, CSV and Download PDF save it.
 - Clear chat, at the top left of the chat, empties the conversation on screen after asking once. History keeps every transaction.
 - The book icon in the header opens the user manual, and the i icon starts a guided demo tour of the app.

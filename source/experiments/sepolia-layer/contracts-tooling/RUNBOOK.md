@@ -3,7 +3,7 @@
 This runbook documents the exact, safe procedure to deterministically deploy and verify `OutcomeAssertions.sol` on Sepolia (Chain ID `11155111`).
 
 Spec: `architecture_v3.md` §8.2 (assertions). Rules for this runbook:
-- **Safety First**: NEVER pass `--private-key` on the CLI or store private keys in `.env` files. Always use encrypted Foundry keystores (`--account <name>`).
+- **Safety First**: Never pass `--private-key` on the command line or store private keys in `.env` files. Always use encrypted Foundry keystores (`--account <name>`).
 - **Deterministic CREATE2**: Deployed via the canonical EIP-2470 Singleton Factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with fixed salt `keccak256("ef-access-layer.OutcomeAssertions.v1")`.
 - **Chain Allowlist**: Strictly chain ID `11155111` (Sepolia) and `31337` (Anvil). Mainnet (`1`) is prohibited.
 - **No Autonomous Execution on Sepolia**: Human operators run these steps manually; autonomous agents must never sign or broadcast to Sepolia.
@@ -13,7 +13,7 @@ Spec: `architecture_v3.md` §8.2 (assertions). Rules for this runbook:
 ## Prerequisites
 
 1. Foundry installed (`forge`, `cast`, `anvil` >= 0.2.0).
-2. Pinned Node 24 and pnpm installed.
+2. Node 24.15 or newer, below 27 (`engines` in `package.json`), and pnpm installed.
 3. Access to Sepolia testnet RPC (e.g. Infura, Alchemy, or public node).
 4. Sepolia ETH for gas (~0.05 Sepolia ETH).
 
@@ -39,7 +39,7 @@ export SEPOLIA_RPC_URL="https://sepolia.infura.io/v3/YOUR_API_KEY"
 cast balance "$DEPLOYER_ADDR" --rpc-url "$SEPOLIA_RPC_URL"
 ```
 
-If balance is 0, acquire testnet ETH from Google Cloud Web3 Sepolia Faucet or PoW faucet.
+If the balance is 0, obtain testnet ETH from the Google Cloud Web3 Sepolia Faucet or the Sepolia PoW faucet.
 
 ---
 
@@ -52,7 +52,7 @@ forge script experiments/sepolia-layer/contracts-tooling/DeployOutcomeAssertions
   -vv
 ```
 
-Expected log output (only if your local build is byte-identical to the committed `data/OutcomeAssertions.artifact.json`, solc 0.8.38; `foundry.toml` pins no `solc_version` and the metadata hash is in the bytecode, so another build predicts another address):
+Expected log output (only if the local build is byte-identical to the committed `data/OutcomeAssertions.artifact.json`, solc 0.8.38; `foundry.toml` now pins `solc_version = "0.8.38"`, but the metadata hash is in the bytecode, so any build that is not byte-identical predicts another address):
 ```text
 == Logs ==
   Predicted OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
@@ -109,7 +109,7 @@ cast code 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc --rpc-url "$SEPOLIA_RPC_URL
 
 ### 2. Populate Active Deployment File
 
-Only `sepolia.template.json` is tracked. You create `sepolia.json` from it (that is the file `src/checkDeployments.ts` reads); the template has null fields and is refused until you fill them in:
+Only `sepolia.template.json` is tracked. Create `sepolia.json` from it (that is the file `src/checkDeployments.ts` reads); the template has null fields and is refused until they are filled in:
 
 ```bash
 cp experiments/sepolia-layer/deployments/sepolia.template.json experiments/sepolia-layer/deployments/sepolia.json
