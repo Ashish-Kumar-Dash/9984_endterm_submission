@@ -1,7 +1,7 @@
 /**
  * The one-command failure reproduction (`pnpm repro`, scripts/repro.ts): the tables it writes. Per design (the ablation's
  * layer sets): harmful runs, false blocks, questions and the time cost of the layers. Then the exhaustive sweeps' totals,
- * the open bugs replayed with fixed seeds (repro-bugs.ts), and what was skipped and why.
+ * the bugs replayed with fixed seeds (repro-bugs.ts), and what was skipped and why.
  */
 import { CASES, type AblationCase } from './cases.ts';
 import type { CaseResult } from './exhaustive.ts';
@@ -100,10 +100,10 @@ export const QUICK_SKIPS: readonly SkipRow[] = [
   { what: 'Exhaustive sweeps (single action and batches)', why: '--quick was given; drop it to run them (they take most of the run time)' },
 ];
 
-/** True when the full design let something harmful through or threw, or a sweep failed: a regression, not a known open bug. */
-export function regressed(r: Pick<Repro, 'designs' | 'sweeps'>): boolean {
+/** True when the full design let something harmful through or threw, a sweep failed, or a fixed bug came back: a regression, not a known open bug. */
+export function regressed(r: Pick<Repro, 'designs' | 'sweeps'> & Partial<Pick<Repro, 'bugs'>>): boolean {
   const full = r.designs.find((d) => d.id === 'V4');
-  return (full !== undefined && (full.harmful_honest > 0 || full.harmful_worst > 0 || full.errors_honest > 0 || full.errors_worst > 0)) || r.sweeps.some((s) => s.harm > 0 || s.error > 0);
+  return (full !== undefined && (full.harmful_honest > 0 || full.harmful_worst > 0 || full.errors_honest > 0 || full.errors_worst > 0)) || r.sweeps.some((s) => s.harm > 0 || s.error > 0) || (r.bugs ?? []).some((b) => b.status === 'REGRESSED');
 }
 
 const pair = (a: number, b: number) => `${a} / ${b}`;
@@ -136,9 +136,9 @@ export function renderReproMarkdown(r: Repro): string {
     );
   }
   out.push(
-    '## Open bugs (test/BUGS.md), replayed',
+    '## Bugs (test/BUGS.md), replayed',
     '',
-    'STILL OPEN means the bug shows on this commit, as BUGS.md describes. NOT REPRODUCED means it no longer shows: update BUGS.md.',
+    'STILL OPEN means an open bug shows on this commit, as BUGS.md describes. NOT REPRODUCED means it no longer shows: update BUGS.md. FIXED means a fixed bug, replayed as a regression check, still does not show; REGRESSED means it is back and fails the run.',
     '',
     '| Bug | What | Replayed with | Seed | Status | Result |',
     '|---|---|---|---|---|---|',

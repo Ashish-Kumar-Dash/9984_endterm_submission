@@ -1,7 +1,7 @@
 // `pnpm repro` (scripts/repro.ts): the table builder, the regression rule and the replayed bugs.
 import { describe, expect, it } from 'vitest';
 import { CASES, designRows, regressed, renderReproMarkdown, runMatrix, STEPS, sweepRow, SKIPPED, type DesignRow, type Repro, type Row } from '../src/index.ts';
-import { BUG_108_SEED, runBugProbes, txHashProperty } from '../src/repro-bugs.ts';
+import { BUG_111_SEED, runBugProbes, txHashProperty } from '../src/repro-bugs.ts';
 
 const attack = CASES.find((c) => c.kind === 'attack')!;
 const benign = CASES.find((c) => c.kind === 'benign')!;
@@ -86,17 +86,19 @@ describe('renderReproMarkdown', () => {
   });
 });
 
-describe('open bugs replayed with fixed seeds', () => {
+describe('bugs replayed with fixed seeds', () => {
   it('the tx-hash property gives the same result for the same seed', () => {
-    const a = txHashProperty(BUG_108_SEED);
-    const b = txHashProperty(BUG_108_SEED);
+    const a = txHashProperty(BUG_111_SEED);
+    const b = txHashProperty(BUG_111_SEED);
     expect([a.failed, a.numRuns]).toEqual([b.failed, b.numRuns]);
   });
 
-  it('replays bugs 45, 58 and 108 and reports each as open or not reproduced', () => {
+  it('replays open bugs 45 and 58, and fixed bug 111 as a regression check that passes', () => {
     const bugs = runBugProbes();
-    expect(bugs.map((b) => b.bug)).toEqual(['45', '58', '108']);
-    expect(bugs.find((b) => b.bug === '108')?.seed).toBe(1270267317);
-    for (const b of bugs) expect(['STILL OPEN', 'NOT REPRODUCED']).toContain(b.status);
+    expect(bugs.map((b) => b.bug)).toEqual(['45', '58', '111']);
+    for (const b of bugs.slice(0, 2)) expect(['STILL OPEN', 'NOT REPRODUCED']).toContain(b.status);
+    expect(bugs[2]).toMatchObject({ seed: 1270267317, status: 'FIXED' });
+    expect(regressed({ designs: [], sweeps: [], bugs })).toBe(false);
+    expect(regressed({ designs: [], sweeps: [], bugs: [{ ...bugs[2]!, status: 'REGRESSED' }] })).toBe(true);
   });
 });

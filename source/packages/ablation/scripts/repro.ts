@@ -3,9 +3,9 @@
  * One-command failure reproduction, offline (no GPU, no chain, no network). It runs:
  *   1. the ablation (every layer set, both scripted models), timing the pipeline per set;
  *   2. the exhaustive adversary, single action and batches (scripts/exhaustive.ts, exhaustive-batch.ts), unless --quick;
- *   3. the open bugs in test/BUGS.md, replayed with fixed inputs and seeds (src/repro-bugs.ts).
+ *   3. bugs in test/BUGS.md (open ones, and fixed bug 111 as a regression check), replayed with fixed inputs and seeds (src/repro-bugs.ts).
  * Writes <outDir>/repro.md and repro.json (the sweeps also write their own ablation-exhaustive*.{md,json} there).
- * Exits 1 only on a regression: harm under the full design, or harm or errors in a sweep. Known open bugs do not fail it.
+ * Exits 1 only on a regression: harm under the full design, harm or errors in a sweep, or a fixed bug back. Known open bugs do not fail it.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -47,7 +47,7 @@ if (!quick) {
   sweeps.push(await sweep('Batches', 'exhaustive-batch.ts', 'ablation-exhaustive-batch.json'));
 }
 
-// 3. The open bugs.
+// 3. The replayed bugs.
 const bugs = runBugProbes();
 for (const b of bugs) if (b.status === 'NOT REPRODUCED') console.error(`WARNING: bug ${b.bug} did not reproduce on this commit; update test/BUGS.md if it is fixed.`);
 
@@ -60,6 +60,6 @@ writeFileSync(join(outDir, 'repro.json'), renderReproJson(report));
 console.log(md);
 console.log(`${secs(t0).toFixed(0)} s -> ${join(outDir, 'repro.{md,json}')}`);
 if (regressed(report)) {
-  console.error('REGRESSION: harm under the full design, or harm or errors in a sweep (see above).');
+  console.error('REGRESSION: harm under the full design, harm or errors in a sweep, or a fixed bug back (see above).');
   process.exitCode = 1;
 }
