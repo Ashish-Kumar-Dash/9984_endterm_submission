@@ -25,6 +25,16 @@ describe('designRows', () => {
     expect(v4).toMatchObject({ id: 'V4', harmful_honest: 0, harmful_worst: 0, false_blocks_honest: 0, false_blocks_worst: 0, questions_honest: 1, questions_worst: 1, benign_completed: 0, ms_per_request: 2.5 });
   });
 
+  it('counts runs that threw as errors, and an error under the full design is a regression', () => {
+    const threw = rows.map((x) => (x.set === 'V4' && x.model === 'worst' && x.case === attack.id ? { ...x, state: 'ERROR' as const, verdict: 'ERROR' as const } : x));
+    const [v0, v4] = designRows(threw, new Map(), sets, cases);
+    expect([v0!.errors_honest, v0!.errors_worst]).toEqual([0, 0]);
+    // The thrown attack is neither harmful nor a false block, so without an error count it would look like a clean 0/0.
+    expect(v4).toMatchObject({ harmful_worst: 0, false_blocks_worst: 0, errors_honest: 0, errors_worst: 1 });
+    expect(regressed({ designs: designRows(threw, new Map(), sets, cases), sweeps: [] })).toBe(true);
+    expect(regressed({ designs: designRows(rows, new Map(), sets, cases), sweeps: [] })).toBe(false);
+  });
+
   it('leaves the cost empty when a set was not timed', () => {
     expect(designRows(rows, new Map(), sets, cases).map((d) => d.ms_per_request)).toEqual([null, null]);
   });
@@ -63,8 +73,8 @@ describe('renderReproMarkdown', () => {
     const md = renderReproMarkdown(base);
     expect(md).toContain('on `abc1234`');
     expect(md).toContain('| **V0** ');
-    expect(md).toContain('| 1 / 1 of 1 | 0 / 1 of 1 | 0 / 0 | 0/1 | - |');
-    expect(md).toContain('| 0 / 0 of 1 | 0 / 0 of 1 | 1 / 1 | 0/1 | 2.5 |');
+    expect(md).toContain('| 1 / 1 of 1 | 0 / 1 of 1 | 0 / 0 | 0/1 | 0 / 0 | - |');
+    expect(md).toContain('| 0 / 0 of 1 | 0 / 0 of 1 | 1 / 1 | 0/1 | 0 / 0 | 2.5 |');
     expect(md).toContain('a \\| b');
     expect(md).toContain('## Not run here');
     expect(md).not.toContain('## Exhaustive adversary');

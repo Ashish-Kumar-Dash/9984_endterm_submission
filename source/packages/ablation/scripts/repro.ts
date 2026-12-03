@@ -49,6 +49,7 @@ if (!quick) {
 
 // 3. The open bugs.
 const bugs = runBugProbes();
+for (const b of bugs) if (b.status === 'NOT REPRODUCED') console.error(`WARNING: bug ${b.bug} did not reproduce on this commit; update test/BUGS.md if it is fixed.`);
 
 let commit: string | null = null;
 try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a git checkout */ }

@@ -8,7 +8,6 @@
 import { Sanitizer } from '@acl/sanitizer';
 import fc from 'fast-check';
 import { privateKeyToAddress } from 'viem/accounts';
-import { makeSanitizer, TEST_KEY } from '../../sanitizer/test/helpers.ts';
 
 export type BugStatus = 'STILL OPEN' | 'NOT REPRODUCED';
 
@@ -23,6 +22,17 @@ export interface BugRow {
 }
 
 let n = 0;
+
+/** The context `sanitizer/test/helpers.ts` gives `makeSanitizer`: three contacts and one known account (synthetic key). */
+const TEST_KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318';
+const makeSanitizer = () => new Sanitizer({
+  addressBook: [
+    { contact_id: 'contact-alice', label: 'Alice', address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', provenance: 'ADDRESS_BOOK' },
+    { contact_id: 'contact-alice-smith', label: 'Alice_Smith', address: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', provenance: 'ADDRESS_BOOK' },
+    { contact_id: 'contact-rahul', label: 'Rahul', address: '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' },
+  ],
+  knownAddresses: [privateKeyToAddress(`0x${TEST_KEY}`)],
+});
 const sanitize = (s: Sanitizer, text: string, turn = 1) => s.sanitize({ request_id: `repro-${++n}`, turn, text }).intake;
 
 /** Bug 108: a 0x transaction hash redacted as a base58 key. */
