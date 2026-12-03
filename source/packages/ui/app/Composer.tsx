@@ -140,7 +140,7 @@ export function Composer({ disabled, uploading = false, onSend, onStop, attachBu
     // A browser undo that got past beforeinput restores text with unknown provenance: sourceOf counts it as pasted.
     const source = sourceOf(inputType);
     // A space or punctuation typed straight after an inserted name takes the place of the space that followed it.
-    const value = autoSpace.current === null ? el.value : dropAutoSpace(prev.text, el.value, autoSpace.current, inputType);
+    const value = autoSpace.current === null ? el.value : dropAutoSpace(prev.text, el.value, autoSpace.current);
     const cap = value === el.value ? Math.min(sel.start, el.selectionStart) : autoSpace.current!;
     autoSpace.current = null;
     if (value !== el.value) restoreSel.current = { start: value.length, end: value.length };
