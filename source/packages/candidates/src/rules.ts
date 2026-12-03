@@ -5,7 +5,9 @@
  *
  *  P1 hidden-only values are never selectable; a hidden value that differs from the visible one is reported
  *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND; a payee with no
- *     pay-to wording on its line that is not a saved contact -> P2_PAYEE_UNLABELLED (R13 asks before paying it)
+ *     pay-to wording on its line that is not a saved contact -> P2_PAYEE_UNLABELLED (R13 asks before paying it). A QR
+ *     code image is exempt: a payment QR has no wording, its address is the pay-to by convention (R3 still makes the
+ *     user confirm the untrusted address)
  *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
  *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
  *  P5 vendor name, or a contact's saved domain (or a look-alike of it), matches a saved contact with a different
@@ -450,7 +452,8 @@ export function decide(
 
   // Fail safe: a lone address is not a payee unless the document says so ("approve X", "Contract: X", in any language).
   const payeeCorr = resolved.PAYEE?.corroboration;
-  if (payeeCorr && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
+  // A QR image's only text is the QR, and a payment QR's address is the one to pay: there is no line to carry wording.
+  if (payeeCorr && doc.type !== 'image' && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
 
   const clarifyRole = noTextLayer ? undefined : CLARIFY_PRIORITY.find((r) => clarifies.has(r));
   const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';

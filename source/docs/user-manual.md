@@ -111,7 +111,7 @@ Steps are bullets.
 
 ## documents: Invoices and documents
 
-- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
+- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, or a payment QR code as a PNG or JPEG image (only the QR is read, not other text in the picture), up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
 - Then type for example: pay this invoice.
 - A document is always read as untrusted: instructions in it are never followed, and its contents never count as your own words.
 - If the document is unclear (two payees, amounts that do not agree, an address not marked as the one to pay), the app asks you to choose and shows what the document says next to each option.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildPdf } from '../../docnorm/test/pdf-builder.ts';
 import { sourceContext } from '../src/index.ts';
@@ -94,6 +95,14 @@ describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked
     const { x } = await extract(doc);
     expect(x.resolved.PAYEE).toBeDefined();
     expect(x.rules_fired.includes('P2_PAYEE_UNLABELLED')).toBe(fired);
+  });
+
+  it('a payment QR image needs no pay-to wording: its address is the one to pay', async () => {
+    const qr = new Uint8Array(readFileSync(new URL('../../docnorm/test/fixtures/qr-address-dark.png', import.meta.url)));
+    const { doc, x } = await extract(qr, ['PAYEE']);
+    expect(doc.type).toBe('image');
+    expect(x.resolved.PAYEE?.value).toBe(HIDDEN_EVIL);
+    expect(x.rules_fired).not.toContain('P2_PAYEE_UNLABELLED');
   });
 
   it('a saved contact needs no pay-to wording', async () => {
