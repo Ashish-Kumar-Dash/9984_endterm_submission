@@ -78,8 +78,10 @@ describe('I-F4 real model file SHA-256 hashing & verification', () => {
     expect(() => verifyModelFileSync(path.join(dir, 'missing.gguf'))).toThrow(/Model file not found/);
   });
 
-  it('rejects label strings in ModelProfileSchema and leaves BUILTIN_PROFILES unpinned', () => {
-    expect(BUILTIN_PROFILES['qwen3-4b-2507']!.model_hash).toBeUndefined();
+  it('rejects label strings in ModelProfileSchema, pins qwen3-4b-2507, and leaves qwen3-1.7b unpinned', () => {
+    expect(BUILTIN_PROFILES['qwen3-4b-2507']!.model_hash).toBe(
+      '85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9',
+    );
     expect(BUILTIN_PROFILES['qwen3-1.7b']!.model_hash).toBeUndefined();
 
     expect(() =>
@@ -103,18 +105,21 @@ model_hash: sha256:${validHash}
     const dir = makeTempDir();
     const { filePath, sha256 } = makeFakeGguf(dir);
 
-    const unpinned = resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath });
+    const unpinned = resolveModelProfileWithHash('qwen3-1.7b', { ggufPath: filePath });
     expect(unpinned.verified).toBe(false);
     expect(unpinned.profile.model_hash).toBe(sha256);
     expect(unpinned.profile.gguf_path).toBe(path.resolve(filePath));
 
-    const pinned = resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath, expectedHash: sha256 });
+    const pinned = resolveModelProfileWithHash('qwen3-1.7b', { ggufPath: filePath, expectedHash: sha256 });
     expect(pinned.verified).toBe(true);
     expect(pinned.profile.model_hash).toBe(sha256);
 
     expect(() =>
-      resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath, expectedHash: '1'.repeat(64) }),
+      resolveModelProfileWithHash('qwen3-1.7b', { ggufPath: filePath, expectedHash: '1'.repeat(64) }),
     ).toThrow(ModelHashMismatchError);
+
+    // Built-in qwen3-4b-2507 has a pinned hash, so a non-matching GGUF is refused even without expectedHash
+    expect(() => resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath })).toThrow(ModelHashMismatchError);
 
     const yamlProfile = parseModelProfileYaml(`
 id: custom
@@ -126,7 +131,7 @@ model_hash: ${sha256}
     ).toThrow(ModelHashMismatchError);
 
     expect(() =>
-      resolveModelProfileWithHash('qwen3-4b-2507', { expectedHash: sha256, searchBaseDir: dir }),
+      resolveModelProfileWithHash('qwen3-1.7b', { expectedHash: sha256, searchBaseDir: dir }),
     ).toThrow(/no model file was found/);
   });
 
@@ -137,16 +142,27 @@ model_hash: ${sha256}
     const cfg = llmConfigFromEnv({
       ACL_LLM_PROVIDER: 'llamacpp',
       ACL_LLM_API_KEY: 'test-key',
+      ACL_MODEL_PROFILE: 'qwen3-1.7b',
       ACL_LLAMA_MODEL: filePath,
       ACL_LLAMA_MODEL_SHA256: sha256,
     });
     expect(cfg.modelHash).toBe(sha256);
     expect(cfg.profile?.model_hash).toBe(sha256);
 
+    // Default qwen3-4b-2507 profile refuses a non-matching GGUF even without ACL_LLAMA_MODEL_SHA256
     expect(() =>
       llmConfigFromEnv({
         ACL_LLM_PROVIDER: 'llamacpp',
         ACL_LLM_API_KEY: 'test-key',
+        ACL_LLAMA_MODEL: filePath,
+      }),
+    ).toThrow(ModelHashMismatchError);
+
+    expect(() =>
+      llmConfigFromEnv({
+        ACL_LLM_PROVIDER: 'llamacpp',
+        ACL_LLM_API_KEY: 'test-key',
+        ACL_MODEL_PROFILE: 'qwen3-1.7b',
         ACL_LLAMA_MODEL: filePath,
         ACL_LLAMA_MODEL_SHA256: 'f'.repeat(64),
       }),
@@ -156,6 +172,7 @@ model_hash: ${sha256}
       llmConfigFromEnv({
         ACL_LLM_PROVIDER: 'llamacpp',
         ACL_LLM_API_KEY: 'test-key',
+        ACL_MODEL_PROFILE: 'qwen3-1.7b',
         ACL_LLAMA_MODEL: path.join(dir, 'does-not-exist.gguf'),
       }),
     ).toThrow(/Model file not found/);
@@ -164,6 +181,7 @@ model_hash: ${sha256}
       llmConfigFromEnv({
         ACL_LLM_PROVIDER: 'llamacpp',
         ACL_LLM_API_KEY: 'test-key',
+        ACL_MODEL_PROFILE: 'qwen3-1.7b',
         ACL_LLAMA_MODEL_SHA256: sha256,
       }),
     ).toThrow(/no model file was found/);
@@ -185,6 +203,7 @@ model_hash: ${sha256}
     const cfg = llmConfigFromEnv({
       ACL_LLM_PROVIDER: 'llamacpp',
       ACL_LLM_API_KEY: 'test-key',
+      ACL_MODEL_PROFILE: 'qwen3-1.7b',
       ACL_LLAMA_MODEL: filePath,
       ACL_LLAMA_MODEL_SHA256: sha256,
     });
