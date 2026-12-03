@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_QUEUE_STEPS, queueView, splitTransfers, type TransferQueue } from '../src/transfer-queue.ts';
+import type { NormalisedDoc } from '@acl/wallet-access-layer';
 
 const texts = (t: string) => splitTransfers(t)?.map((s) => s.text) ?? null;
 
@@ -114,3 +115,4 @@ describe('queueView', () => {
     expect(queueView(q(true), 1).steps.map((s) => s.status)).toEqual(['done', 'current', 'skipped']);
   });
 });
+
