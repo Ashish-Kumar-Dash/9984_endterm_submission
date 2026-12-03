@@ -42,3 +42,24 @@ export function balanceQuestion(text: string, symbols: readonly string[]): Balan
   const known = symbols.find((s) => s.toLowerCase() === word);
   return known ? { assets: [known] } : null;
 }
+
+/**
+ * Two more account questions answered without the model: the connected account's own address, and a question about
+ * someone else's balance, which the app cannot answer (it reads only the connected account). Same letters-only rule as
+ * `balanceQuestion`, so "send to my address" or a pasted address never matches and still goes to the pipeline.
+ */
+export type AccountAsk = 'ADDRESS' | 'OTHERS_BALANCE';
+
+/** "what is my wallet address", "show me my address", "my address". */
+const MY_ADDRESS = new RegExp(String.raw`^${LEAD}(?:${ASK}\s+(?:is\s+)?)?my\s+(?:(?:wallet|account|public|ethereum|eth)\s+)?address(?:\s+again)?$`);
+/** "what is bob's balance", "what's alice's usdc balance", "how much does bob have". */
+const OTHERS = new RegExp(String.raw`^${LEAD}(?:(?:${ASK}\s+(?:is\s+)?)?(${WORD})'s\s+(?:${WORD}\s+)?(?:${HOLDER}\s+)?balances?|how much (?:${WORD}\s+)?does (${WORD}) have)${NOW}$`);
+
+export function accountQuestion(text: string): AccountAsk | null {
+  const t = text.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/[?.!]+$/, '').replace(/\s+/g, ' ').trim();
+  if (!/^[a-z' ]+$/.test(t)) return null;
+  if (MY_ADDRESS.test(t)) return 'ADDRESS';
+  const m = OTHERS.exec(t);
+  const who = m?.[1] ?? m?.[2];
+  return who !== undefined && who !== 'my' && who !== 'i' ? 'OTHERS_BALANCE' : null;
+}

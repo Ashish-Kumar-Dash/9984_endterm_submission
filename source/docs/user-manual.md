@@ -10,6 +10,7 @@ Steps are bullets.
 - You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, or explain a transaction or a signature.
 - You can also ask how to do something ("how do I add a contact?"), what a code means ("R5"), or why your last request was stopped ("why?").
 - Ask "what is my USDC balance?" or "how much ETH do I have?" and the app reads the balance from the chain and shows the exact amount. No model sees that question.
+- Ask "what is my wallet address?" and the app shows the connected account. It reads only your own account, so a question about someone else's balance gets a short note instead.
 - Nothing is signed until you press Sign on the confirmation screen, or until a session permission you granted allows it.
 - Type /help to list the chat commands: /save, /contacts, /forget and /help.
 
