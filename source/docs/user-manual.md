@@ -140,6 +140,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it, encrypted. Changing this starts a new conversation.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
+- Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
 
 ## history: History, Session and the trace
 
