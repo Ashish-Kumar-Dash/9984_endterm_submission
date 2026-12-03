@@ -24,7 +24,7 @@ import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved
 import { unsignedDelegation, type Delegation, type PermissionScope } from '@acl/builder';
 import type { PermissionRecord } from './permission-store.ts';
 import {
-  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
+  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, waitUntilDisabled, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
   type SessionPermissions,
 } from './permissions.ts';
 
@@ -888,6 +888,14 @@ export class Orchestrator {
       flow.deny(refusal);
       return { ...out, state: flow.state };
     }
+    // Revoked already (in MetaMask's own screen, by a raised nonce, or a revoke whose check failed): disableDelegation
+    // would revert with AlreadyDisabled, so mark it revoked here and send nothing (BUGS #109).
+    if (revokeTarget && this.permissions && (await isDisabledOnChain(revokeTarget.delegation, this.ethCall).catch(() => false))) {
+      this.permissions.store.markRevoked(revokeTarget.id, null);
+      this.log.append({ request_id, event: 'permission.revoked', data: { id: revokeTarget.id, tx_hash: null, already_on_chain: true } });
+      flow.deny('ALREADY_REVOKED_ON_CHAIN');
+      return { ...out, state: flow.state };
+    }
     // A transfer the policy would sign automatically is built as a redemption by the session key.
     const redeem = verdict.status === 'ALLOW_AUTO' && within === true && matched !== null;
     const activeForBuild = resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : matched;
@@ -1153,7 +1161,9 @@ export class Orchestrator {
     let post_verified = await this.registry.components.postVerify(toSign, tx_hash, maxFeeCapWei).catch(() => false);
     // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
     if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
-      post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall);
+      // Read until the chain shows it (a provider can lag the receipt by a block, BUGS #109). Unreadable or still live
+      // after that is not proof of a revoke: the request fails K6 and the permission stays listed.
+      post_verified = await waitUntilDisabled(s.permission_record.delegation, this.ethCall);
       if (post_verified) {
         this.permissions.store.markRevoked(s.permission_record.id, tx_hash);
         this.log.append({ request_id: s.request_id, event: 'permission.revoked', data: { id: s.permission_record.id, tx_hash } });
