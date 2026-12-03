@@ -121,6 +121,11 @@ export function App() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const recall = useMemo(() => recallable(turns), [turns]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [pipelineCleared, setPipelineCleared] = useState(false);
+  const selectTurn = useCallback((id: string | null) => {
+    setSelected(id);
+    setPipelineCleared(id === null);
+  }, []);
   // The session's name, shown in the tab title; remembered in this browser.
   const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
   useEffect(() => {
@@ -187,7 +192,19 @@ export function App() {
   }, [gas]);
 
   useEffect(() => {
-    client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
+    client?.session().then((s) => {
+      setSession(s);
+      if (s.server_id) {
+        try {
+          const prev = localStorage.getItem('acl.serverId');
+          localStorage.setItem('acl.serverId', s.server_id);
+          if (prev !== s.server_id) {
+            setSelected(null);
+            setPipelineCleared(true);
+          }
+        } catch { /* not critical */ }
+      }
+    }).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
   }, [client]);
 
   // The saved conversation for this chain and account: loaded when they are known, saved on every change after that.
@@ -242,6 +259,15 @@ export function App() {
     return () => removeEventListener('hashchange', onHash);
   }, []);
 
+  const clearConversation = useCallback(() => {
+    setTurns([]);
+    setSelected(null);
+    setPipelineCleared(true);
+    setNotice(null);
+    if (session?.from) saveTurns(session.chain_id, session.from, [], false);
+    void client?.clearChat().catch(() => undefined);
+  }, [client, session?.chain_id, session?.from]);
+
   const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
 
   /** `follow`, for the queue step that starts the next one (a callback cannot name itself). */
@@ -255,7 +281,7 @@ export function App() {
     try {
       const { request_id } = await client.queueNext(id);
       setTurns((ts) => [...ts, { id: request_id, segments: [], events: [], view: null, running: true, error: null, queueStep: true }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       void followRef.current(request_id, 0);
     } catch {
       // 409: already started elsewhere, stopped, or the last one. Nothing to do.
@@ -339,7 +365,7 @@ export function App() {
       setNotice(null);
       if (request_id) {
         setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Yes, it is a transaction hash.', pasted: false }], events: [], view: null, running: true, error: null }]);
-        setSelected(request_id);
+        selectTurn(request_id);
         void follow(request_id, 0);
       }
       return true;
@@ -357,7 +383,7 @@ export function App() {
       setNotice(null);
       if (request_id) {
         setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Confirmed FX conversion rate.', pasted: false }], events: [], view: null, running: true, error: null }]);
-        setSelected(request_id);
+        selectTurn(request_id);
         void follow(request_id, 0);
       }
       return true;
@@ -375,7 +401,7 @@ export function App() {
       patch(turn.id, (t) => (t.view?.readiness ? { ...t, view: { ...t.view, readiness: { ...t.view.readiness, initiated: true } } } : t));
       setNotice(null);
       setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Initiate payment.', pasted: false }], events: [], view: null, running: true, error: null }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       void follow(request_id, 0);
       return true;
     } catch (e) {
@@ -396,7 +422,7 @@ export function App() {
       patch(turn.id, (t) => ({ ...t, clarificationAnswer: label }));
       setNotice(null);
       setTurns((ts) => [...ts, { id: request_id, segments: [{ text: `Selected: ${label}`, pasted: false }], events: [], view: null, running: true, error: null }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       void follow(request_id, 0);
       return true;
     } catch (e) {
@@ -445,7 +471,7 @@ export function App() {
         if (updated.some((t) => t.id === request_id)) return updated;
         return [...updated, { id: request_id, segments, ...(attachedDocs.length ? { documents: attachedDocs } : {}), events: [], view: null, running: true, error: null, typed: true }];
       });
-      setSelected(request_id);
+      selectTurn(request_id);
       setNotice(null);
       void follow(request_id, 0);
       return true;
@@ -464,7 +490,7 @@ export function App() {
   /** A request one of the app's own buttons started (Settings, Permissions): shown and followed like a typed one. */
   const startedByApp = useCallback((request_id: string, label: string) => {
     setTurns((ts) => [...ts, { id: request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: true, error: null }]);
-    setSelected(request_id);
+    selectTurn(request_id);
     setNotice(null);
     void follow(request_id, 0);
   }, [follow]);
@@ -474,7 +500,7 @@ export function App() {
     try {
       const { request_id } = await client.payReminder(r.reminder_id);
       setTurns((ts) => [...ts, { id: request_id, segments: [{ text: r.summary, pasted: false }], events: [], view: null, running: true, error: null }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       setPane('chat');
       if (!wide) setPanelOpen(false);
       setNotice(null);
@@ -542,7 +568,7 @@ export function App() {
       patch(turn.id, (t) => ({ ...t, reminderPaySubmitted: true }));
       const desc = [payload.amount ? `${payload.amount}${payload.token ? ` ${payload.token}` : ''}` : null, payload.recipient ? `to ${payload.recipient}` : null].filter(Boolean).join(' ');
       setTurns((ts) => [...ts, { id: request_id, segments: [{ text: desc || 'Payment details', pasted: Boolean(payload.recipient_pasted) }], events: [], view: null, running: true, error: null }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       setNotice(null);
       void follow(request_id, 0);
       void reminders.refresh();
@@ -660,7 +686,7 @@ export function App() {
       const { request_id } = await client.continueStopped(turn.id);
       patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, stopped: { continuable: false } } }));
       setTurns((ts) => [...ts, { id: request_id, segments: turn.segments, events: [], view: null, running: true, error: null }]);
-      setSelected(request_id);
+      selectTurn(request_id);
       setNotice(null);
       void follow(request_id, 0);
     } catch (e) {
@@ -765,6 +791,7 @@ export function App() {
             : `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
           setTurns((ts) => [...ts, { id: p.request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: false, error: null }]);
           setSelected((cur) => cur ?? p.request_id);
+          setPipelineCleared(false);
           void follow(p.request_id, 0);
         }
       } catch { /* ignore transient poll errors */ }
@@ -871,7 +898,7 @@ export function App() {
 
   const busy = turns.some((t) => t.running);
   const requests = turns.filter((t) => !t.local);
-  const current = requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null;
+  const current = pipelineCleared ? null : (requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null);
   /** Switches theme with a circle growing from the toggle (View Transitions). Instant without support or with reduced motion. */
   const toggleTheme = (e: MouseEvent<HTMLButtonElement>) => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -904,7 +931,7 @@ export function App() {
   } : null);
   /** From the Session list: select the request, show its trace, and scroll the chat to it. */
   const openTurn = (id: string) => {
-    setSelected(id);
+    selectTurn(id);
     setPane('chat');
     if (!wide) setPanelOpen(false);
     requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
@@ -1059,11 +1086,11 @@ export function App() {
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
         <Thread
-          onClear={() => { setTurns([]); setSelected(null); setNotice(null); }}
+          onClear={clearConversation}
           turns={turns}
           selected={current?.id ?? null}
           session={session}
-          onSelect={(id) => { setSelected(id); setPane('trace'); }}
+          onSelect={(id) => { selectTurn(id); setPane('trace'); }}
           onAct={act}
           onContinueStopped={(t) => void continueStopped(t)}
           onAnswerHash={(t, yes) => void answerHash(t, yes)}
@@ -1181,7 +1208,7 @@ export function App() {
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
       <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
-      {token && <Settings theme={theme} onToggleTheme={toggleTheme} gas={gas} onGas={setGas} token={token} open={settingsOpen} onClose={() => { setSettingsOpen(false); void client?.session().then(setSession).catch(() => undefined); }} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      {token && <Settings theme={theme} onToggleTheme={toggleTheme} gas={gas} onGas={setGas} token={token} open={settingsOpen} onClose={() => { setSettingsOpen(false); void client?.session().then(setSession).catch(() => undefined); }} onNewConversation={clearConversation} onAppRequest={startedByApp} />}
     </div>
   );
 }
