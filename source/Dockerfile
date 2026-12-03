@@ -1,4 +1,4 @@
-# The whole app in one image: API server + network supervisor, UI (Vite), Anvil, llama-server, Helios, Tor.
+# The whole app in one image: API server + network supervisor, built UI bundle, Anvil, llama-server, Helios, Tor.
 #
 #   docker compose -f docker/compose.yml up --build
 #
@@ -45,7 +45,7 @@ WORKDIR /app
 COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN pnpm fetch --frozen-lockfile
 COPY --chown=node:node . .
-RUN pnpm install --offline --frozen-lockfile
+RUN pnpm install --offline --frozen-lockfile && pnpm build:ui
 
 # Vault, settings, Anvil state, audit log and their keys.
 VOLUME /home/node/.acl
