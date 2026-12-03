@@ -12,7 +12,7 @@ import { getAddress, toHex } from 'viem';
 import { privateKeyToAddress } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
 import { CROSS_TURN_REDACTION, Sanitizer } from '../src/index.ts';
-import { sciToDecimal } from '../src/handles.ts';
+import { contactTypoOf, sciToDecimal, tokenTyposOf } from '../src/handles.ts';
 import { applyReplacements } from '../src/spans.ts';
 import { parseReminderSegments } from '../src/schedule.ts';
 import { makeSanitizer, run } from './helpers.ts';
@@ -83,6 +83,107 @@ describe('pasted provenance', () => {
       expect(res.intake.flags).toContain('PASTE_QUARANTINED');
       expect(res.intake.text).not.toContain('Subject');
       expect(res.intake.text).not.toContain('settle');
+    }), RUNS);
+  });
+});
+
+describe('typo suggestions keep to their edit thresholds', () => {
+  // Substitute 'x' (in no name or label below) at distinct positions: the edit distance is then exactly the count.
+  const subst = (w: string, at: number[]) => [...w].map((c, i) => (at.includes(i) ? 'x' : c)).join('');
+  const positions = (len: number, n: number, from = 0) => fc.uniqueArray(fc.integer({ min: from, max: len - 1 }), { minLength: n, maxLength: n });
+
+  it('a token name one edit off suggests its token; two edits only for a name of seven or more letters', () => {
+    const names = { ether: 'ETH', tether: 'USDT', uniswap: 'UNI', ethereum: 'ETH', chainlink: 'LINK' } as const;
+    fc.assert(fc.property(fc.constantFrom(...(Object.keys(names) as Array<keyof typeof names>)), fc.integer({ min: 1, max: 2 }), fc.nat(), (name, edits, seed) => {
+      const at = fc.sample(positions(name.length, edits), { numRuns: 1, seed })[0]!;
+      const typo = subst(name, at);
+      const hits = tokenTyposOf(typo);
+      expect(hits.length).toBeLessThanOrEqual(2);
+      if (edits === 1 || name.length >= 7) expect(hits, typo).toContain(names[name]);
+      else expect(hits, typo).not.toContain(names[name]);
+    }), { numRuns: 150 });
+  });
+
+  it('a token name with one letter dropped still suggests its token', () => {
+    fc.assert(fc.property(fc.constantFrom(['ether', 'ETH'], ['tether', 'USDT'], ['uniswap', 'UNI']), fc.nat(), ([name, sym], i) => {
+      const at = i % name.length;
+      const typo = name.slice(0, at) + name.slice(at + 1);
+      fc.pre(typo !== 'ether'); // "tether" less its t is a token name, left as it is
+      expect(tokenTyposOf(typo), typo).toContain(sym);
+    }), RUNS);
+  });
+
+  it('a symbol one letter off suggests it; any word under three letters suggests nothing', () => {
+    fc.assert(fc.property(fc.constantFrom('eth', 'dai', 'uni', 'usdc', 'usdt', 'weth', 'wbtc', 'link'), fc.nat(), (sym, i) => {
+      const typo = subst(sym, [i % sym.length]);
+      expect(tokenTyposOf(typo), typo).toContain(sym.toUpperCase());
+      expect(tokenTyposOf(sym.slice(0, 2))).toEqual([]);
+      expect(tokenTyposOf(typo.slice(0, 2))).toEqual([]);
+    }), RUNS);
+  });
+
+  // Labels of consonants only: never an English stopword, never containing 'x'.
+  const label = (min: number, max: number) => fc.stringMatching(new RegExp(`^[bcdfghjklmnpqrstvwz]{${min},${max}}$`));
+
+  it('a contact is suggested within one edit (two for a label of six or more letters), same first letter, never for its exact name', () => {
+    fc.assert(fc.property(label(3, 10), fc.integer({ min: 1, max: 3 }), fc.nat(), (name, edits, seed) => {
+      fc.pre(edits < name.length);
+      const at = fc.sample(positions(name.length, edits, 1), { numRuns: 1, seed })[0]!;
+      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001' }];
+      const want = edits <= (name.length >= 6 ? 2 : 1);
+      expect(contactTypoOf(subst(name, at), book)?.contact_id, `${name}/${at}`).toBe(want ? 'c1' : undefined);
+      expect(contactTypoOf(name.toUpperCase(), book)).toBeUndefined();
+      expect(contactTypoOf(subst(name, [0]), book), 'other first letter').toBeUndefined();
+    }), { numRuns: 200 });
+  });
+
+  it('the first two letters swapped count as the same start (one edit: a swap), a third edit is too many for a short label', () => {
+    fc.assert(fc.property(label(3, 10), (name) => {
+      fc.pre(name[0] !== name[1] && name.length > 3);
+      const typo = name[1]! + name[0]! + name.slice(2);
+      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001' }];
+      expect(contactTypoOf(typo, book)?.contact_id).toBe('c1');
+      expect(contactTypoOf(subst(typo, [name.length - 1]), book)?.contact_id).toBe(name.length >= 6 ? 'c1' : undefined);
+    }), RUNS);
+  });
+
+  it('the closest contact wins; two equally close contacts suggest neither; a short label or a typed word under three letters suggests nothing', () => {
+    fc.assert(fc.property(label(6, 10), fc.nat(), (name, i) => {
+      const at = 1 + (i % (name.length - 1));
+      const near = { contact_id: 'near', label: name, address: '0x0000000000000000000000000000000000000001' };
+      const far = { contact_id: 'far', label: subst(name, [at + 2 < name.length ? at + 2 : at - 2]), address: '0x0000000000000000000000000000000000000002' };
+      const twin = { contact_id: 'twin', label: name.toUpperCase(), address: '0x0000000000000000000000000000000000000003' };
+      const typo = subst(name, [at]);
+      expect(contactTypoOf(typo, [far, near])?.contact_id).toBe('near');
+      expect(contactTypoOf(typo, [near, far])?.contact_id).toBe('near');
+      expect(contactTypoOf(typo, [near, twin])).toBeUndefined();
+      expect(contactTypoOf(typo.slice(0, 2), [{ ...near, label: typo.slice(0, 2) + 'q' }])).toBeUndefined();
+      expect(contactTypoOf(typo.slice(0, 3), [{ ...near, label: typo.slice(0, 2) }])).toBeUndefined();
+    }), RUNS);
+  });
+});
+
+describe('a reply to a question (answerFrom)', () => {
+  const ask = (a: string, reply: Array<{ text: string; pasted: boolean }>) => {
+    const segments = [{ text: `approve 5 usdc for ${a}. `, pasted: false }, ...reply];
+    return makeSanitizer().sanitize({ request_id: `r-${++reqN}`, turn: 1, text: segments.map((x) => x.text).join(''), segments, answerFrom: 1 }).intake.answer;
+  };
+
+  it('a typed reply giving the spender address back names it; a pasted one or a refusal never does', () => {
+    fc.assert(fc.property(addr, fc.constantFrom<'typed' | 'pasted' | 'refused'>('typed', 'pasted', 'refused'), fc.boolean(), (a, how, lower) => {
+      const given = lower ? a.toLowerCase() : a;
+      const reply = how === 'pasted' ? [{ text: 'yes ', pasted: false }, { text: given, pasted: true }]
+        : [{ text: how === 'refused' ? `no, not ${given}` : `yes ${given}`, pasted: false }];
+      const answer = ask(a, reply);
+      expect(answer?.spender).toBe(how === 'typed' ? a : undefined);
+    }), RUNS);
+  });
+
+  it('a reply holding a bidi override is flagged BIDI_REMOVED', () => {
+    fc.assert(fc.property(addr, fc.constantFrom('\u202E', '\u202D'), fc.nat({ max: 3 }), (a, bidi, at) => {
+      const words = ['yes', 'use', 'that', 'one'];
+      words.splice(at, 0, bidi);
+      expect(ask(a, [{ text: words.join(' '), pasted: false }])?.flags).toContain('BIDI_REMOVED');
     }), RUNS);
   });
 });
