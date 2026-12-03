@@ -16,8 +16,9 @@ This document is the official, end-to-end presentation and rehearsal guide for t
 >   `[assertPre, action, assertPost]` is built only for an account that sends calls atomically (an EIP-7702 smart account).
 > - **Helios is optional** and has no Windows build. Without its binary the gateway runs on public providers,
 >   cross-checked (trust `CROSS_CHECKED`); decoy padding and the role split apply on that tier, not on Helios.
-> - **Session permissions (T4)** have not been run against a real MetaMask on Sepolia; they are tested on Anvil with the
->   Delegation Framework's real bytecode (`packages/orchestrator/test/session-permissions-anvil.test.ts`).
+> - **Session permissions (T4)** were run once against a real MetaMask on Sepolia, ETH only
+>   ([`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md)); USDC is tested on Anvil with the Delegation Framework's real
+>   bytecode (`packages/orchestrator/test/session-permissions-anvil.test.ts`).
 
 ---
 
@@ -197,7 +198,7 @@ sequenceDiagram
 
 **Objective**: Demonstrate time-bounded, spending-capped delegation, autonomous redemption within bounds, and on-chain revocation.
 
-**Not run on Sepolia.** This step has never been run against a real MetaMask (README, known limits). What is tested is the same flow on Anvil with the framework's real bytecode. Details of what is built: [`docs/session-permissions.md`](../session-permissions.md).
+**Run once on Sepolia with a real MetaMask, ETH only:** step-by-step runbook in [`SESSION_LIVE_TEST.md`](SESSION_LIVE_TEST.md), results and tx hashes in [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md). Type the grant: a pasted one is blocked (R6). Details of what is built: [`docs/session-permissions.md`](../session-permissions.md).
 
 1. **User Action / Chat Prompt**:
    ```text
