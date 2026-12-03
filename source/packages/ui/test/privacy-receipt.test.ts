@@ -18,6 +18,17 @@ const ev = (data: Record<string, unknown>, event = 'egress') => ({ seq: 1, event
 const rpc = (r: Partial<EgressRecord>) => ev(egressAuditData({ dest: 'https://rpc.example.org', bytes: 120, purpose: 'rpc:eth_getBalance', ...r }, labels));
 
 describe('privacy receipt', () => {
+  // A balance answer: one eth_getBalance and a batch of two token balanceOf eth_calls, counted from the real rows.
+  it('counts each chain call made, repeats included, from the egress rows', () => {
+    const r = privacyReceipt([
+      rpc({ purpose: 'rpc:eth_getBalance' }),
+      rpc({ purpose: 'rpc:eth_call,eth_call', methods: ['eth_call'], call_targets: [TOKEN] }),
+      rpc({ purpose: 'rpc:eth_call', blocked: true }),
+    ]);
+    expect(r.calls).toEqual(['eth_getBalance ×1', 'eth_call ×2']);
+    expect(privacyReceipt([]).calls).toEqual([]);
+  });
+
   it('a request with no outside calls says nothing left this machine', () => {
     const r = privacyReceipt([ev({ action: 'balance' }, 'intent'), ev(modelAuditData({ dest: 'http://127.0.0.1:8080', bytes: 900, leavesDevice: false, provider: 'llamacpp', channel: 'AI1_PLANNER', ok: true }))]);
     expect(r.nothingLeft).toBe(true);

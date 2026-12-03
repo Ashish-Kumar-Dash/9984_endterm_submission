@@ -29,6 +29,7 @@ export function PrivacyReceipt({ events }: { events: readonly unknown[] }) {
           </ul>
         )}
         {r.local.length > 0 && <p className="text-ink-3">Stayed on this computer: {r.local.join(', ')}.</p>}
+        {r.calls.length > 0 && <p className="text-ink-3">Chain calls: {r.calls.join(', ')}.</p>}
         <p className="text-ink-3">Tor: {torLine(r)}.</p>
       </div>
     </details>
