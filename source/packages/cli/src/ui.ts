@@ -45,7 +45,7 @@ export function truncateAnsi(s: string, maxCols: number): string {
     vis += 1;
     i += 1;
   }
-  return out + (maxCols >= 1 ? '…' : '') + (hasAnsi && !NO_COLOR ? '\x1b[0m' : '');
+  return out + (maxCols >= 1 ? '…' : '') + (hasAnsi ? '\x1b[0m' : '');
 }
 
 export function padAnsi(s: string, width: number): string {
