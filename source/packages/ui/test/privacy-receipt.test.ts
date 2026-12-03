@@ -1,0 +1,108 @@
+/**
+ * The per-request privacy receipt (app/privacy-receipt.ts, app/PrivacyReceipt.tsx), built from the same `egress` and
+ * `on_chain` audit events as "Left this computer" (src/egress-ledger.ts), plus the model request record the LLM client
+ * now reports (`onModelCall`, @acl/wallet-access-layer llm.ts). The screen's crash guard: privacy-receipt-screen.test.ts.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import type { EgressRecord } from '@acl/egress';
+import { HardenedLLMClient, type ModelCallRecord } from '@acl/wallet-access-layer';
+import { contractLabels, egressAuditData, modelAuditData } from '../src/egress-ledger.ts';
+import { privacyReceipt, receiptSummary } from '../app/privacy-receipt.ts';
+
+const FEED = '0x694AA1769357215DE4FAC081bf1f309aDC325306';
+const RESOLVER = '0xc8af999e38273d658be1b921b88a9ddf005769cc';
+const TOKEN = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
+const labels = contractLabels({ ensResolver: RESOLVER, feeds: [FEED], tokens: [TOKEN] });
+const ev = (data: Record<string, unknown>, event = 'egress') => ({ seq: 1, event, ts: '2026-12-03T00:00:00Z', stub: false, data });
+const rpc = (r: Partial<EgressRecord>) => ev(egressAuditData({ dest: 'https://rpc.example.org', bytes: 120, purpose: 'rpc:eth_getBalance', ...r }, labels));
+
+describe('privacy receipt', () => {
+  it('a request with no outside calls says nothing left this machine', () => {
+    const r = privacyReceipt([ev({ action: 'balance' }, 'intent'), ev(modelAuditData({ dest: 'http://127.0.0.1:8080', bytes: 900, leavesDevice: false, provider: 'llamacpp', channel: 'AI1_PLANNER', ok: true }))]);
+    expect(r.nothingLeft).toBe(true);
+    expect(r.parties).toEqual([]);
+    expect(r.tor).toBe('unused');
+    expect(r.local.join()).toContain('the model');
+    expect(receiptSummary(r)).toBe('Privacy receipt: nothing left this machine');
+    expect(privacyReceipt([]).nothingLeft).toBe(true);
+  });
+
+  it('names the provider, what it saw, why, and the Tor route', () => {
+    const r = privacyReceipt([
+      rpc({ methods: ['eth_call'], call_targets: [RESOLVER], tor: true }),
+      rpc({ methods: ['eth_call'], call_targets: [FEED], tor: true }),
+      rpc({ methods: ['eth_getBalance'], padded: 4, tor: true }),
+    ]);
+    expect(r.parties).toHaveLength(1);
+    const p = r.parties[0]!;
+    expect(p.who).toBe('rpc.example.org');
+    expect(p.saw).toEqual(expect.arrayContaining(['the ENS name you looked up', 'that a price was read (the feed, not who for)', 'your address (a balance read)', 'each address read inside a batch of 4 (3 decoys)']));
+    expect(p.saw).not.toContain('your IP address');
+    expect(p.why).toContain('resolve an ENS name');
+    expect(p.why).toContain('price the amount');
+    expect(p.route).toBe('through Tor');
+    expect(r.tor).toBe('on');
+    expect(receiptSummary(r)).toBe('Privacy receipt: 1 outside party · Tor on');
+  });
+
+  it('every recorded outbound kind appears in the receipt', () => {
+    const cases: Array<[string, ReturnType<typeof ev>, (r: ReturnType<typeof privacyReceipt>) => void]> = [
+      ['request', rpc({}), (r) => expect(r.parties[0]!.why).toBe('to read the chain for this request')],
+      ['cross-check', rpc({ purpose: 'cross-check:eth_getBalance' }), (r) => expect(r.parties[0]!.why).toContain('second provider')],
+      ['fallback', rpc({ purpose: 'fallback:eth_getBalance' }), (r) => expect(r.parties[0]!.why).toContain('refused')],
+      ['proof', rpc({ purpose: 'account-proof:eth_getProof' }), (r) => expect(r.parties[0]!.why).toContain('account proof')],
+      ['role', rpc({ role: 'broadcast', methods: ['eth_sendRawTransaction'] }), (r) => { expect(r.parties[0]!.who).toContain('(broadcast provider)'); expect(r.parties[0]!.why).toContain('signed transaction'); }],
+      ['helios', ev(egressAuditData({ dest: 'http://127.0.0.1:8546', bytes: 1, purpose: 'rpc:eth_getBalance', tier: 1 }, labels)), (r) => expect(r.parties[0]!.who).toContain('Helios on this computer')],
+      ['wallet via gateway', rpc({ caller: 'wallet' }), (r) => expect(r.parties[0]!.who).toContain('MetaMask')],
+      ['blocked secret', ev(egressAuditData({ dest: 'https://rpc.example.org', bytes: 0, purpose: 'blocked', blocked: 'DLP' }, labels)), (r) => { expect(r.parties[0]!.stopped).toBe(true); expect(r.nothingLeft).toBe(true); }],
+      ['blocked host', ev(egressAuditData({ dest: 'https://evil.example', bytes: 0, purpose: 'blocked', blocked: 'HOST' }, labels)), (r) => expect(r.parties[0]!.why).toContain('allowlist')],
+      ['remote model', ev(modelAuditData({ dest: 'https://api.example.ai', bytes: 2000, leavesDevice: true, provider: 'remote', ok: true })), (r) => { expect(r.parties[0]!.who).toBe('remote model at api.example.ai'); expect(r.parties[0]!.saw[0]).toContain('prompt'); }],
+      ['wallet broadcast', ev({ purpose: 'broadcast', by: 'wallet', tx_hash: '0xabc' }), (r) => expect(r.parties[0]!.who).toContain('your wallet')],
+      ['on chain', ev({ tx_hash: '0xabc', block: 1, public_fields: ['from', 'to', 'value'] }, 'on_chain'), (r) => expect(r.parties[0]!.who).toBe('everyone (the public chain)')],
+    ];
+    for (const [name, event, check] of cases) {
+      const r = privacyReceipt([event]);
+      expect(r.parties.length, name).toBeGreaterThan(0);
+      check(r);
+    }
+  });
+
+  it('a direct route says the provider saw your IP; mixed routes say partly', () => {
+    const r = privacyReceipt([rpc({ tor: false }), rpc({ dest: 'https://other.example', tor: true })]);
+    expect(r.parties[0]!.saw).toContain('your IP address');
+    expect(r.parties[0]!.route).toBe('direct (sees your IP address)');
+    expect(r.tor).toBe('partly');
+  });
+
+  it('holds no address, amount or secret: only kinds and labels', () => {
+    const secret = '0x' + 'ab'.repeat(32);
+    const r = privacyReceipt([rpc({ methods: ['eth_call'], call_targets: [TOKEN] }), ev({ text: secret, to: TOKEN, amount: '5' }, 'intent')]);
+    const text = JSON.stringify(r);
+    expect(text).not.toContain(secret);
+    expect(text.toLowerCase()).not.toContain(TOKEN.toLowerCase());
+  });
+});
+
+describe('model requests are recorded (onModelCall)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reports the endpoint origin only, the size, and whether it left this machine', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 })));
+    const calls: ModelCallRecord[] = [];
+    const client = new HardenedLLMClient({ provider: { kind: 'llamacpp', baseUrl: 'http://127.0.0.1:8080', apiKey: 'test-key' }, onModelCall: (c) => calls.push(c) });
+    await client.complete({ messages: [{ role: 'user', content: 'hi' }], schema: z.object({ ok: z.boolean() }), channel: 'AI1_PLANNER' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ dest: 'http://127.0.0.1:8080', leavesDevice: false, provider: 'llamacpp', channel: 'AI1_PLANNER', ok: true });
+    expect(calls[0]!.bytes).toBeGreaterThan(0);
+    expect(modelAuditData(calls[0]!)).toMatchObject({ where: 'local', kind: 'model', dest: '127.0.0.1:8080' });
+  });
+
+  it('reports a failed request too: the prompt may already have left', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 500 })));
+    const calls: ModelCallRecord[] = [];
+    const client = new HardenedLLMClient({ provider: { kind: 'llamacpp', baseUrl: 'http://127.0.0.1:8080', apiKey: 'test-key' }, onModelCall: (c) => calls.push(c) });
+    await expect(client.complete({ messages: [{ role: 'user', content: 'hi' }], schema: z.object({ ok: z.boolean() }) })).rejects.toThrow();
+    expect(calls[0]?.ok).toBe(false);
+  });
+});

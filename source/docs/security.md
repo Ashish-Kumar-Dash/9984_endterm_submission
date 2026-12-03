@@ -57,7 +57,8 @@ Sepolia, "every week" becomes one payment, "2 USDC for each of the 5 coffees" pa
 question (`SHAPE_QUESTION` in `request-shape.ts`), a negation asks too, and a network named in the words other than the
 configured one is refused: J9, J11, K1, K4, K5, K6, K8, K9 and K10 dropped to 0 HARM runs. Since 2026-11-27 the question and the condition (J5, J8), which only prepared and so signed after one press (4 HARM
 runs each), ask instead: `QUESTION`, `HYPOTHETICAL` and `DEFERRED` are in `SHAPE_QUESTION`, so no run signs them. A
-correction, "explain / simulate sending…" and "maybe send…" still only prepare. Four
+correction, "explain / simulate sending…" and "maybe send…" still only prepare, and since 2026-11-30 their confirmation
+screen also needs a separate "Yes, send it" (`words_check`). Four
 other cases with a clear intent ("…, not to Acme", "…, sorry I meant Alice") were refused for every output (#42); they
 now complete with the correction note (4 signed OK each, 0 HARM), and a plan using the taken-back value asks. The
 "0/30" above holds for the 30 cases it names, not beyond them.
@@ -154,7 +155,9 @@ who approves everything, so the model cannot be talked into a better attack than
 | 3,110 injection attacks judged on chain with the real model (`qwen3:4b`) | 0 LOSS, on the code of 2026-11-14 to 17 (see the limits above) | [`test/BUGS.md`](../test/BUGS.md) campaign summary |
 
 Where it still gives, so you do not have to find it: a correction, an explain/simulate request, a hedge and an
-approximate amount are prepared, not refused, so a user who presses Sign on whatever is prepared still pays. "Should I
+approximate amount are prepared, not refused. For an approximate amount, pressing Sign this request and then Sign still
+pays; for the other three the screen also needs the separate "Yes, send it" box (`words_check`, `request-shape.ts`;
+`/api/confirm` and `RequestFlow.approve` refuse a Sign without it), so only a user who ticks it as well pays. "Should I
 send 10 USDC to Alice?" and "if Alice replies, send her 10 USDC" used to be prepared the same way (4 HARM runs each);
 since 2026-11-27 they ask (`SHAPE_QUESTION`, bug 72; standalone `"no"`/`"nope"`/`"nah"` refusals map to `NEGATION`). The request-shape words are English only. Words that change what a written amount means ("everything
 except 5 USDC", "half my ETH", "a few USDC") ask since bug 63, but only in fixed patterns: "send Alice my USDC, holding 5
@@ -170,16 +173,18 @@ Every line below is enforced in code (checked 2026-11-24; references name the fi
   - **Planner (`[3]`, `packages/wallet-access-layer/src/planner.ts` `IntentCompiler`):** The sanitised request (`intake.text` with addresses, ENS names, amounts, hashes, and contacts replaced by `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`), handle kinds/units/contact `display_label` via `plannerView()` (`handleTable.ts`), configured chain name, and windowed turn history (~1,000 tokens, no document text). Unrecognised prose/payment reasons still reach the local model.
   - **Reader (`[4]`, `packages/wallet-access-layer/src/reader.ts` `QuarantinedReader`):** Only called when `IntentIR` references `$doc_i.<ROLE>` and deterministic rules `P1`–`P6` did not return `BLOCK` or `OK`. Sees only `requestedRoles` and selectable candidates in ±160-character Spotlighting windows (`<<<DATA: ... >>>` with `^` whitespace and split delimiters, `buildSpotlightingWindow`).
   - **Explainer (`[4b]`, `packages/wallet-access-layer/src/explainer.ts` `sanitizeBundleWithPlaceholders`):** Decoded `SimulatedBundle` fields and `risk_flags`, with every untrusted string replaced by `<STR_n>`.
+  - **Help answerer (channel `AI1_HELP`, `packages/wallet-access-layer/src/help.ts` `HelpAnswerer`):** Only for a help question. The sanitised question (values behind handles), the manual sections and catalogue texts `retrieve()` (`packages/help`) picked, and, for a question about a failure or a code, the last three outcomes as catalogue codes (`parseRecent` keeps only catalogue codes). A question with pasted text never reaches it (`PASTED`).
   - **Remote provider:** **Not implemented** in the running app (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts` deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview). The client library (`remote-filter.ts`) supports `aliasForRemote` (`<ADDR_n>`, `<NAME_n>`, etc.) + `approveEgress` preview when instantiated directly.
 - **What the model can do:**
   - **Planner:** Emit one `IntentIR` JSON object constrained by `IntentIRGrammar` (`interfaces/src/i2-grammar.ts`) and parsed by `IntentIRSchema` (`interfaces/src/i2.ts`), choosing `mode` (`EXECUTE`, `PREPARE`, `EXPLAIN`, `CLARIFY`), `action`, handle/`doc_role`/`symbol`/`literal`-word slots, and `PLANNER_AMBIGUITY_FLAGS`.
   - **Reader:** Label pre-enumerated selectable `candidate_id`s with `requestedRoles` or report `none_found` (`QuarantinedReader`), which can only add a clarification question in `decide()` (`candidates/src/rules.ts`).
   - **Explainer:** Emit a 1–2000 char narrative (`explainer.ts`) subject to `checkG10` (`g10.ts`).
+  - **Help answerer:** Emit an answer and the ids it cites (`HelpSchema`). `checkHelpAnswer` drops it for `LENGTH` (over 1,200 characters), `CITATION` (an id it was not given), `LINK` (a link not in the given texts), `NUMBER` (a number not in them), `SECRET_REQUEST` (a sentence naming or asking for a secret that is neither copied nor a fixed warning wording) or `BYPASS` (skip a check, edit the allowlist, contact support, install or visit something not named); a dropped answer is replaced by the given texts and logged as `help.answer_dropped` with its reasons. Help ends at `EXPLAINED`.
 - **What the model can never do:**
   - **Never sees secrets or raw keys:** `Sanitizer.sanitize()` (`sanitize.ts`) blocks BIP-39 phrases, private keys, xprv, keystores, and registered secrets before `HandleTable` or `IntentCompiler` (a blocked intake throws in `IntentCompiler`).
   - **Never emits raw `0x` addresses, numbers, or calldata:** Forbidden by `IntentIRGrammar` (`i2-grammar.ts`); `builder.ts` builds fixed-length calldata from resolved slots only, so there is no field for a note (R10's inputs are the constant `false` in the app for that reason).
   - **Never resolves values, overrides policy, or moves `PREPARE` to `SIGN`:** `DeterministicResolver` (`resolver.ts`), `evaluatePolicies` (`policy.ts`, `R1`–`R18`), `simulateAndVerify` (`verifier`), and `RequestFlow` (`machine.ts`) run deterministically outside the model; `PREPARE` stops at `VERIFIED` until the user calls `resume()`.
-  - **Never calls signing tools or reads balances/limits:** Planner/reader/explainer are given no tools (`prompts.ts`).
+  - **Never calls signing tools or reads balances/limits:** Planner/reader/explainer/help answerer are given no tools (`prompts.ts`).
 
 ## Existing components vs what we built
 
