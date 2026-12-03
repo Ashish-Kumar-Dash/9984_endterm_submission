@@ -36,9 +36,9 @@ describe('dropAutoSpace', () => {
     expect(dropAutoSpace('pay Alice', 'pay Alice,', at, 'insertText')).toBe('pay Alice,');
   });
 
-  it('swaps only for a typed key or Enter, never for a paste, a drop or an IME commit', () => {
+  it('swaps however the character arrives: a key, Enter, a paste, a drop, an IME commit or autocomplete', () => {
     expect(dropAutoSpace(prev, `${prev}.`, at, 'insertLineBreak')).toBe('pay Alice.');
-    for (const t of ['insertFromPaste', 'insertFromDrop', 'insertCompositionText', undefined]) expect(dropAutoSpace(prev, `${prev},`, at, t)).toBe(`${prev},`);
+    for (const t of ['insertFromPaste', 'insertFromDrop', 'insertCompositionText', 'insertReplacementText', undefined]) expect(dropAutoSpace(prev, `${prev},`, at, t)).toBe('pay Alice,');
   });
 });
 
@@ -78,10 +78,10 @@ describe('Composer with a contact name', () => {
     done();
   });
 
-  it('keeps the space for a pasted comma, so only the comma is marked pasted', () => {
+  it('puts a pasted comma straight after the name, and marks only the comma pasted', () => {
     const { host, area, paste, done } = setup();
     paste(',');
-    expect(area.value).toBe(`${SAMPLE}Alice ,`);
+    expect(area.value).toBe(`${SAMPLE}Alice,`);
     expect([...host.querySelectorAll('mark')].map((m) => m.textContent)).toEqual([',']);
     done();
   });
