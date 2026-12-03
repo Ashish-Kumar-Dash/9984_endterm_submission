@@ -228,7 +228,10 @@ off or on for part of it. Local work (the model on this computer, a local chain,
 the `on_chain` event) is listed as staying here, and a
 request that reached no outside party says "nothing left this machine". A "Chain calls" line counts each JSON-RPC call
 the request made, local or outside, from the egress rows' own method lists (`calls` on the `egress` event, repeats
-kept): a balance answer shows, for example, "eth_getBalance ×1, eth_call ×2" (`packages/ui/app/privacy-receipt.ts`; tests:
+kept): a balance answer shows, for example, "eth_getBalance ×1, eth_call ×2". A transaction MetaMask broadcast is listed
+under "the RPC your wallet is set to" unless the wallet-route probe (`ui/src/wallet-route.ts`) saw MetaMask's own reads
+reach this app's gateway; then the broadcast event carries `wallet_route: gateway`, and the gateway's own rows say where
+it went (the local chain on Anvil). The Audit panel follows the same rule (`packages/ui/app/privacy-receipt.ts`; tests:
 `packages/ui/test/privacy-receipt.test.ts`, `privacy-receipt-screen.test.ts`). Model requests were not recorded per
 request before: the model is called directly, not through the gateway. Each live model request is now written as an
 `egress` event (`kind: model`; endpoint origin, prompt size, role, and `failed` if it got no answer, never the prompt)

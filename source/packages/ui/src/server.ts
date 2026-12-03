@@ -679,6 +679,7 @@ function orchestratorFor(from: string): Orchestrator {
     addressBook: () => [...BOOK, ...sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20'])],
     // R5: a spender this account approved before is not a new spender.
     pastSpenders: () => sentBefore(from, ['APPROVE']).map((p) => p.address),
+    walletOnGateway: () => walletRoute.onGateway(),
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
     permissions: permissionsFor(),
   });

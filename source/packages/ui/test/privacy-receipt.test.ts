@@ -18,12 +18,24 @@ const ev = (data: Record<string, unknown>, event = 'egress') => ({ seq: 1, event
 const rpc = (r: Partial<EgressRecord>) => ev(egressAuditData({ dest: 'https://rpc.example.org', bytes: 120, purpose: 'rpc:eth_getBalance', ...r }, labels));
 
 describe('privacy receipt', () => {
+  // MetaMask on Anvil: its broadcast is local only when the route probe proved it reached this app's gateway.
+  it('lists MetaMask\'s own RPC unless the route probe proved the gateway route', () => {
+    const mined = ev({ tx_hash: '0xabc', block: 1, public_fields: ['from'], chain_id: 31337 }, 'on_chain');
+    const viaGateway = ev(egressAuditData({ dest: 'http://127.0.0.1:8545', bytes: 300, purpose: 'eth_sendRawTransaction', caller: 'wallet', tier: 3 }, labels));
+    const proven = privacyReceipt([ev({ purpose: 'broadcast', by: 'wallet', tx_hash: '0xabc', wallet_route: 'gateway' }), viaGateway, mined]);
+    expect(proven.nothingLeft).toBe(true);
+    expect(receiptSummary(proven)).toBe('Privacy receipt: nothing left this machine');
+    const unproven = privacyReceipt([ev({ purpose: 'broadcast', by: 'wallet', tx_hash: '0xabc' }), mined]);
+    expect(unproven.nothingLeft).toBe(false);
+    expect(unproven.parties[0]!.who).toContain('your wallet');
+  });
+
   // A balance answer: one eth_getBalance and a batch of two token balanceOf eth_calls, counted from the real rows.
   it('counts each chain call made, repeats included, from the egress rows', () => {
     const r = privacyReceipt([
       rpc({ purpose: 'rpc:eth_getBalance' }),
       rpc({ purpose: 'rpc:eth_call,eth_call', methods: ['eth_call'], call_targets: [TOKEN] }),
-      rpc({ purpose: 'rpc:eth_call', blocked: true }),
+      rpc({ purpose: 'rpc:eth_call', blocked: 'HOST' }),
     ]);
     expect(r.calls).toEqual(['eth_getBalance ×1', 'eth_call ×2']);
     expect(privacyReceipt([]).calls).toEqual([]);
