@@ -9,7 +9,7 @@ import { History, useHistory } from './History.tsx';
 import { Audit } from './Audit.tsx';
 import { RemindersTab, useReminders } from './Reminders.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
-import { documentsApi } from './documents-api.ts';
+import { documentsApi, type StoredDoc } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
@@ -26,9 +26,12 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Trace } from './Trace.tsx';
 import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, walletName, wallets, type WalletChoice } from './wallet.ts';
 
+export type TurnDoc = Pick<StoredDoc, 'id' | 'name' | 'type' | 'size'>;
+
 export interface Turn {
   id: string;
   segments: Segment[];
+  documents?: TurnDoc[];
   events: Array<TraceEvent & { batch: number }>;
   view: View | null;
   running: boolean;
@@ -393,6 +396,7 @@ export function App() {
 
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
+    if (segments.length === 0 && docs.attached.length === 0) return false;
     // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
     // Always true, so the composer clears even on a refusal (a secret typed after a command must not stay on screen).
     if (isCommand(segments)) {
@@ -408,13 +412,14 @@ export function App() {
       if (NO.test(typed)) return answerHash(open, false);
     }
     try {
-      const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
+      const attachedDocs: TurnDoc[] = docs.attached.map(({ id, name, type, size }) => ({ id, name, type, size }));
+      const { request_id } = await client.submit(segments, attachedDocs.map((d) => d.id));
       docs.clearAttached();
       setTurns((ts) => {
         const updated = ts.map((t) => (t.view?.reminder_pay_question && !t.reminderPaySubmitted ? { ...t, reminderPaySubmitted: true } : t));
         // If replying in-place to cancel an open reminder ask, reload that turn's view instead of adding a duplicate bubble.
         if (updated.some((t) => t.id === request_id)) return updated;
-        return [...updated, { id: request_id, segments, events: [], view: null, running: true, error: null }];
+        return [...updated, { id: request_id, segments, ...(attachedDocs.length ? { documents: attachedDocs } : {}), events: [], view: null, running: true, error: null }];
       });
       setSelected(request_id);
       setNotice(null);
@@ -1084,6 +1089,7 @@ export function App() {
             disabled={!session?.from || busy}
             onSend={send}
             insert={insert}
+            hasAttachments={docs.attached.length > 0}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
           />
