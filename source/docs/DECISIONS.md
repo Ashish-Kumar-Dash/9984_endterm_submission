@@ -326,8 +326,8 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Decision.** `Orchestrator.retry` starts a new request from the same resolved intent and runs policy, build, verify
   and policy again; nothing of the old payload, digest or signature is reused, R9's `imperative` is off so it never
   signs automatically, and a `PREPARE` request stays `PREPARE`. Only a request `DENIED` by a check (never the user's
-  Reject) or `FAILED` before broadcast or by a mined revert (`RETRYABLE_FAILURES`), only once, and not when a contact it
-  pays was deleted or re-pointed (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The server also refuses a reminder or
+  Reject) or `FAILED` before broadcast or by a mined revert (`RETRYABLE_FAILURES`), only once, not after a block that the request's own content decides (`CONTENT_BLOCKS`: R1, R5, R6, R7, R10, R12,
+  R14–R17, bug 97), and not when a contact it pays was deleted or re-pointed (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The server also refuses a reminder or
   a list payment (`retryBlock` in `server.ts`), and a turn restored after a reload shows no Retry (`saved-turns.ts`).
   The new request's `request.received` and `intent.proposed` events carry `{source: 'RETRY', retry_of}`.
 - **Consequences.** One button instead of retyping, with every check run again. A failure that may have left a live
