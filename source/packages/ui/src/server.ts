@@ -68,7 +68,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { describeBlockedPort, ensurePortFree } from './free-port.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -226,35 +227,60 @@ const broadcastGate = new BroadcastGate({
   redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
 });
 
-let gateway: StartedEgressGateway | null = await bootEgressGateway({
-  isAnvil,
-  rawEgressPort: process.env.ACL_EGRESS_PORT,
-  anvilPort,
-  uiOrigin: UI_ORIGIN,
-  walletOrigins: walletOrigins.origins,
-  launchToken: GATEWAY_TOKEN,
-  internalSecret: GATEWAY_INTERNAL_SECRET,
-  // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-  secretsToBlock: [],
-  dlpKnownAddresses: () => ownAccounts.list(),
-  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
-  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
-  onEgressRecord: recordEgress,
-  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
-  ownNodeUrl,
-  rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
-  accountProofs: accountProofsOnBoot,
-  backendConfig: {
-    // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
-    // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
-    tor: {
-      enabled: initialTorEnabled,
-      proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
-      strictFailClosed: true,
+function isAddrInUseError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'EADDRINUSE' || /EADDRINUSE/i.test(msg);
+}
+
+async function withPortFailsafe<T>(port: number, label: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isAddrInUseError(err)) throw err;
+    const freed = await ensurePortFree(port);
+    if (!freed.freed) {
+      // Not one of ours (the user's own node or dev server): leave it running and fail as before.
+      if (freed.blockedBy.length > 0) console.warn(`[ui-server] ${label}: ${describeBlockedPort(port, freed.blockedBy)}`);
+      throw err;
+    }
+    console.warn(`[ui-server] Port ${port} (${label}) was held by a leftover process of this app; stopped it and retrying`);
+    return await fn();
+  }
+}
+
+const targetEgressPort = parseEgressPort(process.env.ACL_EGRESS_PORT, { isAnvil, anvilPort });
+let gateway: StartedEgressGateway | null = await withPortFailsafe(targetEgressPort, 'Egress Gateway', () =>
+  bootEgressGateway({
+    isAnvil,
+    rawEgressPort: process.env.ACL_EGRESS_PORT,
+    anvilPort,
+    uiOrigin: UI_ORIGIN,
+    walletOrigins: walletOrigins.origins,
+    launchToken: GATEWAY_TOKEN,
+    internalSecret: GATEWAY_INTERNAL_SECRET,
+    // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+    secretsToBlock: [],
+    dlpKnownAddresses: () => ownAccounts.list(),
+    // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+    decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
+    onEgressRecord: recordEgress,
+    onExtensionRpc: (method, params) => walletRoute.observe(method, params),
+    ownNodeUrl,
+    rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+    accountProofs: accountProofsOnBoot,
+    backendConfig: {
+      // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
+      // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
+      tor: {
+        enabled: initialTorEnabled,
+        proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
+        strictFailClosed: true,
+      },
+      jitter: { enabled: initialJitterEnabled || initialTorEnabled },
     },
-    jitter: { enabled: initialJitterEnabled || initialTorEnabled },
-  },
-});
+  }),
+);
 if (!gateway) process.exit(1);
 const EGRESS_PORT = gateway.listenPort;
 
@@ -2503,7 +2529,9 @@ console.log(`[ui-server] vault: ${VAULT}`);
 // Under the supervisor the token survives a network switch, so the open page keeps working.
 const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
 const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
-const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
+const apiListener = await withPortFailsafe(API_PORT, 'UI API', () =>
+  startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit }),
+);
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
@@ -2581,7 +2609,9 @@ const bridgeSink: ProposalSink = {
 
 let proposalBridge: ProposalBridgeServer | null = null;
 try {
-  proposalBridge = await startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) });
+  proposalBridge = await withPortFailsafe(MCP_BRIDGE_PORT, 'MCP proposal bridge', () =>
+    startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) }),
+  );
   console.log(`[ui-server] MCP proposal bridge on ${proposalBridge.url} (ACL_GATEWAY_SINK_URL=${proposalBridge.url} ACL_GATEWAY_SINK_TOKEN=${proposalBridge.token})`);
 } catch (err: any) {
   console.warn(`[ui-server] Could not start MCP proposal bridge on port ${MCP_BRIDGE_PORT}:`, err.message);
