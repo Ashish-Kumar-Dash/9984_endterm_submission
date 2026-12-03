@@ -53,6 +53,34 @@ describe('the choice', () => {
     writeFileSync(file, JSON.stringify({ gpu: true, device: 'Vulkan1', device_name: 'RTX', pid: 2 ** 30, started_at: 'now', note: null }));
     expect(readRunning(file)).toBeNull();
   });
+
+  it('records and validates model_hash and model_path in the running file', () => {
+    const e = env();
+    const file = runningPath(e.ACL_MODEL_COMPUTE);
+    const hash = 'a'.repeat(64);
+    writeRunning(file, {
+      gpu: false,
+      device: null,
+      device_name: null,
+      pid: process.pid,
+      started_at: 'now',
+      note: null,
+      model_hash: hash,
+      model_path: '/models/qwen3.gguf',
+    });
+    expect(readRunning(file)).toMatchObject({ model_hash: hash, model_path: '/models/qwen3.gguf' });
+    expect(() =>
+      writeRunning(file, {
+        gpu: false,
+        device: null,
+        device_name: null,
+        pid: process.pid,
+        started_at: 'now',
+        note: null,
+        model_hash: 'qwen3-4b-instruct-2507-q4_k_m',
+      }),
+    ).toThrow();
+  });
 });
 
 describe('/api/model/compute', () => {
