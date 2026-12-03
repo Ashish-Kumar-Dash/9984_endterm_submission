@@ -74,6 +74,7 @@ import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, modelAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 import { balanceQuestion, type BalanceAsk } from './balance-question.ts';
+import { independenceCheck } from '../app/independence.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -1539,6 +1540,21 @@ async function handler(path: string, body: string): Promise<Reply> {
         due_reminders_count: account ? vault.reminders.due(network.chainId, account).length : 0,
       },
     };
+  }
+
+  // The independence check (Settings): the model, chain access, wallet and exit kit, from the running config.
+  if (path === '/api/independence') {
+    const provider = llm?.planner.getProvider();
+    const st = backendManager?.getStatus();
+    const tor = backendManager ? await backendManager.probeTorStatus() : 'off';
+    const live = account ? vault.permissions.list(network.chainId, account, nowSec()).filter((r) => r.status === 'ACTIVE').length : 0;
+    const rows = independenceCheck({
+      model: provider ? { provider: provider.kind, leavesDevice: provider.leavesDevice } : null,
+      chain: { local: isAnvil, mode: st?.mode ?? null, tor, accountProofs: st?.accountProofs ?? false },
+      wallet: { kind: wallet, route: userSettings.walletRoute(), gatewayUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl },
+      livePermissions: live,
+    });
+    return { status: 200, body: { rows } };
   }
 
   if (path === '/api/network/switch') {
