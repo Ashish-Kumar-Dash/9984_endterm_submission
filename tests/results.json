@@ -2440,25 +2440,25 @@
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names pays an invoice from Shivam to shivam's saved address",
+   "name": "P5 with near-identical contact names pays an invoice from Morgan to morgan's saved address",
    "status": "passed",
    "ms": 29
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names pays an invoice from shivam2 to shivam2's saved address",
+   "name": "P5 with near-identical contact names pays an invoice from morgan2 to morgan2's saved address",
    "status": "passed",
    "ms": 3
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names still blocks an invoice from Shivam that pays a new address",
+   "name": "P5 with near-identical contact names still blocks an invoice from Morgan that pays a new address",
    "status": "passed",
    "ms": 2
   },
   {
    "file": "packages/candidates/test/vendor-near-names.test.ts",
-   "name": "P5 with near-identical contact names still blocks an invoice from Shivam that pays the near-named contact instead",
+   "name": "P5 with near-identical contact names still blocks an invoice from Morgan that pays the near-named contact instead",
    "status": "passed",
    "ms": 2
   },
@@ -36994,13 +36994,13 @@
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "extractValues: code finds the values, never the model does not read the 2 in \"Shivam 2\" as an amount",
+   "name": "extractValues: code finds the values, never the model does not read the 2 in \"Morgan 2\" as an amount",
    "status": "passed",
    "ms": 4
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "extractValues: code finds the values, never the model removes the longer name first, so \"Shivam 22\" leaves no 2 behind",
+   "name": "extractValues: code finds the values, never the model removes the longer name first, so \"Morgan 22\" leaves no 2 behind",
    "status": "passed",
    "ms": 0
   },
@@ -37030,25 +37030,25 @@
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule never pay shivam 2 any eth",
+   "name": "twists of words become the same structured rule never pay morgan 2 any eth",
    "status": "passed",
    "ms": 4
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule don't let Shivam2 have any ether",
+   "name": "twists of words become the same structured rule don't let Morgan2 have any ether",
    "status": "passed",
    "ms": 1
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule shivam 2 gets no ETH, ever",
+   "name": "twists of words become the same structured rule morgan 2 gets no ETH, ever",
    "status": "passed",
    "ms": 1
   },
   {
    "file": "packages/settings/test/preferences.test.ts",
-   "name": "twists of words become the same structured rule Block all ethereum payments to SHIVAM 2",
+   "name": "twists of words become the same structured rule Block all ethereum payments to MORGAN 2",
    "status": "passed",
    "ms": 1
   },

@@ -347,8 +347,8 @@ export function decide(
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
   const named = new Map<ContactRef, boolean>();
-  // By name: only the best-matching contact names the vendor (and any tied with it). With "shivam" and "shivam2" both
-  // saved, an invoice from Shivam scores both above the threshold; counting the weaker one blocked a correct payment.
+  // By name: only the best-matching contact names the vendor (and any tied with it). With "morgan" and "morgan2" both
+  // saved, an invoice from Morgan scores both above the threshold; counting the weaker one blocked a correct payment.
   const nameScore = new Map<ContactRef, number>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
@@ -358,8 +358,8 @@ export function decide(
       nameScore.set(contact, Math.max(score, nameScore.get(contact) ?? 0));
     }
   }
-  // A tie goes to the longest name: "shivam" also matches inside "shivam2" with a perfect score, but "shivam2" is the
-  // more specific match for an invoice from shivam2.
+  // A tie goes to the longest name: "morgan" also matches inside "morgan2" with a perfect score, but "morgan2" is the
+  // more specific match for an invoice from morgan2.
   const bestName = Math.max(0, ...nameScore.values());
   const tied = [...nameScore].filter(([, score]) => score >= bestName - 1e-9).map(([c]) => c);
   const longest = Math.max(0, ...tied.map((c) => c.label.trim().length));
