@@ -28,9 +28,37 @@ app on Sepolia (`pnpm --filter @acl/ui app sepolia`, Qwen3-4B on Ollama), the ch
 | e. Revoke | Settings > Session permissions > Revoke; confirmed in the app and in MetaMask | MetaMask: a transaction to the DelegationManager; app: failed, `K6_MISMATCH`, permission still listed | **Fail → bug 106**: the revoke worked on chain (tx [`0xbfcb684f…5a35`](https://sepolia.etherscan.io/tx/0xbfcb684fe04a769d53344e9b9a854648b13e9a28dfea2f448f78c20bda165a35), block 12261158, `disabledDelegations = true`), but the app's single read right after the receipt came from a lagging provider. After the fix, pressing Revoke again: "already revoked on chain … Nothing was sent", permission REVOKED, no transaction |
 | After the revoke (0.0005 ETH to soham) | Typed `pay soham 0.0005 ETH` | MetaMask opened; the user rejected | **Pass**: no live permission, so no session path (R9 not even evaluated) |
 
+**Second grant, after bug 105's fix** (R9 may sign automatically for a contact saved from a paste only when it is exactly
+the recipient of the grant the user confirmed). Same account, session key and contacts; app on `a1d69c6`.
+
+| Step | What the user did | What the screens showed | Result |
+|---|---|---|---|
+| a. Grant (typed) | Typed `let the session pay soham up to 0.001 ETH a day for 7 days`; confirmed in the app; approved in MetaMask | App: confirm screen ("Enforced on chain by MetaMask's Delegation Framework (v1.3.0) …"); MetaMask: its permission screen; app: granted | **Pass**: delegation `0x7c69b95e…07b8ce`, ERC7715, request `5b83c13f` |
+| b. Inside the limit (0.0005 ETH to soham) | Typed `pay soham 0.0005 ETH` | **No MetaMask window.** App: sent automatically | **Pass**: R9 `ALLOW_AUTO`, state `AUTO_REDEEM`; the session key sent `redeemDelegations`, tx [`0xdecc4b25…010f`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f) (block 12262349), K6 passed. Request `ad70aa86` |
+| e. Revoke | Settings > Session permissions > Revoke; confirmed in the app and in MetaMask | MetaMask: a transaction to the DelegationManager; app: revoked, permission gone from the list | **Pass** (bug 106 fixed): tx [`0xc8b4aba6…031c`](https://sepolia.etherscan.io/tx/0xc8b4aba6718982b7f03efc9725a2bbc02b8d95b884d8db00d2cce7fa0282031c), block 12262355; the app's check passed 2 s after the receipt |
+| After the revoke (0.0005 ETH to soham) | Typed `pay soham 0.0005 ETH` | App: confirm screen with the pasted-contact warning (`REQUIRE_EXPLICIT_TAINT_CONFIRM`); MetaMask opened; the user approved it this time | **Pass**: not automatic. It went through the user's own MetaMask batch with the on-chain assertions, tx [`0x8290112e…8783`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783), not the session key. Request `c87c83c9` |
+
 ## From the chain
 
-`verify-session-live.ts` on the revoke kit and the revoke
+`verify-session-live.ts` on the second grant, its automatic payment and its revoke
+([`exports/session-live-grant2-verify.txt`](exports/session-live-grant2-verify.txt)):
+
+```
+PASS  grant decoded: 0x7c69b95e…07b8ce: ETH 0.001 per 86400 s, expiry 2026-12-10T09:42:24Z, delegate 0x7Cbc…f07a, recipient none on chain, extra caveats [NonceEnforcer]
+PASS  grant signature: the delegator account accepts the delegation signature (ERC-1271)
+PASS  grant caveats: NativeTokenPeriodTransferEnforcer, ExactCalldataEnforcer, TimestampEnforcer, NonceEnforcer
+PASS  in-limit payment 0xdecc4b25…010f: success, sent by the session key, 0.0005 ETH to 0x9fe2…f402, cap 0.001
+PASS  revoke 0xc8b4aba6…031c: success, disableDelegation from the user in block 12262355
+PASS  disabled now
+PASS  control: 1 wei redemption succeeds at block 12262354
+PASS  forced over-limit redemption: reverts (NativeTokenPeriodTransferEnforcer:transfer-amount-exceeded)
+INFO  recipient not on chain: 1 wei to 0x5310…947e succeeds (the app's binding to soham is app-only)
+PASS  period cap held: 1 redemption under this grant; most in one period 0.0005 ETH, cap 0.001
+PASS  nothing after revoke
+ALL PASS
+```
+
+The first grant (no automatic payment), on its revoke kit and revoke
 ([`exports/session-live-grant1-verify.txt`](exports/session-live-grant1-verify.txt)):
 
 ```
@@ -53,17 +81,20 @@ ALL PASS
 |---|---|---|
 | 103 | Every MetaMask ERC-7715 grant refused (unknown `NonceEnforcer` caveat) | `2a96eac`, test on the real grant |
 | 104 | A grant revoked by a raised nonce still counted as live; an unreadable chain read as "not disabled" | `2a96eac` |
+| 105 | A contact saved from a paste was never paid automatically, even as the grant's own confirmed recipient | `f031503` (by another session; merged here) |
 | 106 | A mined revoke failed the app's check (lagging provider), and could not be cleared | `f55089a` |
 
 Details in [`test/BUGS.md`](../../test/BUGS.md).
 
-## Not yet shown
+## Not shown
 
-- **An automatic payment signed by the session key on Sepolia** (step b). Every condition held except the recipient's
-  provenance (a contact saved from a paste). Pending #105, then a fresh grant and step b again.
+- **USDC (`erc20-token-periodic`)**: the account held no Sepolia USDC, so only the ETH path ran live. The ERC-20 path is
+  covered by the Anvil test on the real contracts (`session-permissions-anvil.test.ts`).
+- **The recipient on chain**: by design of ERC-7715's periodic types, not a gap in this run (step d).
 
 ## Clean up
 
 - The first grant (refused by the app, bug 103) is still live in MetaMask until it expires on 2026-12-09. The app never
   stored it, so the session key never redeems it.
-- The session key holds 0.005 ETH (Settings > *Return its ETH to my account*).
+- The session key holds what is left of its 0.005 ETH gas (Settings > *Return its ETH to my account*).
+- Both grants the app stored are revoked on chain.
