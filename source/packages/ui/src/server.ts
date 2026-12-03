@@ -73,6 +73,7 @@ import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, modelAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+import { balanceQuestion, type BalanceAsk } from './balance-question.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -803,6 +804,8 @@ interface Job {
   reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
+  /** A typed balance question answered from the chain (balance-question.ts): what was asked, then the read. */
+  balance?: { assets: string[] | null; account: string | null; rows?: BalanceRow[]; failed?: true };
 }
 type Segment = { text: string; pasted: boolean };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
@@ -921,6 +924,27 @@ function view(job: Job) {
       fx_question: null,
       pending_clarification: null,
       queue: null,
+    };
+  }
+  if (job.balance) {
+    const b = job.balance;
+    return {
+      state: job.running ? null : 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      balance_answer: job.running ? null : { account: b.account, rows: b.rows ?? null, failed: b.failed === true, network: network.name },
     };
   }
   if (job.reminderSaved || job.reminderCancelled) {
@@ -1403,6 +1427,47 @@ async function onConfiguredChain(): Promise<boolean> {
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 
 /**
+ * The account's ETH and registry-token balances, base units, through [13] (the egress gateway on Sepolia). One token
+ * failing to read (no contract on this chain) is null and does not hide the others; the ETH read failing throws.
+ */
+async function readBalances(owner: Hex): Promise<{ wei: string; tokens: BalanceRow[] }> {
+  const registry = Object.values(network.registryTokens);
+  const [wei, ...held] = await Promise.all([
+    client.getBalance({ address: owner }),
+    ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
+  ]);
+  return { wei: wei.toString(), tokens: registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null })) };
+}
+type BalanceRow = { symbol: string; decimals: number; amount: string | null };
+
+/**
+ * Answers a typed balance question (balance-question.ts) from the chain, as its own request: no model, no plan, nothing
+ * to sign. The reads are filed under the request, so the privacy receipt and the Audit panel list them. A side read:
+ * an open question, a pending hash or FX question and a running payment list are left as they were.
+ */
+function startBalanceAnswer(o: Orchestrator, text: string, ask: BalanceAsk): string {
+  const jobId = randomUUID();
+  const job: Job = { o, logicalRequestId: jobId, eventOffset: 0, segments: [], documents: [], running: true, balance: { assets: ask.assets, account } };
+  addJob(jobId, job);
+  log.append({ request_id: jobId, event: 'request.received', data: { text_hash: log.textHash(text) } });
+  busy = true;
+  const owner = account;
+  void inRequest(jobId, 'balance', async () => (owner ? readBalances(owner as Hex) : null))
+    .then((read) => {
+      if (!read) return;
+      const rows: BalanceRow[] = [{ symbol: 'ETH', decimals: 18, amount: read.wei }, ...read.tokens];
+      job.balance!.rows = ask.assets ? rows.filter((r) => ask.assets!.includes(r.symbol)) : rows;
+      log.append({ request_id: jobId, event: 'balance.answered', data: { assets: job.balance!.rows.map((r) => r.symbol) } });
+    })
+    .catch((e: unknown) => {
+      console.error('[ui-server] balance read failed:', e instanceof Error ? e.message : String(e));
+      job.balance!.failed = true;
+    })
+    .finally(() => { busy = false; job.running = false; });
+  return jobId;
+}
+
+/**
  * Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot.
  * A route changes its state (queues, pending questions) only inside `run`, so a refused request leaves it as it was.
  */
@@ -1560,18 +1625,11 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/balance') {
     if (!account) return { status: 200, body: { wei: null, tokens: [], today: [] } };
     if (!(await onConfiguredChain())) return wrongChain;
-    const owner = account as Hex;
-    const registry = Object.values(network.registryTokens);
     try {
-      const [wei, ...held] = await Promise.all([
-        client.getBalance({ address: owner }),
-        // One token failing to read (no contract on this chain) must not hide the others.
-        ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
-      ]);
+      const { wei, tokens } = await readBalances(account as Hex);
       const spent = vault.history.spentToday(network.chainId, account);
       const today = (userSettings.current()?.limits ?? []).map((l) => ({ token: l.token, symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
-      const tokens = registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null }));
-      return { status: 200, body: { wei: wei.toString(), tokens, today } };
+      return { status: 200, body: { wei, tokens, today } };
     } catch (e) {
       console.error('[ui-server] balance read failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };
@@ -2150,6 +2208,12 @@ async function handler(path: string, body: string): Promise<Reply> {
 
     const openQuestion = prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion;
     const continueJob = openQuestion && shouldContinueClarification(text) ? prevJob : undefined;
+    // "what is my USDC balance?": typed, nothing attached, not a reply to an open question. Read from the chain, not
+    // answered by help (D-044). Anything still open stays open (startBalanceAnswer).
+    const asked = !continueJob && freshDocIds.length === 0 && input.segments.every((s) => !s.pasted)
+      ? balanceQuestion(text, Object.values(network.registryTokens).map((t) => t.symbol))
+      : null;
+    if (asked) return withAdmission(() => ({ status: 200, body: { request_id: startBalanceAnswer(o, text, asked) } }));
     // "why?" while a question is open: answered by help, and the question stays open for the next reply.
     const keepPending = openQuestion && isAboutPending(text);
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);

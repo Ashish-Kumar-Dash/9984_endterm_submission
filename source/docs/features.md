@@ -134,9 +134,14 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Queries, settings and what is out of scope
 
-- [ ] **Check balances, transaction history, or current allowances by chat.** Not by chat. Balances (ETH, USDC, WETH) and
-  today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
-  shown anywhere.
+- [x] **Check balances by chat (D-044).** "What is my USDC balance?", "how much ETH do I have?" or "my balance" is
+  answered from a chain read: the exact ETH and registry-token amounts (USDC, WETH), with no model, no plan and nothing
+  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters and spaces match, so
+  the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
+  question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
+  reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
+- [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
+  status are in the History panel. Allowances are not shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
   chat and the Contacts panel; a pasted address is saved as untrusted for good. A name starts with an ASCII letter,
   then has only letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`); names match without case,

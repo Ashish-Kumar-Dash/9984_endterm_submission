@@ -33,6 +33,7 @@ const BY_EVENT: Record<string, StageKey> = {
   'intent.proposed': 'understand',
   'intent.mode_lowered': 'understand',
   'intent.help_routed': 'understand',
+  'balance.answered': 'understand',
   'explain.summary_dropped': 'policy',
   'help.answer_dropped': 'policy',
   'reader.labels': 'understand',
@@ -274,6 +275,7 @@ export function describe(e: EventLike): string {
     // An RPC read the gateway sent for this request carries methods, not a transaction hash.
     case 'egress': return typeof d['tx_hash'] === 'string' ? `Broadcast ${short(d['tx_hash'])}` : d['kind'] === 'model' ? 'Model request' : `RPC ${Array.isArray(d['methods']) ? (d['methods'] as string[]).join(', ') : 'request'}${d['tor'] === true ? ' via Tor' : ''}`;
     case 'intent.help_routed': return 'Answered as a help question';
+    case 'balance.answered': return `Balance read from the chain${Array.isArray(d['assets']) && d['assets'].length ? ` (${(d['assets'] as string[]).join(', ')})` : ''}, no model`;
     case 'help.answer_dropped': return `Help answer withheld by its check${Array.isArray(d['reasons']) && d['reasons'].length ? ` (${(d['reasons'] as string[]).join(', ')})` : ''}`;
     case 'on_chain': return `Mined in block ${Number(d['block'])}`;
     case 'post_verified': return 'K6 match: mined tx equals approved payload';

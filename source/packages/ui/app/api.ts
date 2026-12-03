@@ -1,6 +1,7 @@
 /** Client for the local API in src/server.ts. Every call is a POST with the launch token (local-surface.ts). */
 import type { GasMode } from './gas.ts';
 import type { FiredPreference } from './preferences.ts';
+import type { BalanceAnswerView } from './balance-answer.ts';
 
 /** /api/fee: the network fee for a request waiting for approval, in wei. */
 export interface FeeQuote {
@@ -166,6 +167,8 @@ export interface View {
   reminder_pay_question?: ReminderPayQuestionView | null;
   reminder_saved?: { reminder_id: string; summary: string; due_display: string } | null;
   reminder_cancelled?: boolean;
+  /** A typed balance question, answered from a chain read (D-044). */
+  balance_answer?: BalanceAnswerView | null;
   /** Offered when a normal send mentions a future time (DEFERRED). */
   defer_reminder?: { due_at: string; due_display: string } | null;
 }
