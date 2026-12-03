@@ -49,6 +49,8 @@ export interface Settings {
   max_fee_cap_wei?: bigint;
   expected_user_code_hash?: Hex;
   registry_tokens?: readonly string[];
+  /** The registry's symbol for each token address (lower case): the confirmation's Token row names it ("USDC"). */
+  registry_token_symbols?: Readonly<Record<string, string>>;
   known_spenders?: readonly string[];
   /** R18: the user's own preferences, compiled and accepted in settings. Read on every policy check, including at confirm. */
   preferences?: readonly UserPreference[];
@@ -257,7 +259,7 @@ function batchItemWords(canonical: string, display: string, item: ReturnType<typ
  * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
  * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
  */
-function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
+function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }, tokenSymbols?: Readonly<Record<string, string>>): string {
   if (key.startsWith('item_')) return batchItemWords(canonical, display, batchSlotFor(key, resolved));
   // Session permissions: every value here is a decoded field from [9], put in words by code.
   if (key === 'delegate') return `This app's session key (${getAddress(canonical)})`;
@@ -274,6 +276,12 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
     return sameToken && typeof asset.decimals === 'number' ? `${formatUnits(BigInt(canonical), asset.decimals)} ${asset.symbol} (${canonical} base units)` : `${canonical} base units`;
   }
   if (key === 'token' && canonical === 'ETH') return 'ETH';
+  // A registry token is named by the registry's symbol, from settings, never from the request or the model; the full
+  // address stays next to it. A token outside the registry shows its address only.
+  if (key === 'token' && isAddress(canonical, { strict: false })) {
+    const symbol = tokenSymbols?.[canonical.toLowerCase()];
+    return symbol ? `${symbol} (${getAddress(canonical)})` : getAddress(canonical);
+  }
   if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
   if (key !== 'amount' && key !== 'allowance') return display;
   if (!/^\d+$/.test(canonical)) return display;
@@ -368,7 +376,7 @@ export function plainAssertions(spec: AssertionSpec): string[] {
   return lines;
 }
 
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }, maxFeeCapWei?: bigint): RenderModel {
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }, maxFeeCapWei?: bigint, tokenSymbols?: Readonly<Record<string, string>>): RenderModel {
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
@@ -410,7 +418,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset, tokenSymbols), ...sourceOf(f.key) })),
     warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](w === 'VENDOR_NAME_MATCH' ? resolved.vendor_contact_label ?? null : resolved.pasted_contact_label ?? contactLabel, resolved)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
     assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
@@ -993,7 +1001,7 @@ export class Orchestrator {
     }
     out.verdict = finalVerdict;
     const maxFeeCapWei = this.settings.max_fee_cap_wei ?? DEFAULT_MAX_FEE_CAP_WEI;
-    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset, maxFeeCapWei);
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset, maxFeeCapWei, this.settings.registry_token_symbols);
     this.shown.set(request_id, renderModel);
     devStep('render_model', () => renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
