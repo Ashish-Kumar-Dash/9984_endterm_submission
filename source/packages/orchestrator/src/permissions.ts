@@ -254,7 +254,7 @@ export async function isDisabledOnChain(d: Delegation, call: (to: Address, data:
 
 /**
  * After a revoke is mined: reads until the chain shows the delegation disabled, or `tries` reads have not. Right after
- * the receipt, one of the cross-checked providers can still be a block behind (BUGS #106, seen on Sepolia), so a single
+ * the receipt, one of the cross-checked providers can still be a block behind (BUGS #109, seen on Sepolia), so a single
  * read reports a revoke that worked as not done. An unreadable chain counts as not disabled yet.
  */
 export async function waitUntilDisabled(d: Delegation, call: (to: Address, data: Hex) => Promise<Hex | null>, opts: { tries?: number; waitMs?: number } = {}): Promise<boolean> {
