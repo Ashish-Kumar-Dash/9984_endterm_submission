@@ -13,7 +13,7 @@
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
  *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
-import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, maxStatus, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
+import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, maxStatus, type ActionRequirement, type IntentAction, type Label, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
 export { PREFERENCE_DETAIL } from '@acl/interfaces';
 
 type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
@@ -144,13 +144,21 @@ const r8: Rule = (pi) => {
  * Nor is any request whose message had pasted text left in the user's words (`pasted_text`): a short pasted "send 0.05
  * ETH to Alice" names a saved contact (never marked pasted) and an amount, and would otherwise pass every slot check.
  */
+/**
+ * A contact saved from pasted text counts only as the recipient the live grant names: the user confirmed that exact
+ * address on the grant's own screen (bug 105). The orchestrator compares the addresses; a grant without one never sets it.
+ */
+const trustedForR9 = (pi: PolicyInput, name: string, label: Label) =>
+  TRUSTED_FOR_R9.includes(label) ||
+  (name === 'recipient' && label === 'ADDRESS_BOOK_FROM_EXTERNAL' && pi.recipient_is_grant_recipient === true && pi.within_delegation_scope === true);
+
 const r9: Rule = (pi) => {
   if (pi.path !== 'SESSION') return [];
   const slots = sensitive(pi);
   const req = requiresFor(pi.action);
   const ok =
     slots.length > 0 &&
-    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null && !slot.pasted) &&
+    slots.every(({ name, slot }) => trustedForR9(pi, name, slot.label) && slot.selected_by === null && !slot.pasted) &&
     pi.within_delegation_scope === true &&
     pi.verifier_passed === true &&
     pi.permission_change === null &&
