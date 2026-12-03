@@ -378,9 +378,11 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 6. **Session permissions** have been tested only with a stubbed wallet and the real contracts' bytecode, not with a real
    MetaMask on Sepolia. MetaMask's periodic permissions cannot name a recipient, so on that path the recipient is
    enforced by this app only. The limit and expiry are on chain.
-7. **The Sepolia `OutcomeAssertions` bytecode is not verified** against today's source. It was built from an older
-   source with `solc 0.8.37` and must be redeployed. The builder emits only task kinds 1 and 2, so no current path
-   depends on the difference.
+7. **Closed: the Sepolia `OutcomeAssertions` bytecode now matches this source.** The old deployment was built from an older
+   source. It was redeployed on 2026-12-03 from the pinned build (solc 0.8.38) to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
+   `node packages/assertions/scripts/check-deployment.ts` compares the on-chain code with `forge inspect` byte for
+   byte, and the source is verified on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3). Deploying took about 5.5M gas on Sepolia (Amsterdam), where
+   Forge's local simulation estimates about 0.85M, so `forge script` runs out of gas unless the gas limit is raised.
 
 **Privacy**
 
