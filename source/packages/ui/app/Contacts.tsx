@@ -291,6 +291,7 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
             </p>
           )}
           <p className="mt-1 font-mono text-xs break-normal text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
+          {mode === 'rename' && <p className="mt-1 text-xs text-ink-3">The address cannot be edited. To use a different address, delete this contact and save it again.</p>}
         </div>
         )}
         {mode === 'view' && (
