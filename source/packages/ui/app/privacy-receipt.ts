@@ -92,6 +92,28 @@ function whyOf(kind: string, reads: ReadonlySet<string>, methods: ReadonlySet<st
 
 interface Group { item: Item; methods: Set<string>; reads: Set<string>; padded: number }
 
+/** Anvil's chain id: a transaction mined there stays on this computer. */
+export const LOCAL_TEST_CHAIN_ID = 31337;
+
+/**
+ * Whether an `on_chain` event's transaction was mined on the local test chain, so nothing became public. An event
+ * without `chain_id` (an older log) is not, so the receipt and the Audit panel can only overstate what left.
+ */
+export const isLocalTestChain = (item: { chain_id?: unknown }): boolean => item.chain_id === LOCAL_TEST_CHAIN_ID;
+
+/**
+ * The public fields of a mined transaction. The confirmation screen's phrases ("your address", "the recipient": the
+ * orchestrator's public-disclosure.ts) are shown as they are; the generic fallback's raw field names are put in words.
+ */
+const FIELD_SAW: Record<string, string> = {
+  from: 'your address',
+  to: 'the recipient',
+  value: 'the amount',
+  gas: 'the fee you paid',
+  time: 'when it was sent',
+  calldata: 'the contract called and its input',
+};
+
 /** The receipt for one request's audit events (any event; only `egress` and `on_chain` count). */
 export function privacyReceipt(events: readonly unknown[]): Receipt {
   const groups = new Map<string, Group>();
@@ -109,7 +131,13 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
     if (!item || typeof item !== 'object') continue;
 
     if (Array.isArray(item.public_fields)) {
-      order.push({ who: 'everyone (the public chain)', saw: list(item.public_fields).map((f) => `the transaction's ${f}`), why: 'a mined transaction is public by design', route: '' });
+      // Mined on the local test chain (Anvil): nothing became public. An event without chain_id (an older log) is
+      // counted as public, so the receipt can only overstate what left, never understate it.
+      if (isLocalTestChain(item)) {
+        local.add('the transaction, on the local test chain (not public)');
+        continue;
+      }
+      order.push({ who: 'everyone (the public chain)', saw: list(item.public_fields).map((f) => FIELD_SAW[f] ?? f), why: 'a mined transaction is public by design', route: '' });
       continue;
     }
     const where = str(item.where);
@@ -169,10 +197,23 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
   return { parties, local: [...local], tor, nothingLeft: outside.length === 0 };
 }
 
+/**
+ * The receipt's Tor line. "Unused" with outside parties listed (the public chain, or MetaMask sending through its own
+ * RPC) means this app itself sent nothing out, not that nothing left; the line says which.
+ */
+export function torLine(r: Receipt): string {
+  if (r.tor === 'on') return 'on for everything this app sent out';
+  if (r.tor === 'partly') return 'on for some of it (see each line)';
+  if (r.tor === 'off') return 'off, so each provider above saw your IP address';
+  return r.nothingLeft ? 'not needed, nothing went to an outside party' : 'not used, this app sent nothing out itself';
+}
+
 /** The one-line summary on the receipt's toggle. */
 export function receiptSummary(r: Receipt): string {
   if (r.nothingLeft) return 'Privacy receipt: nothing left this machine';
   const n = r.parties.filter((p) => !p.stopped).length;
-  const tor = r.tor === 'on' ? 'Tor on' : r.tor === 'partly' ? 'Tor for some' : 'Tor off';
+  // 'unused': this app sent nothing out itself (only the public chain or MetaMask's own RPC is listed), as the open
+  // receipt's Tor line says; "Tor off" would claim traffic went out without it.
+  const tor = r.tor === 'on' ? 'Tor on' : r.tor === 'partly' ? 'Tor for some' : r.tor === 'unused' ? 'Tor not used' : 'Tor off';
   return `Privacy receipt: ${n} outside ${n === 1 ? 'party' : 'parties'} · ${tor}`;
 }

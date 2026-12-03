@@ -66,6 +66,7 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
     act_mode: false,
     within_delegation_scope: null,
     registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    registry_token_symbols: Object.fromEntries(Object.values(ANVIL_CONFIG.registryTokens).map((t) => [t.address.toLowerCase(), t.symbol])),
     known_spenders: Object.values(ANVIL_CONFIG.allowlistedSpenders).map((s) => s.address),
   };
   const real = createReal({
@@ -128,6 +129,14 @@ describe('approvals through the real pipeline', () => {
     expect(field('action')).toBe('revoke_approval');
     expect(getAddress(field('spender')!)).toBe(ROUTER);
     expect(field('allowance')).toBe('0');
+  });
+
+  // GPU tester: a USDC send's Token row showed only the contract address.
+  it('the Token row names a registry token by the registry symbol, with its full address, and binds the address', async () => {
+    const s = await rig()('approve 50 USDC for Router');
+    const token = s.pending!.render_model.fields.find((f) => f.key === 'token')!;
+    expect(token.canonical.toLowerCase()).toBe(USDC.address.toLowerCase());
+    expect(token.display).toBe(`USDC (${getAddress(USDC.address)})`);
   });
 
   it('a revoke ignores an amount the planner copied into it', async () => {
