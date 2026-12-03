@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toSaved } from '../app/saved-turns.ts';
+import { recallable, toSaved } from '../app/saved-turns.ts';
 
 type Turn = { id: string; segments: Array<{ text: string; pasted: boolean }>; events: unknown[]; view: { state: string; blocked: { kind: string; count: number } | null } | null; running: boolean; error: string | null };
 const turn = (over: Partial<Turn>): Turn => ({ id: 'r', segments: [{ text: 'send 1 ETH to Alice', pasted: false }], events: [], view: null, running: false, error: null, ...over });
@@ -63,5 +63,28 @@ describe('toSaved', () => {
     const [t] = toSaved([turn({ view: view(null), running: true })]);
     expect(t!.running).toBe(false);
     expect(t!.error).toMatch(/Interrupted/);
+  });
+});
+
+describe('recallable', () => {
+  const sent = (text: string, over: Record<string, unknown> = {}) => ({ ...turn({ segments: [{ text, pasted: false }], view: view(null) }), typed: true, ...over });
+  it("gives the composer's own messages, oldest first, with repeats in a row once", () => {
+    expect(recallable([sent('a'), sent('b'), sent('b'), sent('a')])).toEqual(['a', 'b', 'a']);
+  });
+  it('skips app-made turns and turns with no kept text', () => {
+    expect(recallable([turn({ view: view(null) }), sent('')])).toEqual([]);
+  });
+  it('never brings back a blocked, redacted or hash-question message, or anything before a cross-turn secret', () => {
+    const secret = { state: 'DONE', blocked: null };
+    expect(recallable([
+      sent('x', { view: view({ kind: 'PRIVATE_KEY', count: 1 }) }),
+      sent('y', { view: { ...secret, redacted: true } }),
+      sent('z', { view: { ...secret, hash_question: true } }),
+      sent('h', { view: { ...secret, hash_question: true }, hashAnswer: 'yes' }),
+      sent('piece 1'),
+      sent('piece 2', { view: { ...secret, cross_turn_secret: true } }),
+      sent('after'),
+    ])).toEqual(['after']);
+    expect(recallable([sent('h', { view: { ...secret, hash_question: true }, hashAnswer: 'yes' })])).toEqual(['h']);
   });
 });
