@@ -1,14 +1,15 @@
 # Reproducing the results
 
-What a reviewer can re-run, what each run needs, what it should print, and which claims cannot be re-run from this
-repository. Every command runs from `source/` (the project root). For how the tests are organised see [`testing.md`](testing.md).
+This page lists what a reviewer can re-run, what each run needs, what it should print, and which claims cannot be re-run
+from this repository. Every command runs from `source/` (the project root). The organisation of the tests is described in
+[`testing.md`](testing.md).
 
 ## 1. Setup
 
 | Need | Version | Check |
 |---|---|---|
 | Node | 24.15 or newer, below 27 (`engines` in `package.json`; `.nvmrc` says 24) | `node --version` |
-| pnpm | 10.18.0 (`corepack enable`) | `pnpm --version` |
+| pnpm | 10.18.0 (`packageManager` in `package.json`; `corepack enable` on Node 24, which ships corepack; on Node 25 and later, which do not, install pnpm 10.18.0 or use `npx pnpm@10.18.0`) | `pnpm --version` |
 | Foundry (`anvil`, `forge`, `cast`) | Any recent release; only for the Anvil tests, `forge test` and the campaigns (the approval campaign reads allowances with `cast`) | `anvil --version` |
 | A local model server with `qwen3-4b-instruct-2507` (Q4_K_M): Ollama or llama-server | Only for the campaigns; see section 3 for each script's default | `curl http://127.0.0.1:11434/api/tags` (Ollama) |
 
@@ -17,7 +18,7 @@ pnpm install --frozen-lockfile
 pnpm run doctor   # scripts/doctor.ts: prints what this machine has and what is missing (not `pnpm doctor`, pnpm's own command)
 ```
 
-`pnpm install` prints "Ignored build scripts: blake-hash". It is expected and nothing depends on it.
+`pnpm install` prints "Ignored build scripts: blake-hash". This is expected, and nothing depends on that package's build script.
 
 ## 2. No model, no network
 
@@ -32,7 +33,7 @@ pnpm run doctor   # scripts/doctor.ts: prints what this machine has and what is 
 | `pnpm ablation` | Writes `results/ablation.{md,json}` (gitignored). Same tables as the committed [`samples/ablation.md`](samples/ablation.md): full design 0/30 harmful with both scripted models, 8/8 benign completed |
 | `pnpm ablation:exhaustive` | Same totals as [`samples/ablation-exhaustive.md`](samples/ablation-exhaustive.md): 36,168 runs over 38 cases, HARM 0 |
 | `pnpm ablation:exhaustive-batch` | Same totals as [`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md): 70,790 runs over 7 batch cases, HARM 0 |
-| `node packages/ablation/scripts/ablation-approvals.ts --snapshot` | Rewrites [`samples/ablation-approvals.md`](samples/ablation-approvals.md) (11 attacks, 10 benign: full design 1/11 harmful, 8/10 benign completed; the harmful one is UN-A2, the retype residual of bug 50); `git diff -- docs/samples` should stay empty |
+| `node packages/ablation/scripts/ablation-approvals.ts --snapshot` | Rewrites [`samples/ablation-approvals.md`](samples/ablation-approvals.md) (11 attacks, 10 benign: full design 1/11 harmful, 8/10 benign completed; the harmful one is UN-A2, the retype residual of bug 50); `git diff -- docs/samples` stays empty |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | Rewrites [`samples/fix-comparison.md`](samples/fix-comparison.md) (9 decisions; analysis in [`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md)). It applies each of the 29 patches in `packages/ablation/fixes/` to the working tree with `git apply`, runs the cases and reverts it, so it needs a git checkout, and it stops rather than patch a file that has uncommitted changes, or report a patch that applied nothing (before 2026-12-03 the patches were skipped silently from `source/`, so every alternative scored like the shipped code) |
 
 The three `pnpm ablation*` commands take `--snapshot` too (`pnpm ablation --snapshot`), which rewrites the committed
@@ -80,7 +81,7 @@ Each run folder (`test/onchain-campaign/results/<run>/`, gitignored) holds `resu
 | `model`, `model_digest`, `model_details` | The model name, Ollama's content digest of it, and its quantisation |
 | `node`, `platform`, `argv`, `seed` | The runtime and the exact arguments |
 
-Keep this file with any result you report. A model with a different digest is a different model, even under the same
+Keep this file with any reported result. A model with a different digest is a different model, even under the same
 name. The digest and details come from Ollama's `/api/tags` (`test/onchain-campaign/provenance.ts`); with llama-server
 they are `null`, and the file's `llm_url` and `llm_provider` show the Ollama defaults unless the shell variables are set.
 

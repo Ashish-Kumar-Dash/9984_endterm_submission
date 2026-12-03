@@ -1,6 +1,6 @@
 # Proposed interface changes
 
-Proposals for the interface owner. Nothing here is implemented until the owner accepts it.
+Proposals for the interface owner. A proposal is implemented only after the owner accepts it; each entry states its current status.
 
 ## PolicyInput (`@acl/interfaces`, owner H1), raised by H2
 
@@ -10,7 +10,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 - **Problem.** §5.7 R9 and v2.1 M3 say a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
   from transaction history is the main address-poisoning path. `PolicyInput` has no field for this, so the policy engine
-  cannot see it, and the C4 kit cannot test it. A pasted address with label `USER` can reach ALLOW_AUTO today.
+  cannot see it, and the C4 kit cannot test it. A pasted address with label `USER` could reach ALLOW_AUTO when this was raised.
 - **Proposal.** Add `pasted: z.boolean()` to `Labelled`. R9 requires `pasted === false` on every sensitive slot. Add a
   `pasted` perturbation and an R9 clause to the C4 kit. The resolver sets it from the I1 handle.
 - **Impact.** `policy-input.ts`, and in `packages/harness/src/c4/`: `reference-policy.ts`, `arbitraries.ts`, `properties.ts`;
