@@ -333,30 +333,3 @@ export async function stopDockerBackground(appRoot: string, dockerBin: string): 
   spin.stop(code === 0 ? '✓ Container mp2-acl stopped.' : '✗ Could not stop container.');
   return code === 0;
 }
-
-export function switchToCleanMain(
-  repoRoot: string,
-  dirty: boolean,
-): { ok: boolean; stashed: boolean; error?: string } {
-  let stashed = false;
-  if (dirty) {
-    const stash = spawnSync('git', ['-C', repoRoot, 'stash', 'push', '-u', '-m', 'heimdall-auto-stash'], {
-      encoding: 'utf8',
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    if (stash.status !== 0) {
-      return { ok: false, stashed: false, error: `${stash.stderr ?? ''}`.trim() || 'git stash failed' };
-    }
-    stashed = true;
-  }
-  const co = spawnSync('git', ['-C', repoRoot, 'checkout', 'main'], {
-    encoding: 'utf8',
-    timeout: 10_000,
-    windowsHide: true,
-  });
-  if (co.status !== 0) {
-    return { ok: false, stashed, error: `${co.stderr ?? ''}`.trim() || 'git checkout main failed' };
-  }
-  return { ok: true, stashed };
-}

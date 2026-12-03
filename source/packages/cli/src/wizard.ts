@@ -20,52 +20,11 @@ import {
   startDockerBackground,
   stopDockerBackground,
   streamDockerLogs,
-  switchToCleanMain,
 } from './launcher.ts';
 import { confirm, cyan, green, input, prepareStreamScreen, red, select, setStepContext, showCard, statusLine, yellow } from './ui.ts';
 
 type RunModeChoice = 'gpu' | 'cpu' | 'docker' | 'stub';
 type RuntimeChoice = 'ollama' | 'llamacpp';
-
-async function confirmBranchIfAhead(report: EnvReport): Promise<void> {
-  const g = report.git;
-  if (!g.isRepo || !g.repoRoot || !g.hasLocalChanges) return;
-
-  const details: string[] = [];
-  if (g.branch && g.branch !== 'main') details.push(`branch ${g.branch}`);
-  if (g.aheadOfMain > 0) details.push(`+${g.aheadOfMain} ahead of main`);
-  if (g.dirty) details.push('uncommitted changes');
-
-  setStepContext({ subtitle: `Git status: ${details.join(' · ')}` });
-  const choice = await select<'current' | 'main'>(
-    `Current branch (${g.branch ?? 'HEAD'}) has changes ahead of main. Which do you want to run?`,
-    [
-      {
-        value: 'current',
-        label: `Run current branch (${g.branch ?? 'HEAD'})`,
-        badge: details[0] ?? 'local changes',
-        badgeTone: 'ok',
-        hint: 'Includes your local commits/edits',
-      },
-      {
-        value: 'main',
-        label: 'Run main branch only',
-        badge: 'clean main',
-        badgeTone: 'warn',
-        hint: g.dirty ? 'Auto-stashes uncommitted changes and checks out main' : 'Checks out main branch',
-      },
-    ],
-  );
-
-  if (choice === 'main') {
-    const res = switchToCleanMain(g.repoRoot, g.dirty);
-    if (!res.ok) {
-      throw new Error(`Could not switch to main: ${res.error ?? 'unknown git error'}`);
-    }
-    if (res.stashed) statusLine('info', 'Stashed uncommitted changes (`git stash list` to recover).');
-    statusLine('ok', 'Switched to main branch.');
-  }
-}
 
 async function chooseModel(
   runtime: RuntimeChoice,
@@ -281,7 +240,6 @@ export async function runDockerControlMenu(
       continue;
     }
     if (action === 'start' || action === 'rebuild') {
-      await confirmBranchIfAhead(r);
       prepareStreamScreen(action === 'rebuild' ? 'Rebuilding Docker Container' : 'Starting Docker Container', `${network} · background`);
       const { url: startedUrl } = await startDockerBackground({
         appRoot,
@@ -492,8 +450,6 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
     ...(profile ? { profile } : {}),
     defaultNetwork: network,
   });
-
-  await confirmBranchIfAhead(report);
 
   if (provider === 'docker') {
     const dockerBin = report.docker.bin ?? 'docker';
@@ -813,7 +769,6 @@ export async function runMainMenu(appRoot: string): Promise<void> {
     }
 
     const chosenNet = action === 'start-other' ? (net === 'sepolia' ? 'anvil' : 'sepolia') : net;
-    await confirmBranchIfAhead(report);
 
     if (mode === 'docker') {
       if (!report.docker.running) {
