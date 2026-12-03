@@ -15,7 +15,7 @@ import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits 
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, wordsCheck, type ResolverFlag } from '@acl/wallet-access-layer';
-import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
+import { formatEther, formatUnits, getAddress, isAddress, isAddressEqual, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
@@ -24,7 +24,7 @@ import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved
 import { unsignedDelegation, type Delegation, type PermissionScope } from '@acl/builder';
 import type { PermissionRecord } from './permission-store.ts';
 import {
-  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
+  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, waitUntilDisabled, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
   type SessionPermissions,
 } from './permissions.ts';
 
@@ -437,6 +437,8 @@ export class Orchestrator {
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
   private readonly within = new Map<string, boolean | null>();
+  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 108). */
+  private readonly grantRecipient = new Set<string>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
   /** Per request: did pasted text stay in the user's words (I1 `pasted_inline`)? R9 never signs those automatically. */
@@ -500,6 +502,8 @@ export class Orchestrator {
       // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
       // R12: no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false,
+      // R9 (bug 108): only from an address compare against the matched grant's own recipient, never from a label.
+      ...(this.permissions && within === true && this.grantRecipient.has(request_id) ? { recipient_is_grant_recipient: true } : {}),
       calldata_has_note_or_pii: built ? calldataCarriesText(built.payload, disclosurePhrases(built.intake)) : false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: (a) => seenSpenders.has(a.toLowerCase()),
@@ -609,6 +613,7 @@ export class Orchestrator {
         candidates,
         clarifications: input.clarifications ?? [],
         ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
+        ...(input.initiated ? { initiated: true } : {}),
       });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
     if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
@@ -623,7 +628,8 @@ export class Orchestrator {
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
-    if (input.skip_auto_redeem) this.imperative.set(request_id, false);
+    // "Initiate payment" (BUGS #110) always ends on the confirmation screen, never signed by the session key.
+    if (input.skip_auto_redeem || input.initiated) this.imperative.set(request_id, false);
     else if (shape) this.imperative.set(request_id, shape.imperative);
     if (intake.pasted_inline) this.pastedText.add(request_id);
     else this.pastedText.delete(request_id);
@@ -793,6 +799,7 @@ export class Orchestrator {
         this.shown.delete(request_id);
         this.hiddenOnly.delete(request_id);
         this.within.delete(request_id);
+        this.grantRecipient.delete(request_id);
         this.imperative.delete(request_id);
         this.pastedText.delete(request_id);
       }
@@ -816,6 +823,11 @@ export class Orchestrator {
     const activeList = this.activePermissions();
     const { within, matched } = await matchingDelegationScope(resolved, activeList, this.permissions);
     this.within.set(request_id, within);
+    // The grant's recipient is what the user confirmed on the grant's own screen. A grant with no recipient never matches.
+    const bound = matched?.scope.recipient ?? null;
+    const to = resolved.slots.recipient?.value;
+    if (bound !== null && to && isAddress(to) && isAddressEqual(getAddress(to), bound)) this.grantRecipient.add(request_id);
+    else this.grantRecipient.delete(request_id);
     let verdict: PolicyVerdict;
     try {
       // A batch is checked as a whole and item by item (toPolicyInputs); a single action is one input.
@@ -891,6 +903,14 @@ export class Orchestrator {
     if (refusal) {
       devStep('builder', () => ({ note: `Permission request refused before the build: ${refusal}.` }));
       flow.deny(refusal);
+      return { ...out, state: flow.state };
+    }
+    // Revoked already (in MetaMask's own screen, by a raised nonce, or a revoke whose check failed): disableDelegation
+    // would revert with AlreadyDisabled, so mark it revoked here and send nothing (BUGS #109).
+    if (revokeTarget && this.permissions && (await isDisabledOnChain(revokeTarget.delegation, this.ethCall).catch(() => false))) {
+      this.permissions.store.markRevoked(revokeTarget.id, null);
+      this.log.append({ request_id, event: 'permission.revoked', data: { id: revokeTarget.id, tx_hash: null, already_on_chain: true } });
+      flow.deny('ALREADY_REVOKED_ON_CHAIN');
       return { ...out, state: flow.state };
     }
     // A transfer the policy would sign automatically is built as a redemption by the session key.
@@ -1158,7 +1178,9 @@ export class Orchestrator {
     let post_verified = await this.registry.components.postVerify(toSign, tx_hash, maxFeeCapWei).catch(() => false);
     // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
     if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
-      post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall);
+      // Read until the chain shows it (a provider can lag the receipt by a block, BUGS #109). Unreadable or still live
+      // after that is not proof of a revoke: the request fails K6 and the permission stays listed.
+      post_verified = await waitUntilDisabled(s.permission_record.delegation, this.ethCall);
       if (post_verified) {
         this.permissions.store.markRevoked(s.permission_record.id, tx_hash);
         this.log.append({ request_id: s.request_id, event: 'permission.revoked', data: { id: s.permission_record.id, tx_hash } });

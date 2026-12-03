@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
 import { GAS_MODES, type GasMode } from './gas.ts';
-import { MiniChain } from './Loader.tsx';
+import { ChainLoader, MiniChain } from './Loader.tsx';
 import { IndependenceList } from './Independence.tsx';
 import type { IndependenceRow } from './independence.ts';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
@@ -194,7 +194,13 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
         {loaded?.status === 'ok' && draft && !raises && <SettingsNav body={bodyRef} />}
         <div ref={bodyRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto max-w-[720px]">
-          {!loaded && !message && <div className="h-40 animate-pulse rounded-xl bg-raised" aria-hidden />}
+          {!loaded && !message && <div aria-busy="true" className="flex justify-center py-10"><ChainLoader label="Loading settings…" /></div>}
+          {!loaded && message && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+              <p className="text-bad">{message.text}</p>
+              <button onClick={() => { setMessage(null); void load(); }} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Try again</button>
+            </div>
+          )}
 
           {loaded?.status === 'invalid' && (
             <div className="rounded-xl border border-bad/40 p-4">
@@ -296,7 +302,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-line bg-panel px-4 py-3 sm:px-6">
-          {message ? <p role="status" className={`min-w-0 flex-1 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p> : <p className="hidden min-w-0 flex-1 text-xs text-ink-3 sm:block">Changes apply from your next request.</p>}
+          {message && loaded ? <p role="status" className={`min-w-0 flex-1 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p> : <p className="hidden min-w-0 flex-1 text-xs text-ink-3 sm:block">Changes apply from your next request.</p>}
           {loaded?.status === 'ok' && !raises && (
             <div className="ml-auto flex items-center gap-2">
               {saving && <MiniChain />}
@@ -322,7 +328,7 @@ function amountOf(p: PermissionItem, base: string): string {
  * button, and past ones. Granting happens in the chat, where the request goes through the whole pipeline and the
  * confirmation screen; Revoke and Fund start requests the app builds itself, confirmed the same way.
  */
-function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (request_id: string, label: string) => void }) {
+export function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (request_id: string, label: string) => void }) {
   const [view, setView] = useState<PermissionsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -333,6 +339,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
     try { await f(); } finally { setWorking(null); }
   };
   const load = useCallback(() => {
+    setError(null);
     void post(token, '/api/permissions').then((r) => (r.status === 200 ? setView(r.body as unknown as PermissionsView) : setError('Could not read the permissions.'))).catch(() => setError('Could not reach the local server.'));
   }, [token]);
   useEffect(load, [load]);
@@ -367,7 +374,20 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
     if (r?.status === 200 && typeof r.body.request_id === 'string') onAppRequest(r.body.request_id, label);
     else setError(r?.status === 409 ? 'A request is still running. Try again when it finishes.' : 'That did not go through. Nothing was changed.');
   });
-  if (!view) return <Section title="Session permissions">{error ? <p className="text-sm text-bad">{error}</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}</Section>;
+  // First load: the app's chain loader (its reduced-motion rule is in styles.css); a failed load
+  // says so with a retry, never an empty list.
+  if (!view) return (
+    <Section title="Session permissions">
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+          <p className="text-bad">{error}</p>
+          <button onClick={load} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Try again</button>
+        </div>
+      ) : (
+        <div aria-busy="true" className="flex justify-center py-4"><ChainLoader label="Loading session permissions…" /></div>
+      )}
+    </Section>
+  );
   const liveList = view.permissions.filter((p) => p.status === 'ACTIVE');
   const past = view.permissions.filter((p) => p.status !== 'ACTIVE');
   const gas = view.session_balance_wei === null ? null : BigInt(view.session_balance_wei);

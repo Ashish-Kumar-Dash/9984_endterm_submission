@@ -15,7 +15,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { networkForExit, type Network } from '../src/network-switch.ts';
-import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
+import { ANVIL_ARGS, anvilBinary, ensureValidAnvilState } from './anvil.ts';
 import { ensureTor } from './tor.ts';
 
 
@@ -72,6 +72,7 @@ async function startAnvil(): Promise<void> {
     console.log('[app] Anvil already running on 8545 (not started here, so switching to Sepolia cannot stop it)');
     return;
   }
+  ensureValidAnvilState();
   anvil = spawn(anvilBinary(), ANVIL_ARGS, { stdio: 'ignore' });
   anvil.on('exit', () => { anvil = null; });
   for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);

@@ -172,5 +172,12 @@ describe.skipIf(!ready)('session permissions on Anvil: grant, use, revoke', () =
     const refused = await o.autoRedeem(t4, sessionSigner);
     expect(refused.state).not.toBe('POST_VERIFIED');
     expect(await usdc(MERCHANT)).toBe(beforeDisabled);
+
+    // 7. BUGS #109: revoking it in the app now must not build a disableDelegation that would revert (AlreadyDisabled).
+    // The chain already says it is revoked, so the app marks it revoked, with no transaction.
+    const again = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'REVOKE_PERMISSION', permission_id: live.id });
+    expect(again.state).toBe('DENIED');
+    expect(again.pending).toBeUndefined();
+    expect(vault.permissions.list(31337, user.address, Math.floor(Date.now() / 1000)).find((p) => p.id === live.id)?.status).toBe('REVOKED');
   }, 180_000);
 });

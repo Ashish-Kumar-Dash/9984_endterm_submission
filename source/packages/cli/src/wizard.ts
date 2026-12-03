@@ -20,52 +20,11 @@ import {
   startDockerBackground,
   stopDockerBackground,
   streamDockerLogs,
-  switchToCleanMain,
 } from './launcher.ts';
 import { confirm, cyan, green, input, prepareStreamScreen, red, select, setStepContext, showCard, statusLine, yellow } from './ui.ts';
 
 type RunModeChoice = 'gpu' | 'cpu' | 'docker' | 'stub';
 type RuntimeChoice = 'ollama' | 'llamacpp';
-
-async function confirmBranchIfAhead(report: EnvReport): Promise<void> {
-  const g = report.git;
-  if (!g.isRepo || !g.repoRoot || !g.hasLocalChanges) return;
-
-  const details: string[] = [];
-  if (g.branch && g.branch !== 'main') details.push(`branch ${g.branch}`);
-  if (g.aheadOfMain > 0) details.push(`+${g.aheadOfMain} ahead of main`);
-  if (g.dirty) details.push('uncommitted changes');
-
-  setStepContext({ subtitle: `Git status: ${details.join(' · ')}` });
-  const choice = await select<'current' | 'main'>(
-    `Current branch (${g.branch ?? 'HEAD'}) has changes ahead of main. Which do you want to run?`,
-    [
-      {
-        value: 'current',
-        label: `Run current branch (${g.branch ?? 'HEAD'})`,
-        badge: details[0] ?? 'local changes',
-        badgeTone: 'ok',
-        hint: 'Includes your local commits/edits',
-      },
-      {
-        value: 'main',
-        label: 'Run main branch only',
-        badge: 'clean main',
-        badgeTone: 'warn',
-        hint: g.dirty ? 'Auto-stashes uncommitted changes and checks out main' : 'Checks out main branch',
-      },
-    ],
-  );
-
-  if (choice === 'main') {
-    const res = switchToCleanMain(g.repoRoot, g.dirty);
-    if (!res.ok) {
-      throw new Error(`Could not switch to main: ${res.error ?? 'unknown git error'}`);
-    }
-    if (res.stashed) statusLine('info', 'Stashed uncommitted changes (`git stash list` to recover).');
-    statusLine('ok', 'Switched to main branch.');
-  }
-}
 
 async function chooseModel(
   runtime: RuntimeChoice,
@@ -281,7 +240,6 @@ export async function runDockerControlMenu(
       continue;
     }
     if (action === 'start' || action === 'rebuild') {
-      await confirmBranchIfAhead(r);
       prepareStreamScreen(action === 'rebuild' ? 'Rebuilding Docker Container' : 'Starting Docker Container', `${network} · background`);
       const { url: startedUrl } = await startDockerBackground({
         appRoot,
@@ -295,17 +253,42 @@ export async function runDockerControlMenu(
   }
 }
 
+function dockerStatusHint(docker: EnvReport['docker']): string {
+  const distro = process.env.WSL_DISTRO_NAME ?? 'your WSL distro';
+  switch (docker.reason) {
+    case 'wsl_integration_disabled':
+      return `Docker Desktop WSL integration is disabled for ${distro}. Enable it in Docker Desktop -> Settings -> Resources -> WSL Integration, then press Enter.`;
+    case 'permission_denied':
+      return 'Docker socket permission denied in WSL. Run `sudo usermod -aG docker $USER && newgrp docker`, then press Enter.';
+    case 'compose_missing':
+      return 'Docker daemon is running, but `docker compose` is missing. Install `docker-compose-plugin` (or update Docker Desktop), then press Enter.';
+    case 'daemon_stopped':
+      return docker.wsl
+        ? 'Docker daemon is not running. Start Docker Desktop on Windows (or `sudo service docker start` inside WSL), then press Enter.'
+        : 'Docker daemon is not running. Start Docker Desktop, then press Enter.';
+    default:
+      return 'Docker is not available. Install or start Docker, then press Enter.';
+  }
+}
+
 export async function runDoctorScreen(appRoot: string, waitForKey = false): Promise<EnvReport> {
   const r = await detectEnvironment(appRoot);
   setStepContext({ subtitle: 'Environment & Hardware Diagnostics' });
   const mark = (ok: boolean, warn = false) => (ok ? green('✓') : warn ? yellow('!') : red('✗'));
+  const via = r.docker.viaWindowsInterop ? ' (Windows interop)' : '';
   const dockerLabel = !r.docker.installed
     ? 'not installed (optional)'
     : r.docker.containerRunning
-      ? 'installed · mp2-acl running'
+      ? `installed${via} · mp2-acl running`
       : r.docker.running
-        ? 'installed · daemon running'
-        : 'installed · daemon stopped';
+        ? `installed${via} · daemon running`
+        : r.docker.reason === 'wsl_integration_disabled'
+          ? 'installed · WSL integration disabled'
+          : r.docker.reason === 'permission_denied'
+            ? 'installed · socket permission denied'
+            : r.docker.reason === 'compose_missing'
+              ? 'installed · compose plugin missing'
+              : `installed${via} · daemon stopped`;
   const gitLabel = r.git.isRepo
     ? `${r.git.branch ?? 'HEAD'}${r.git.aheadOfMain > 0 ? ` (+${r.git.aheadOfMain} ahead of main)` : ''}${r.git.dirty ? ' · uncommitted changes' : ''}`
     : 'not a git checkout';
@@ -406,7 +389,7 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
         report = await detectEnvironment(appRoot);
       }
       if (!report.docker.running) {
-        const retry = await confirm('Docker daemon is not running. Start Docker Desktop, then retry check?', true);
+        const retry = await confirm(dockerStatusHint(report.docker), true);
         if (!retry) continue;
         report = await detectEnvironment(appRoot);
         if (!report.docker.running) continue;
@@ -469,7 +452,10 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
       if (!yes) continue;
       prepareStreamScreen('Installing Foundry');
       const ok = await installFoundry();
-      if (!ok) continue;
+      if (!ok) {
+        await confirm('Foundry installation failed. Press Enter to continue.', true);
+        continue;
+      }
     }
     break;
   }
@@ -492,8 +478,6 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
     ...(profile ? { profile } : {}),
     defaultNetwork: network,
   });
-
-  await confirmBranchIfAhead(report);
 
   if (provider === 'docker') {
     const dockerBin = report.docker.bin ?? 'docker';
@@ -686,7 +670,7 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
           cur = await detectEnvironment(appRoot);
         }
         if (!cur.docker.running) {
-          await confirm('Docker daemon is not running. Start Docker Desktop, then retry.', true);
+          await confirm(dockerStatusHint(cur.docker), true);
           continue;
         }
         const wantGguf = await confirm('Mount a GGUF model in Docker? (No = Stub mode)', true);
@@ -723,7 +707,10 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
       if (mode !== 'docker' && nextNet === 'anvil' && !report.foundry.installed) {
         if (!(await confirm('Foundry (anvil) is not installed. Install Foundry now?', true))) continue;
         prepareStreamScreen('Installing Foundry');
-        if (!(await installFoundry())) continue;
+        if (!(await installFoundry())) {
+          await confirm('Foundry installation failed. Press Enter to continue.', true);
+          continue;
+        }
       }
       writeAclConfig({
         envPath: report.envFile.path,
@@ -805,7 +792,7 @@ export async function runMainMenu(appRoot: string): Promise<void> {
         continue;
       }
       if (!report.docker.running) {
-        await confirm('Docker daemon is not running. Start Docker Desktop, then press Enter.', true);
+        await confirm(dockerStatusHint(report.docker), true);
         continue;
       }
       await runDockerControlMenu(appRoot, report.docker.bin ?? 'docker', net, v.ACL_LLAMA_MODEL);
@@ -813,11 +800,20 @@ export async function runMainMenu(appRoot: string): Promise<void> {
     }
 
     const chosenNet = action === 'start-other' ? (net === 'sepolia' ? 'anvil' : 'sepolia') : net;
-    await confirmBranchIfAhead(report);
+
+    if (mode !== 'docker' && chosenNet === 'anvil' && !report.foundry.installed) {
+      const yes = await confirm('Foundry (anvil) is not installed. Install Foundry automatically now?', true);
+      if (!yes) continue;
+      prepareStreamScreen('Installing Foundry');
+      if (!(await installFoundry())) {
+        await confirm('Foundry installation failed. Press Enter to continue.', true);
+        continue;
+      }
+    }
 
     if (mode === 'docker') {
       if (!report.docker.running) {
-        await confirm('Docker daemon is not running. Start Docker Desktop, then press Enter.', true);
+        await confirm(dockerStatusHint(report.docker), true);
         continue;
       }
       const dockerBin = report.docker.bin ?? 'docker';

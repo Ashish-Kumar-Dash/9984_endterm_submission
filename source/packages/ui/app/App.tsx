@@ -9,13 +9,13 @@ import { History, useHistory } from './History.tsx';
 import { Audit } from './Audit.tsx';
 import { RemindersTab, useReminders } from './Reminders.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
-import { documentsApi } from './documents-api.ts';
+import { documentsApi, type StoredDoc } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
 import { Resizer, useWidth } from './Resizer.tsx';
-import { INTERRUPTED, loadTurns, saveTurns } from './saved-turns.ts';
+import { INTERRUPTED, loadTurns, recallable, saveTurns } from './saved-turns.ts';
 import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
@@ -26,12 +26,17 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Trace } from './Trace.tsx';
 import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, walletName, wallets, type WalletChoice } from './wallet.ts';
 
+export type TurnDoc = Pick<StoredDoc, 'id' | 'name' | 'type' | 'size'>;
+
 export interface Turn {
   id: string;
   segments: Segment[];
+  documents?: TurnDoc[];
   events: Array<TraceEvent & { batch: number }>;
   view: View | null;
   running: boolean;
+  /** Stop (square button, Esc) still works on this running request. */
+  stoppable?: boolean;
   error: string | null;
   /** A chat command's result, made in the page. Never sent to /api/submit, so it has no events and no trace. */
   local?: LocalMessage;
@@ -52,6 +57,8 @@ export interface Turn {
   staleWallet?: boolean;
   /** Started by the app as the next payment of the user's list, not typed: shown without a message bubble of its own. */
   queueStep?: boolean;
+  /** Sent from the composer, so Up and Down can bring it back (saved-turns.ts `recallable`). */
+  typed?: boolean;
 }
 
 /** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
@@ -112,6 +119,7 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const recall = useMemo(() => recallable(turns), [turns]);
   const [selected, setSelected] = useState<string | null>(null);
   // The session's name, shown in the tab title; remembered in this browser.
   const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
@@ -278,7 +286,7 @@ export function App() {
           const fresh = p.events.filter((e) => !seen.has(e.seq)).map((e) => ({ ...e, batch: b }));
           // A blocked secret is dropped from the page too, not only hidden.
           const segments = p.view?.state === 'BLOCKED_SECRET' ? [] : t.segments;
-          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error, errorDetail: p.error_detail };
+          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, stoppable: p.stoppable ?? false, error: p.error, errorDetail: p.error_detail };
         });
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
@@ -359,6 +367,23 @@ export function App() {
     }
   }, [client, follow, patch]);
 
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the server runs the same words again as a fresh request.
+  const initiate = useCallback(async (turn: Turn) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.initiate(turn.id);
+      patch(turn.id, (t) => (t.view?.readiness ? { ...t, view: { ...t.view, readiness: { ...t.view.readiness, initiated: true } } } : t));
+      setNotice(null);
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Initiate payment.', pasted: false }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      void follow(request_id, 0);
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That answer is no longer open. Ask again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
   const answerClarification = useCallback(async (
     turn: Turn,
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry',
@@ -395,6 +420,7 @@ export function App() {
 
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
+    if (segments.length === 0 && docs.attached.length === 0) return false;
     // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
     // Always true, so the composer clears even on a refusal (a secret typed after a command must not stay on screen).
     if (isCommand(segments)) {
@@ -410,13 +436,14 @@ export function App() {
       if (NO.test(typed)) return answerHash(open, false);
     }
     try {
-      const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
+      const attachedDocs: TurnDoc[] = docs.attached.map(({ id, name, type, size }) => ({ id, name, type, size }));
+      const { request_id } = await client.submit(segments, attachedDocs.map((d) => d.id));
       docs.clearAttached();
       setTurns((ts) => {
         const updated = ts.map((t) => (t.view?.reminder_pay_question && !t.reminderPaySubmitted ? { ...t, reminderPaySubmitted: true } : t));
         // If replying in-place to cancel an open reminder ask, reload that turn's view instead of adding a duplicate bubble.
         if (updated.some((t) => t.id === request_id)) return updated;
-        return [...updated, { id: request_id, segments, events: [], view: null, running: true, error: null }];
+        return [...updated, { id: request_id, segments, ...(attachedDocs.length ? { documents: attachedDocs } : {}), events: [], view: null, running: true, error: null, typed: true }];
       });
       setSelected(request_id);
       setNotice(null);
@@ -614,6 +641,46 @@ export function App() {
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
   }, [client, follow, patch, gas, checkWalletRoute, startedByApp]);
+
+  /** Stop: the server drops whatever this request comes back with; the next poll shows it as stopped. */
+  const stop = useCallback(async (id: string) => {
+    if (!client) return;
+    patch(id, (t) => ({ ...t, stoppable: false }));
+    try {
+      await client.stop(id);
+    } catch {
+      setNotice('Too late to stop: it had already finished or started signing. See its reply.');
+    }
+  }, [client, patch]);
+
+  /** Continue after Stop: the same message runs again from the start, as a new request. */
+  const continueStopped = useCallback(async (turn: Turn) => {
+    if (!client) return;
+    try {
+      const { request_id } = await client.continueStopped(turn.id);
+      patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, stopped: { continuable: false } } }));
+      setTurns((ts) => [...ts, { id: request_id, segments: turn.segments, events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      setNotice(null);
+      void follow(request_id, 0);
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Another request is running, or this one was already continued. Try again when it finishes.'
+        : e instanceof ApiError && e.status === 404 ? 'The server no longer has this request (it restarted). Type the payment again.'
+          : 'Could not continue it: the local server or the network is not answering.');
+    }
+  }, [client, patch, follow]);
+
+  const stoppableId = turns.findLast((t) => t.running && t.stoppable)?.id ?? null;
+  // Escape stops the running request, like the square button. An open dialog keeps Escape for itself.
+  useEffect(() => {
+    if (!stoppableId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      void stop(stoppableId);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stoppableId, stop]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {
@@ -998,8 +1065,10 @@ export function App() {
           session={session}
           onSelect={(id) => { setSelected(id); setPane('trace'); }}
           onAct={act}
+          onContinueStopped={(t) => void continueStopped(t)}
           onAnswerHash={(t, yes) => void answerHash(t, yes)}
           onAnswerFx={(t, yes) => void answerFx(t, yes)}
+          onInitiate={(t) => void initiate(t)}
           onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)}
           onCancelClarification={(t) => void cancelClarification(t)}
           onSuggest={(text) => void send([{ text, pasted: false }])}
@@ -1085,9 +1154,17 @@ export function App() {
           )}
           <Composer
             disabled={!session?.from || busy}
+            uploading={docs.uploading}
             onSend={send}
+            onStop={stoppableId ? () => void stop(stoppableId) : undefined}
             insert={insert}
             quote={quote}
+            recall={recall}
+            hasAttachments={docs.attached.length > 0}
+            onPasteFiles={(files) => {
+              if (!session?.from || busy || docs.uploading || docs.attached.length >= MAX_ATTACHMENTS) return;
+              void docs.upload(files.slice(0, MAX_ATTACHMENTS - docs.attached.length));
+            }}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
           />

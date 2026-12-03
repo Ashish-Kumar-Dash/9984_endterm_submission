@@ -100,8 +100,11 @@ All listeners bind 127.0.0.1.
 `packages/egress/src/rpcBackendManager.ts`. A tier serving the wrong chain is refused, and Sepolia questions are never
 answered from the local tier.
 
-1. **Tier 1, Helios** (`VERIFIED`): starts only when the binary exists. Consensus endpoint `lodestar-sepolia.chainsafe.io`.
-   Known issue: Helios 0.12.0's head stops advancing after sync, so Tier 1 cannot be relied on yet. The README has the detail.
+1. **Tier 1, Helios** (`VERIFIED`): starts only when the binary exists. Consensus endpoint Nimbus's
+   `unstable.sepolia.beacon-api.nimbus.team` (fallback Lodestar's; the checkpoint root comes over https only). Until
+   2026-12-02 it was Lodestar's, whose light-client head moves once per epoch, so Helios was "out of sync" 89 % of the
+   time; on Nimbus, 1 of 54 samples (`test/helios-lag/RESULTS.md`). A Helios that falls behind later fails the read
+   over to Tier 2.
 2. **Tier 2, public Sepolia nodes** (`CROSS_CHECKED`): every state read and receipt is asked of two providers of the same
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
    `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts and receipt
@@ -196,13 +199,13 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
-| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token) | block |
+| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
 | R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |

@@ -39,6 +39,19 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 - **Impact.** `interfaces` (i1.ts, policy-input.ts, invariants.ts R3/R4/R9), `sanitizer`, `orchestrator` (pipeline,
   stub), `resolver-bridge`, `policy`, the C4 reference policy and arbitraries; schemas and INVARIANTS.md regenerated.
 
+### 4. Let R15 ask for the explicit confirmation (near look-alike tier)
+
+- **Status.** Implemented (bug 103, review of PR #230): `RULE_OUTCOMES.R15` is `['REQUIRE_EXPLICIT_TAINT_CONFIRM',
+  'BLOCK_VIOLATION']` and `@acl/policy` fires the near tier as R15; schemas and INVARIANTS.md regenerated.
+- **Problem.** The near look-alike tier (bug 93: 4–5 hex characters shared across the ends) is R15's rule, and
+  INVARIANTS.md describes it under R15. It is meant to give `REQUIRE_EXPLICIT_TAINT_CONFIRM`, but
+  `RULE_OUTCOMES.R15` in `rules.ts` allows only `BLOCK_VIOLATION`. `RequestFlow` checks every verdict against I4, so
+  each near look-alike threw `schema-invalid input for POLICY_CHECKED` in the pipeline, and no warning screen was shown.
+- **Proposal.** `R15: ['REQUIRE_EXPLICIT_TAINT_CONFIRM', 'BLOCK_VIOLATION']`. `@acl/policy` then moves the near tier
+  back from R3 to R15 (one line, `r15` in `policy.ts`).
+- **Impact.** `rules.ts` and INVARIANTS.md regenerated (R15's outcome column). The C4 reference policy could add the
+  near tier, with a property that `near_lookalike` is never ALLOW_AUTO.
+
 ## I5 UnsignedPayload and SignOutcome (owner BC1/BC2), raised for session permissions
 
 ### 1. `PERMISSION_REQUEST` payload and `GRANTED` outcome
@@ -76,3 +89,20 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
   caught: preferences ignored, and an inclusive threshold.
 - **Impact.** `policy-input.ts`, `rules.ts`, `invariants.ts` (R18, docs regenerated), `@acl/policy`, the bridge's
   `PolicyContext.user_preferences`, the orchestrator's `Settings.preferences`, `schemas/policy.PolicyInput.schema.json`.
+
+## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 108), 2026-12-03
+
+- **Problem.** In the live MetaMask session test on Sepolia, R9 refused to auto-sign a payment inside the session
+  grant only because its recipient was a contact saved from a paste (`ADDRESS_BOOK_FROM_EXTERNAL`). Yet the user had
+  confirmed that exact address on the grant's own confirmation screen. `within_delegation_scope` is one boolean, also
+  true for a grant without a recipient, so policy cannot tell "this is the grant's bound recipient".
+- **Change.** One optional boolean, `recipient_is_grant_recipient` (absent = no). The orchestrator sets it only from an
+  address compare with the active grant's recipient. R9 accepts an `ADDRESS_BOOK_FROM_EXTERNAL` recipient only when it
+  is true and `within_delegation_scope` is true. Every other R9 condition is unchanged, and a grant without a
+  recipient never sets it.
+- **Rejected.** (1) Saving every pasted contact as `ADDRESS_BOOK`: it launders the address book (`ADDRESS_BOOK_LAUNDERING`)
+  for every payment, not just this grant. (2) Relabelling the recipient as `ADDRESS_BOOK` inside the PolicyInput only:
+  policy, audit and C4 could no longer see that it was pasted.
+- **Impact.** `policy-input.ts`, `invariants.ts` (R9 text and inputs; `docs/INVARIANTS.md` regenerated),
+  `schemas/policy.PolicyInput.schema.json`, `@acl/policy` R9, the bridge, the orchestrator. Optional, so existing
+  producers and the C4 arbitraries are unchanged. Raised by H2 for the deadline; please review this commit separately.

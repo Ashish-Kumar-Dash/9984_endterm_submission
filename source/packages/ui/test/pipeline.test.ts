@@ -40,6 +40,11 @@ describe('trace stages', () => {
     expect(stageStatuses(denied, 'DENIED', false)).toMatchObject({ verify: 'done', confirm: 'stopped', sign: 'idle' });
   });
 
+  it('marks the step that was running when the user pressed Stop, not "explained"', () => {
+    // T1.slice(0, 3) is running [2-5] (see the test above); Stop there.
+    expect(stageStatuses(T1.slice(0, 3), 'STOPPED', false)).toMatchObject({ sanitise: 'done', understand: 'stopped', policy: 'idle' });
+  });
+
   it('stops at sanitise for a blocked secret', () => {
     const blocked = [ev('request.received'), ev('secret.blocked', { from: 'SANITISED', to: 'BLOCKED_SECRET' })];
     expect(stageStatuses(blocked, 'BLOCKED_SECRET', false)).toMatchObject({ sanitise: 'stopped', understand: 'idle' });

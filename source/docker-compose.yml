@@ -5,8 +5,9 @@
 services:
   # Tier 1: Helios Ethereum Sepolia Light Client. Standalone: the app does not use this service (the UI server starts
   # its own Helios from ~/.helios/bin, ~/.cargo/bin or PATH on the same port, 8546, which is also the app's gateway port
-  # in Anvil mode), so stop it before starting the app. Consensus is Lodestar's, because
-  # publicnode's beacon API answers 404 to the light-client bootstrap. No checkpoint is pinned here (a pinned one goes
+  # in Anvil mode), so stop it before starting the app. Consensus is Nimbus's, as in the app: it refreshes the
+  # light-client head every slot, while Lodestar's lags up to an epoch and Helios then answers "out of sync"
+  # (test/helios-lag/RESULTS.md). No checkpoint is pinned here (a pinned one goes
   # stale within weeks): Helios fetches a recent one from its external fallback, which is trust-on-first-use.
   helios:
     profiles: ["helios"]
@@ -18,7 +19,7 @@ services:
       --rpc-bind-ip 0.0.0.0
       --rpc-port 8546
       --execution-rpc https://ethereum-sepolia-rpc.publicnode.com
-      --consensus-rpc https://lodestar-sepolia.chainsafe.io
+      --consensus-rpc http://unstable.sepolia.beacon-api.nimbus.team
       --load-external-fallback
     ports:
       - "127.0.0.1:8546:8546"

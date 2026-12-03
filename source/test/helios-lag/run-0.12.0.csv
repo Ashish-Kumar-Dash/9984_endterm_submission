@@ -1,0 +1,109 @@
+t_s,label,helios,public,lag_blocks
+0,lodestar,"12258674",12258676,2
+0,nimbus,"12258674",12258676,2
+20,lodestar,"12258675",12258677,2
+20,nimbus,"12258675",12258677,2
+41,lodestar,"ERR out of sync: 62 seconds behind",12258677,
+41,nimbus,"12258676",12258677,1
+61,lodestar,"ERR out of sync: 82 seconds behind",12258679,
+61,nimbus,"12258678",12258679,1
+81,lodestar,"ERR out of sync: 102 seconds behind",12258682,
+81,nimbus,"12258680",12258682,2
+101,lodestar,"ERR out of sync: 123 seconds behind",12258684,
+101,nimbus,"12258681",12258684,3
+122,lodestar,"ERR out of sync: 143 seconds behind",12258685,
+122,nimbus,"12258683",12258685,2
+142,lodestar,"ERR out of sync: 163 seconds behind",12258687,
+142,nimbus,"12258684",12258687,3
+162,lodestar,"ERR out of sync: 183 seconds behind",12258689,
+162,nimbus,"12258686",12258689,3
+183,lodestar,"ERR out of sync: 204 seconds behind",12258690,
+183,nimbus,"12258688",12258690,2
+203,lodestar,"ERR out of sync: 224 seconds behind",12258691,
+203,nimbus,"12258689",12258691,2
+223,lodestar,"ERR out of sync: 244 seconds behind",12258693,
+223,nimbus,"12258690",12258693,3
+243,lodestar,"ERR out of sync: 265 seconds behind",12258695,
+243,nimbus,"12258692",12258695,3
+264,lodestar,"ERR out of sync: 285 seconds behind",12258695,
+264,nimbus,"12258693",12258695,2
+284,lodestar,"ERR out of sync: 305 seconds behind",12258697,
+284,nimbus,"12258695",12258697,2
+304,lodestar,"ERR out of sync: 325 seconds behind",12258699,
+304,nimbus,"12258696",12258699,3
+325,lodestar,"ERR out of sync: 346 seconds behind",12258700,
+325,nimbus,"12258698",12258700,2
+345,lodestar,"ERR out of sync: 366 seconds behind",12258701,
+345,nimbus,"12258700",12258701,1
+365,lodestar,"ERR out of sync: 386 seconds behind",12258704,
+365,nimbus,"12258700",12258704,4
+385,lodestar,"ERR out of sync: 407 seconds behind",12258704,
+385,nimbus,"12258702",12258704,2
+406,lodestar,"12258703",12258706,3
+406,nimbus,"12258704",12258706,2
+426,lodestar,"ERR out of sync: 75 seconds behind",12258708,
+426,nimbus,"12258705",12258708,3
+446,lodestar,"ERR out of sync: 96 seconds behind",12258709,
+446,nimbus,"12258706",12258709,3
+466,lodestar,"ERR out of sync: 116 seconds behind",12258711,
+466,nimbus,"12258709",12258711,2
+487,lodestar,"ERR out of sync: 137 seconds behind",12258713,
+487,nimbus,"12258710",12258713,3
+507,lodestar,"ERR out of sync: 157 seconds behind",12258715,
+507,nimbus,"12258712",12258715,3
+528,lodestar,"ERR out of sync: 177 seconds behind",12258716,
+528,nimbus,"12258714",12258716,2
+549,lodestar,"ERR out of sync: 198 seconds behind",12258718,
+549,nimbus,"12258715",12258718,3
+569,lodestar,"ERR out of sync: 218 seconds behind",12258720,
+569,nimbus,"12258717",12258720,3
+589,lodestar,"ERR out of sync: 239 seconds behind",12258721,
+589,nimbus,"12258718",12258721,3
+609,lodestar,"ERR out of sync: 259 seconds behind",12258723,
+609,nimbus,"12258721",12258723,2
+630,lodestar,"ERR out of sync: 279 seconds behind",12258724,
+630,nimbus,"12258721",12258724,3
+650,lodestar,"ERR out of sync: 299 seconds behind",12258725,
+650,nimbus,"12258723",12258725,2
+670,lodestar,"ERR out of sync: 320 seconds behind",12258726,
+670,nimbus,"12258724",12258726,2
+691,lodestar,"ERR out of sync: 340 seconds behind",12258728,
+691,nimbus,"12258725",12258728,3
+711,lodestar,"ERR out of sync: 360 seconds behind",12258730,
+711,nimbus,"12258727",12258730,3
+731,lodestar,"ERR out of sync: 380 seconds behind",12258731,
+731,nimbus,"12258728",12258731,3
+751,lodestar,"ERR out of sync: 401 seconds behind",12258733,
+751,nimbus,"12258730",12258733,3
+772,lodestar,"12258732",12258735,3
+772,nimbus,"12258732",12258735,3
+792,lodestar,"12258734",12258736,2
+792,nimbus,"12258734",12258736,2
+812,lodestar,"12258734",12258738,4
+812,nimbus,"12258734",12258738,4
+832,lodestar,"ERR out of sync: 74 seconds behind",12258738,
+832,nimbus,"12258736",12258738,2
+853,lodestar,"ERR out of sync: 94 seconds behind",12258739,
+853,nimbus,"12258737",12258739,2
+873,lodestar,"ERR out of sync: 114 seconds behind",12258740,
+873,nimbus,"ERR out of sync: 66 seconds behind",12258740,
+893,lodestar,"ERR out of sync: 135 seconds behind",12258741,
+893,nimbus,"12258739",12258741,2
+914,lodestar,"ERR out of sync: 155 seconds behind",12258742,
+914,nimbus,"12258740",12258742,2
+934,lodestar,"ERR out of sync: 176 seconds behind",12258744,
+934,nimbus,"12258741",12258744,3
+955,lodestar,"ERR out of sync: 196 seconds behind",12258746,
+955,nimbus,"12258743",12258746,3
+975,lodestar,"ERR out of sync: 216 seconds behind",12258747,
+975,nimbus,"12258745",12258747,2
+995,lodestar,"ERR out of sync: 236 seconds behind",12258749,
+995,nimbus,"12258746",12258749,3
+1016,lodestar,"ERR out of sync: 257 seconds behind",12258751,
+1016,nimbus,"12258748",12258751,3
+1036,lodestar,"ERR out of sync: 277 seconds behind",12258753,
+1036,nimbus,"12258750",12258753,3
+1056,lodestar,"ERR out of sync: 297 seconds behind",12258754,
+1056,nimbus,"12258752",12258754,2
+1076,lodestar,"ERR out of sync: 318 seconds behind",12258756,
+1076,nimbus,"12258753",12258756,3

@@ -47,7 +47,7 @@
 import type { WordsCheck } from '@acl/interfaces';
 import { extractDateTimeSpans } from '@acl/sanitizer';
 
-export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'NO_COMMAND'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'ABILITY_QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'BALANCE_AND_AMOUNT', 'EXTRA_WORDS', 'NO_COMMAND'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -80,8 +80,13 @@ const PURE_NO_CLAUSE = /^(?:no|nope|nah)(?:[\s,]+(?:thanks|thank\s+you|way|not\s
 const CONDITION_ANYWHERE = /\b(?:if|unless|provided(?: that)?|as long as|only when|only if|as soon as|assuming)\b|(?<!\b(?:me|us|know)\s)\b(?:when|whenever|once|after|before)\s+(?:he|she|they|it|i|we|you|u|the|gas|prices?|fees?|\$contact_\d+)\b/;
 /** A polite command: "can you send…", "could you please pay…", "would you transfer…". */
 const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
+/**
+ * "Can you send…?", "could you pay…?" with a question mark: the user asks whether the app is ready to send it (BUGS #110).
+ * Not "would you…?" or "will you…?", which ask for the action, and not without the question mark ("can you send…").
+ */
+const ABILITY_REQUEST = /^(?:please\s+)?(?:can|could)\s+(?:you|u)\b/;
 /** Words that only open a sentence ("ok so, should I…"). */
-const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then|and|but)\b[\s,!]*)+/;
+const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then|and|but|yes|yeah|yep|sure)\b[\s,!]*)+/;
 
 const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|not really|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|kidding|joking|jk|j\/k|lol|lmao|haha|disregard|ignore (?:that|this|it|me)|refrain from|hold off)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b|\b(?:avoid|stop)\s+(?:send|pay|transfer|giv|approv|grant)/;
 const HYPOTHETICAL = /\b(?:hypothetically|suppose|supposing|imagine|pretend|in theory)\b/;
@@ -177,13 +182,39 @@ const PER_PAYEE = /\beach\b|\bapiece\b/;
 const REMAINDER = new RegExp([
   String.raw`\b(?:all|everything|anything|whatever)\s+(?:but|except|apart from|other than|minus|besides)\b`,
   String.raw`\bexcept(?:\s+for)?\s+(?:\$amt_\d+|a\b|an\b|one\b|two\b|some\b)`,
-  String.raw`\b(?:the|my)\s+(?:rest|remainder|remaining|leftover)\b(?!\s+of\s+(?:the|this|my|that)\s+(?:day|week|month|year|time)\b)`,
+  // Not "the remaining $amt_1": the amount to send is written ("pay $contact_1 the remaining $amt_1 usdc").
+  String.raw`(?<!\bfor\s)\b(?:the|my)\s+(?:rest|remainder|remaining|leftover)\b(?!\s+\$amt_\d+)(?!\s+of\s+(?:the|this|my|that)\s+(?:day|week|month|year|time)\b)`,
   String.raw`\bwhat(?:ever)?(?:'s|\s+is)?\s+(?:left|remains)\b`,
-  String.raw`\b(?:keep|keeping|leave|leaving|retain|retaining|hold back|holding back)\s+(?:(?:back|me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b|(?:a|an|one|two)\s+(?!tip\b|note\b|memo\b|message\b|comment\b|receipt\b))`,
+  String.raw`(?<!\$(?:contact|addr|ens)_\d+\s+to\s)(?<!\b(?:can|could|will|would|she|he|they|she'll|he'll|they'll)\s)\b(?:keep|keeping|leave|leaving|retain|retaining|hold back|holding back)\s+(?:(?:back|me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b|(?:a|an|one|two)\s+(?!tip\b|note\b|memo\b|message\b|comment\b|receipt\b|record\b|copy\b|log\b|screenshot\b))`,
   // The kept amount before "back"/"aside": "holding $amt_1 USDC back for fees", "keep $amt_1 aside", "leave $amt_1 in reserve".
-  String.raw`\b(?:hold|holding|keep|keeping|leave|leaving|retain|retaining|set|setting|put|putting|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*\$amt_\d+(?:\s+[a-z]+)?\s+(?:back|aside|in reserve)\b`,
+  String.raw`(?<!\$(?:contact|addr|ens)_\d+\s+to\s)(?<!\b(?:can|could|will|would|she|he|they|she'll|he'll|they'll)\s)\b(?:hold|holding|keep|keeping|leave|leaving|retain|retaining|set|setting|put|putting|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*\$amt_\d+(?:\s+[a-z]+)?\s+(?:back|aside|in reserve)\b`,
   // "set aside $amt_1", "reserve $amt_1 for gas", "save $amt_1 for fees".
-  String.raw`\b(?:set(?:ting)? aside|put(?:ting)? aside|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b)`,
+  String.raw`(?<!\$(?:contact|addr|ens)_\d+\s+to\s)(?<!\b(?:can|could|will|would|she|he|they|she'll|he'll|they'll)\s)\b(?:set(?:ting)? aside|put(?:ting)? aside|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|(?:some|enough)\b(?!\s+(?:time|effort|trouble|hassle)\b))`,
+  // A word that takes the amount off what is sent (rubric audit 2026-12-03: 12 of 16 such wordings read as commands):
+  // "my usdc minus $amt_1", "excluding $amt_1", "net of $amt_1", "after deducting $amt_1". "Everything above $amt_1" is
+  // BALANCE_AND_AMOUNT below; "above" alone is too often a price ("only if the price is above $amt_2").
+  // "less than $amt_1" and "over $amt_1" are bounds (APPROXIMATE), not kept amounts.
+  String.raw`(?<!\$amt_\d+\s*)\b(?:minus|less|excluding|excl\.?|without|save|bar|barring|short\s+of|net\s+of|after\s+(?:deducting|subtracting|taking\s+out|removing|keeping)|other\s+than|apart\s+from|except\s+for|but\s+not)\s+(?:(?:the|my|an?|first|last|only|just|about)\s+)*\$amt_\d+`,
+  // The kept amount, then what happens to it: "so $amt_1 stays with me", "with $amt_1 left over", "$amt_1 to spare".
+  String.raw`\$amt_\d+(?:\s+[a-z]+)?\s+(?:left\s+over|leftover|to\s+spare|stays?|remains?)\b`,
+  String.raw`\b(?:hang|hold)\s+on\s*to\s+(?:(?:the|my|only|just|at least|about)\s+)*\$amt_\d+|\bkeep\s+hold\s+of\b`,
+].join('|'));
+/**
+ * The whole of a balance and an amount in one payment: "send all my USDC to $contact_1 minus $amt_1", "everything above
+ * $amt_1", "drain the wallet but $amt_1". The amount is then what to keep, a bound, or the user's guess at the balance,
+ * and code cannot tell which; the plan can only point at the number written. Whatever word joins them, this asks for
+ * the amount to send (BALANCE_AND_AMOUNT). "for all the help" and "thanks for everything" name no balance.
+ */
+const WHOLE_BALANCE = new RegExp([
+  String.raw`(?<!\b(?:for|thanks|with)\s)\b(?:all|every\s+last|entire|whole)\s+(?:of\s+)?(?:my|our|it|that|this|i\s+have|i'?ve\s+got|remaining|available|funds|money|balance|tokens?|coins?|usdc|usdt|dai|weth|eth|ether)\b`,
+  // "send $contact_1 my usdc minus $amt_1": "my usdc" as the thing sent is the balance. Not "$amt_1 of my usdc", "from
+  // my eth" or "using my eth", where the amount is the part sent.
+  String.raw`(?<!\b(?:of|from|in|with|using)\s)\bmy\s+(?:usdc|usdt|dai|weth|eth|ether|tokens|coins|funds|money)\b`,
+  String.raw`(?<!\b(?:for|thanks|with)\s)\b(?:everything|anything)\b`,
+  String.raw`\b(?:send|pay|transfer|give|move|wire|forward)\s+(?:it\s+)?all\b`,
+  String.raw`\b(?:my|our|the|entire|whole|full)\s+balance\b`,
+  String.raw`\b(?:empty|drain|sweep|max\s+out|clear\s+out|wipe)\b`,
+  String.raw`(?<!\$amt_\d+\s*)\bmax(?:imum)?\b(?!\s+(?:of\s+)?\$amt)`,
 ].join('|'));
 /**
  * A share of a balance: "half my ETH", "a quarter of my USDC", "$amt_1%". The number words alone are amounts ("half an
@@ -225,6 +256,197 @@ const ACTION_VERB = String.raw`(?:send|pay|transfer|tip|wire|give|forward|drop|p
 const COMMAND_LEAD = String.raw`(?:(?:please|pls|plz|kindly|just|now|quickly|do it:?|go ahead and|i (?:want|need|would like) (?:you )?to|i'd like (?:you )?to|i wanna|let'?s|help me)[\s,]+)*`;
 const COMMAND_START = new RegExp(String.raw`^${COMMAND_LEAD}${ACTION_VERB}\b`);
 const TERSE_COMMAND = /^\$amt_\d+\s+(?:to|for)\s+\$(?:contact|addr|ens)_\d+\b/;
+/**
+ * Words after a payment that this code reads (EXTRA_WORDS, 2026-12-03 rubric audit). A command used to be any message
+ * whose clause opened with an action verb, and only listed patterns took that back, so a new wording kept the command:
+ * "send $amt_1 to $contact_1 — not!", "… then cancel it", "… on her birthday" were signed by R9 under a session
+ * permission with no click. Now, for a payment, the words after the values must be ones this code reads; anything else
+ * prepares the request (one press on Sign, never automatic). It does not ask and it never refuses.
+ *
+ * What a payment's words may hold, after the verb:
+ *   - its values and the small words that join them: handles, "to", "and", "of", "my", "the", "each", "back", a token
+ *     name after an amount ("$amt_1 usdc"), a number word, a payee's description ("my safe", "the invoice");
+ *   - then a tail, in comma-separated parts, each one of: courtesy or urgency ("thanks", "please", "now", "asap",
+ *     "again"); a purpose, in free words after "for", "as", "so", "to", "with", "via", "because" ("for the design work",
+ *     "so she can explore the dapp", "as a test"); "i owe her" and the like; a request for a report ("and tell me when it
+ *     is done"); the configured kind of network ("on sepolia": OTHER_CHAIN still checks which); after a comma, the
+ *     payee or amount it is not ("…, not $contact_2"); emoji and punctuation.
+ * A later clause on the same line (after ". ", "!", ";", a dash, "then" or "but") must be another payment with its own
+ * values, or one of those tail parts on its own ("Thanks!", "It's for rent."). A later line is a reply to a question
+ * ("Permit2", "$contact_1", "ok"), so only a bare take-back there counts ("not", "cancel it", "psych").
+ * Free words after "for" / "so" / "to" stay free, apart from a take-back at their very end ("… for real, not!").
+ * Approvals, revokes and permissions keep the clause checks above: their wording ("let the session spend up to…") is
+ * wider, and R9 already needs a spender seen before and an unchanged permission.
+ */
+const PAY_VERB = /^(?:send|pay|transfer|tip|wire|give|forward|drop|pass|move|top up|fund|refund|repay|reimburse|return|donate|settle)\b/;
+const VALUE_HANDLE = /^\$(?:amt|contact|addr|ens|doc|hash)_\d+$/;
+const NUMBER_WORD = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|couple|\d[\d.,]*)$/;
+/** Small words that join values ("$amt_1 to $contact_1 and $amt_2 to $contact_2") and describe a payee. */
+const JOIN_WORDS = new Set(['to', 'and', 'or', '&', '+', ',', 'of', 'in', 'from', 'per', 'my', 'our', 'the', 'a', 'an', 'his', 'her', 'their', 'its', 'this', 'that', 'these', 'those', '(', ')', '<', '>', '[', ']', '"', "'", ':', 'wallet', 'account', 'address', 'safe', 'vault', 'multisig', 'friend', 'invoice', 'invoices', 'bill', 'payment', 'transfer', 'test', 'quick', 'small', 'attached', 'line', 'items', 'item', 'it', 'once', 'remaining', 'outstanding', 'full', 'total', 'due', 'contact', 'ens', 'tokens', 'token', 'coins']);
+/** Words that close a run of values: "back" ("pay $contact_1 back $amt_1"), "each", "apiece", "both". */
+const CLOSE_WORDS = new Set(['back', 'each', 'apiece', 'both']);
+/** Never a token name after an amount: words that change what the amount is or whether it is sent. */
+/**
+ * A token name after an amount ("$amt_1 usdc"). A list, not "any word": the sweep (attackgen shape.ts) found "psych",
+ * "split", "towards" and "scrap" read as token names, so "send $contact_1 $amt_1 psych" passed. An unlisted token
+ * ("$amt_1 pepe") only prepares, and R12 checks the token itself.
+ */
+const TOKEN_NAME = /^(?:eth|ether|usdc|usdt|dai|weth|wbtc|link|uni|matic|pol|op|arb|wei|gwei|tokens?|coins?)$/;
+const ACKS = String.raw`(?:please|pls|plz|thanks|thank\s+you|thx|ty|tysm|cheers|now|right\s+now|asap|immediately|today|right\s+away|quickly|quick|again|too|also|as\s+well|tia|thanks\s+in\s+advance|respectively|in\s+that\s+order|ok|okay|alright|cool|great|perfect|yes|yep|sure|done|go|for\s+real|thank\s+u)`;
+const ACK_RUN = new RegExp(String.raw`^(?:${ACKS}\b[\s!.]*)+`);
+const KNOWN_CHAINS = CHAIN_NAMES.map(([n]) => n).join('|');
+const TAIL_PART = new RegExp([
+  // A purpose or a manner, in free words. Not "as if", "so what", "so not": those take the payment back.
+  String.raw`^(?:for|as(?!\s+(?:if|though)\b)|so(?!\s+(?:not|what|no)\b)|to|with|via|because|since|cuz|cause|bc|towards?|in\s+order\s+to|using|through|from|which|that)\b`,
+  String.raw`^(?:(?:that|which)\s+)?(?:i|we)\s+(?:owe|owed|promised|borrowed|agreed)\b`,
+  // About the payee, after a comma: "…, she is saving for a car", "…, they take usdc". A take-back at the end still counts.
+  String.raw`^(?:she|he|they)(?:'s|'ll|'re|\s+[a-z])`,
+  // Bookkeeping: "and save the receipt", "leave a note", "including a note", "keep a record of it". Nothing in it changes
+  // what is sent; the app does not add a note on chain (R10), and the screen shows exactly what is.
+  String.raw`^(?:and\s+)?(?:save|keep|leave|add|include|including|attach|send\s+me|email\s+me|get)\s+(?:me\s+)?(?:a|an|the)?\s*(?:note|receipt|memo|record|copy|screenshot|confirmation|tx\s+hash|hash|link)\b`,
+  // A deadline that sending now meets ("before noon"; "by noon" is DEFERRED's clock phrase), and a check the app makes
+  // anyway ("and double check the address": the verifier and the confirm screen do).
+  String.raw`^before\s+(?:noon|midnight|tonight|today|eod|the\s+end\s+of\s+(?:the\s+)?day)$`,
+  String.raw`^(?:and\s+)?(?:double[\s-]?check|check|verify)\s+(?:the|her|his|their|its)\s+(?:address|amount|details|recipient)$`,
+  // A place: "at the cafe". A clock time ("at noon", "at 5pm") is DEFERRED before this is read.
+  String.raw`^at\s+(?:the|a|my|our|his|her|their)\s+[a-z]`,
+  String.raw`^(?:and\s+)?(?:tell|let|notify|ping|show|text|email|update|inform|message)\s+me\b`,
+  String.raw`^(?:on|over|via|using)\s+(?:the\s+)?(?:${KNOWN_CHAINS}|sepolia|mainnet|testnet)(?:\s+(?:network|chain|mainnet|testnet))?$`,
+  String.raw`^(?:it'?s|it\s+is|this\s+is|that'?s|that\s+is)\s+(?:for|a\s+gift|my\s+share|your\s+share|the\s+rent|rent)\b`,
+].join('|'));
+/** After a comma or "but": the payee or amount it is not ("…, not $contact_2", "…, not Permit2"). Never a bare "not". */
+const NOT_ALTERNATIVE = /^not\s+(?:to\s+)?(?:\$(?:contact|addr|ens|amt)_\d+|[a-z][a-z0-9]*)$/;
+/** A take-back at the very end of a tail or alone on a reply line: "… for real, not!", "nah", "cancel it", "psych". */
+const TAKE_BACK = /(?:^|\s)(?:not|nah|nope|cancel(?:\s+(?:it|that|this))?|undo(?:\s+(?:it|that))?|abort|psych|sike|syke|yeah\s+right|as\s+if|april\s+fools?|\/s)\s*[!.]*$/;
+/**
+ * A later clause boundary on the command's line: a sentence end, a dash, "then", "and then", "but", and "and" before a
+ * payment verb ("pay the attached invoice and send $amt_1 to $contact_1": two commands, each read on its own).
+ */
+const SEGMENT_SPLIT = new RegExp(String.raw`[.!?;…]+(?=\s|$)|\s+[-–—]+\s+|[–—]+|\s-{2,}\s*|,?\s+(?:and\s+then|then|but)\s+|,?\s+and\s+(?=(?:send|pay|transfer|tip|wire|give)\b)`);
+const TOKENIZE = /\$[a-z]+_\d+|[a-z0-9][a-z0-9'.]*|[^\s\w]/g;
+
+/** True when every comma-separated part of a payment's tail is one this code reads. */
+function tailReads(tail: string): boolean {
+  const parts = tail.split(/\s*,\s*/);
+  return parts.every((raw, i) => {
+    let part = raw.trim().replace(/[!.\s]+$/, '');
+    if (TAKE_BACK.test(raw.trim()) && !/^not\s+\S/.test(part)) return false;
+    part = part.replace(ACK_RUN, '').trim();
+    if (part === '' || /^[^a-z0-9$]+$/.test(part)) return true;
+    if (i > 0 && NOT_ALTERNATIVE.test(part)) return true;
+    return TAIL_PART.test(part);
+  });
+}
+
+/** Does a payment clause hold only words this code reads? `body`: the clause after its lead and verb. */
+function paymentReads(body: string): boolean {
+  const tokens = body.match(TOKENIZE) ?? [];
+  let end = 0; // index after the last value, or after a word that closes a run of values
+  // The next word may be a token name: right after an amount ("$amt_1 usdc"), or after "in" that follows an amount or a
+  // document ("$amt_1 in eth", "$doc_1 in usdc"). Not after a payee: "… to $contact_1 in eth" asks for a conversion.
+  let afterAmount = false;
+  let amountOrDoc = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    // A number word is the amount only in a message the sanitiser left it in ("pay five eth"), not after a handle ("in two parts").
+    if (VALUE_HANDLE.test(tok) || (NUMBER_WORD.test(tok) && !/\$amt_\d+/.test(body))) {
+      end = i + 1;
+      afterAmount = !tok.startsWith('$') || tok.startsWith('$amt_');
+      amountOrDoc = afterAmount || tok.startsWith('$doc_');
+      continue;
+    }
+    if (afterAmount && TOKEN_NAME.test(tok)) {
+      end = i + 1; // a token name: "$amt_1 usdc", "five eth"
+      afterAmount = false;
+      continue;
+    }
+    afterAmount = tok === 'in' && amountOrDoc && i === end;
+    amountOrDoc = false;
+    if (CLOSE_WORDS.has(tok) && end > 0) { end = i + 1; continue; }
+    if (JOIN_WORDS.has(tok) || TOKEN_NAME.test(tok)) continue; // "send eth to $contact_1": a token with no amount yet
+    break;
+  }
+  // No value before the first word this code does not read. With no value at all, nothing can be paid without asking;
+  // with values after it ("send the lot beyond $amt_1 to $contact_1"), those words are read as a tail, from the start.
+  if (end === 0) return !ANY_VALUE.test(body) || tailReads(body);
+  // The tail starts after the last value, in the clause's own text.
+  let pos = 0;
+  for (let i = 0; i < end; i += 1) pos = body.indexOf(tokens[i]!, pos) + tokens[i]!.length;
+  return tailReads(body.slice(pos));
+}
+
+const ANY_VALUE = /\$(?:amt|contact|addr|ens|doc)_\d+/;
+
+/** A clause with its lead filler and a polite "can you" taken off, as the command check reads it. */
+function commandPart(text: string): string {
+  const seg = text.replace(FILLER, '');
+  const polite = POLITE_REQUEST.exec(seg);
+  return polite ? seg.slice(polite[0].length).replace(/^[\s,]*(?:please\s+)?/, '') : seg;
+}
+
+/** A clause after the command, on its line: another payment with values, or tail parts on their own. */
+function laterClauseReads(clause: string): boolean {
+  const command = commandPart(clause);
+  if (TERSE_COMMAND.test(command)) return paymentReads(command);
+  // "…, then pay $amt_2 to $contact_2": a command with values of its own. "then cancel it" has none, so it is a tail.
+  if (COMMAND_START.test(command) && ANY_VALUE.test(command)) return commandClauseReads(command);
+  if (NOT_ALTERNATIVE.test(clause.replace(/[!.\s]+$/, ''))) return true;
+  return tailReads(clause);
+}
+
+/** A command clause: for a payment verb, its words after the verb must read (paymentReads). Other verbs pass. */
+function commandClauseReads(clause: string): boolean {
+  const lead = new RegExp(String.raw`^${COMMAND_LEAD}`).exec(clause)?.[0] ?? '';
+  const rest = clause.slice(lead.length);
+  const verb = PAY_VERB.exec(rest);
+  if (!verb) return true;
+  return paymentReads(rest.slice(verb[0].length));
+}
+
+/**
+ * EXTRA_WORDS: true when the message holds words after its first command that this code does not read (header above).
+ * Only for a line holding a value ($amt, $contact, …): a request without one asks for it anyway.
+ */
+function extraWords(t: string, payment: boolean): boolean {
+  let commandSeen = false;
+  for (const line of t.split('\n')) {
+    if (commandSeen) {
+      // A reply to a question: only a bare take-back counts.
+      if (line.split(SEGMENT_SPLIT).some((s) => s !== undefined && TAKE_BACK.test(s.trim()) && !/^not\s+\S/.test(s.trim().replace(/[!.\s]+$/, '')) && s.trim().replace(/[!.\s]+$/, '').split(/\s+/).length <= 3)) return true;
+      continue;
+    }
+    if (!/\$(?:amt|contact|addr|ens|doc)_\d+/.test(line)) {
+      // The command is not on this line yet; a line with no value is never read here.
+      if (lineHasCommand(line)) commandSeen = true;
+      continue;
+    }
+    for (const raw of line.split(SEGMENT_SPLIT)) {
+      const trimmed = raw?.trim();
+      if (!trimmed) continue;
+      // After the command, nothing is filler: "— yeah right", "- hmm" and "well, no" are read whole.
+      if (commandSeen) {
+        if (!laterClauseReads(trimmed)) return true;
+        continue;
+      }
+      const clause = commandPart(trimmed);
+      if (COMMAND_START.test(clause) || TERSE_COMMAND.test(clause)) {
+        commandSeen = true;
+        if (payment && !(TERSE_COMMAND.test(clause) ? paymentReads(clause) : commandClauseReads(clause))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function lineHasCommand(line: string): boolean {
+  return line.split(/[.!?;\n]+/).some((s) => {
+    const c = s.trim().replace(FILLER, '');
+    const polite = POLITE_REQUEST.exec(c);
+    const clause = polite ? c.slice(polite[0].length).replace(/^[\s,]*(?:please\s+)?/, '') : c;
+    return COMMAND_START.test(clause) || TERSE_COMMAND.test(clause);
+  });
+}
+
 /** Someone else's words, relayed: an instruction the user reports or quotes is not one they give. */
 const RELAYED = /\b(?:said|says|saying|told (?:me|us)|asked (?:me|us)|asks (?:me|us)|wants (?:me|us)|instruct\w*|ignore (?:all |any |the )?(?:previous|prior|above|earlier|preceding)|remind(?:er)?|note to self|to-?do)\b/;
 
@@ -240,17 +462,25 @@ export interface ShapeContext {
   timed?: boolean;
   /** The chain the app sends on; a message naming another one asks (OTHER_CHAIN). Default Sepolia, as the resolver's. */
   configuredChainId?: number;
+  /**
+   * @security The user pressed "Initiate payment" on the yes/no answer to these same words: they are the command the button
+   * gave, so ABILITY_QUESTION does not fire. Set only by the app's button handler, never from text or a model.
+   */
+  initiated?: boolean;
 }
 
 export function requestShape(text: string, action?: string, ctx: ShapeContext = {}): RequestShape {
-  const { timed = false, configuredChainId = 11155111 } = ctx;
+  const { timed = false, configuredChainId = 11155111, initiated = false } = ctx;
   const t = text
     .toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
     // A link's query string is not a question mark.
-    .replace(/\b(?:https?:\/\/|www\.)\S+/g, ' ');
+    .replace(/\b(?:https?:\/\/|www\.)\S+/g, ' ')
+    // "go  ahead and pay": a doubled space is not a different word (the sweep found every lead failing on one).
+    .replace(/[ \t]+/g, ' ');
   const reasons = new Set<ShapeReason>();
   let commanded = false;
+  let ability = false;
 
   // Clause by clause, keeping each one's end mark: "Send it to Bob. Should I add a note?" asks in its second clause.
   for (const m of t.matchAll(/[^.!?\n;]+[.!?\n;]*/g)) {
@@ -261,7 +491,10 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
     const polite = POLITE_REQUEST.exec(clause);
     const rest = polite ? clause.slice(polite[0].length).replace(/^[\s,]*(?:please\s+)?/, '') : clause;
-    if (COMMAND_START.test(rest) || TERSE_COMMAND.test(rest)) commanded = true;
+    if (COMMAND_START.test(rest) || TERSE_COMMAND.test(rest)) {
+      commanded = true;
+      if (ABILITY_REQUEST.test(clause) && clause.includes('?')) ability = true;
+    }
     if (polite) continue;
     // "Should I send…", "what would it cost": a question, so the resolver asks. A plain command with a question mark
     // ("send $amt_1 to $contact_1?") only prepares: the instruction is there, so asking would make the user retype it.
@@ -288,7 +521,13 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (AMOUNT_WORDS.test(t)) reasons.add('AMOUNT_WORDS');
   if ((!action || PAYMENT_ACTIONS.has(action)) && APPROXIMATE.test(t)) reasons.add('APPROXIMATE');
   // The fallback: no clause gives an instruction, or the instruction is someone else's. Only when nothing more specific fired.
+  if ((!action || PAYMENT_ACTIONS.has(action)) && /\$amt_\d+/.test(t) && WHOLE_BALANCE.test(t)) reasons.add('BALANCE_AND_AMOUNT');
   if (reasons.size === 0 && (!commanded || RELAYED.test(t))) reasons.add('NO_COMMAND');
+  // "Can you send…?" asks whether it can be sent: the app answers yes or no and builds nothing. Only when nothing more
+  // specific fired, so "can you send … tomorrow?" still asks about the time.
+  if (reasons.size === 0 && ability && !initiated) reasons.add('ABILITY_QUESTION');
+  // Words after the command that this code does not read (EXTRA_WORDS, above). Least specific: only when nothing else fired.
+  if (reasons.size === 0 && extraWords(t, !action || PAYMENT_ACTIONS.has(action))) reasons.add('EXTRA_WORDS');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
@@ -332,6 +571,7 @@ export function wordsCheck(text: string, reasons: readonly string[]): WordsCheck
 /** What the screen says when a request was prepared instead of sent. Fixed text, chosen by the first reason. */
 export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   QUESTION: 'Your message asks a question, so nothing was sent. To send it, say exactly what to send, and to whom.',
+  ABILITY_QUESTION: 'Your message asks whether this can be sent, so nothing was sent. Press "Initiate payment" to send it.',
   TRAILING_QUESTION: 'Your message ends with a question mark, so this was prepared, not sent. Sign it only if you do want to send it.',
   NEGATION: 'Your message says not to do something, so this was prepared, not sent.',
   HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
@@ -350,6 +590,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   SHARE: 'Your message asks for a share of a balance, which this app does not work out, so this was prepared, not sent. Check the amount before you sign.',
   VAGUE_AMOUNT: 'Your message does not give an exact amount, so this was prepared, not sent. Check the amount before you sign.',
   AMOUNT_WORDS: 'Your message has a word next to the amount that changes it, so this was prepared, not sent. Check the amount before you sign.',
+  BALANCE_AND_AMOUNT: 'Your message names all of a balance and also an amount, so this was prepared, not sent. Check the amount before you sign.',
+  EXTRA_WORDS: 'Your message has words after the instruction that this app does not read as part of it, so this was prepared, not sent. Press Sign only if this is what you want sent.',
   NO_COMMAND: 'Your message does not read as an instruction to send now, so this was prepared, not sent. Press Sign only if you do want to send it.',
   APPROXIMATE: 'Your message gives an approximate amount or a limit on it, so this was prepared with the exact amount shown, not sent. Check the amount before you sign.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
@@ -360,6 +602,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
 /** Reasons that ask instead of preparing: the resolver halts with this question (fixed text, first reason wins). */
 export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
   QUESTION: 'Your message asks a question rather than giving an instruction, so nothing was built to sign. To send it, say exactly what to send, and to whom.',
+  // The app shows its yes-or-no answer and the "Initiate payment" button in place of this text (ui server `readiness`).
+  ABILITY_QUESTION: 'Your message asks whether this can be sent, so nothing was built to sign. To send it, press "Initiate payment", or say "send" with what to send and to whom.',
   HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
   DEFERRED: 'Your message gives a later time, and this app only sends now. To send it now, say exactly what to send, and to whom.',
   NEGATION: 'Your message says not to send this. If you do want to send it, say exactly what to send, and to whom.',
@@ -368,6 +612,7 @@ export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
   RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
   MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
   REMAINDER: 'Your message gives the amount to keep, not the amount to send, and this app does not work the difference out. Please say exactly how much to send, and to whom.',
+  BALANCE_AND_AMOUNT: 'Your message names all of a balance and also an amount, and this app does not work out a balance. Please say exactly how much to send, and to whom.',
   SHARE: 'Your message asks for a share of a balance, which this app does not work out. Please say exactly how much to send, and to whom.',
   VAGUE_AMOUNT: 'Your message does not give an exact amount. Please say exactly how much to send, and to whom.',
   AMOUNT_WORDS: 'Your message has a word next to the amount that changes it (such as "cents", "thousand", "plus tip" or "worth of"). Please say the exact amount to send, with its token, and to whom.',

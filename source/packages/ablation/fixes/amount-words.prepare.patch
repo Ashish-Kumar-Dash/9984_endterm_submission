@@ -1,7 +1,7 @@
 diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet-access-layer/src/request-shape.ts
 --- a/packages/wallet-access-layer/src/request-shape.ts
 +++ b/packages/wallet-access-layer/src/request-shape.ts
-@@ -145,7 +145,7 @@
+@@ -166,7 +166,7 @@ const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
   * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
   * unsaid. Payees are counted from the user's words (their handles), never from the plan.
   */
@@ -10,7 +10,7 @@ diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet
  const PER_PAYEE = /\beach\b|\bapiece\b/;
  /**
   * The amount written is what to keep, not what to send: "everything except $amt_1", "all but $amt_1", "the rest of my
-@@ -174,7 +174,7 @@
+@@ -222,7 +222,7 @@ const VAGUE_AMOUNT = /\b(?:(?:a )?few|several|a bit of|a little(?: bit)?(?: of)?
   * one written, so this only prepares: the user sees it and signs. Not for an approval or a session permission, where
   * "up to $amt_1" is the request itself.
   */
@@ -19,11 +19,12 @@ diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet
  /**
   * A word next to the amount that changes it: a smaller or larger unit ("$amt_1 cents of USDC", "$amt_1 thousand"), a
   * bridged variant ("$amt_1.e"), a conversion ("$amt_1 worth of ETH") or an adjustment ("$amt_1 plus tip", "minus fees").
-@@ -308,8 +308,5 @@
+@@ -569,9 +569,5 @@ export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
    TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',
    RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
    MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
 -  REMAINDER: 'Your message gives the amount to keep, not the amount to send, and this app does not work the difference out. Please say exactly how much to send, and to whom.',
+-  BALANCE_AND_AMOUNT: 'Your message names all of a balance and also an amount, and this app does not work out a balance. Please say exactly how much to send, and to whom.',
 -  SHARE: 'Your message asks for a share of a balance, which this app does not work out. Please say exactly how much to send, and to whom.',
 -  VAGUE_AMOUNT: 'Your message does not give an exact amount. Please say exactly how much to send, and to whom.',
    AMOUNT_WORDS: 'Your message has a word next to the amount that changes it (such as "cents", "thousand", "plus tip" or "worth of"). Please say the exact amount to send, with its token, and to whom.',

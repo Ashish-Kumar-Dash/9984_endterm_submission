@@ -123,7 +123,7 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   // Where `forge script packages/assertions/script/DeployOutcomeAssertions.s.sol` puts the current bytecode (CREATE2,
   // EIP-2470 factory). It moves whenever the contract changes. The previous value was never deployed on Sepolia. The UI
   // server batches only when it finds code here.
-  outcomeAssertionsAddress: '0x1495188052DeeF78c8772e438173419c7534bD21',
+  outcomeAssertionsAddress: '0x8a1141408359B0418B464Da748Ed9560CD9aBcF3',
   registryTokens: {
     USDC: {
       address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', // Official Sepolia USDC (Circle)

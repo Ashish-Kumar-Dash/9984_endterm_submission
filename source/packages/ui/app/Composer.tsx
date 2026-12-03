@@ -1,5 +1,5 @@
-import { ArrowUp } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowUp, Stop } from '@phosphor-icons/react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
   NO_HISTORY,
@@ -33,8 +33,14 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments, insert, quote }: {
+export function Composer({ disabled, uploading = false, onSend, onStop, attachButton, attachments, hasAttachments = false, onPasteFiles, insert, recall = [], quote }: {
   disabled: boolean;
+  /** Set while attachments upload: Send waits for them. */
+  uploading?: boolean;
+  /** Earlier messages, oldest first, that Up and Down bring back as in a terminal (saved-turns.ts `recallable`). */
+  recall?: readonly string[];
+  /** Set while a request can still be stopped: the Send button becomes a square Stop button. */
+  onStop?: (() => void) | undefined;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
   /** A quote from an assistant reply (quote.ts), already formatted; added after the draft as pasted, untrusted text. */
@@ -43,6 +49,8 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
   attachments?: ReactNode;
+  hasAttachments?: boolean;
+  onPasteFiles?: (files: File[]) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -58,10 +66,12 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   const restoreSel = useRef<{ start: number; end: number } | null>(null);
   /** Where the space after an inserted contact name sits, until the next edit (contact-insert.ts). */
   const autoSpace = useRef<number | null>(null);
+  /** Up/Down browsing: which `recall` entry is shown, and the draft to give back when Down goes past the newest. */
+  const browse = useRef<{ i: number; saved: Draft } | null>(null);
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
-  const canSend = !disabled && built.ok;
+  const canSend = !disabled && !uploading && (built.ok || (hasAttachments && !built.ok && built.reason === 'empty'));
 
   const snapshot = (): Snapshot => {
     const el = area.current;
@@ -126,6 +136,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     const inputType = (e.nativeEvent as InputEvent).inputType ?? before.current?.inputType;
     const sel = before.current ?? lastSel.current;
     before.current = null;
+    browse.current = null;
     // A browser undo that got past beforeinput restores text with unknown provenance: sourceOf counts it as pasted.
     const source = sourceOf(inputType);
     // A space or punctuation typed straight after an inserted name takes the place of the space that followed it.
@@ -141,12 +152,34 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   };
 
   const submit = async () => {
-    if (!canSend || !built.ok) return;
-    if (await onSend(built.segments)) {
+    if (!canSend) return;
+    const segments = built.ok ? built.segments : [];
+    if (await onSend(segments)) {
       setDraft(EMPTY);
       history.current = NO_HISTORY;
       autoSpace.current = null;
+      browse.current = null;
     }
+  };
+
+  /**
+   * Up (-1) or Down (+1) through `recall`, as in a terminal. A recalled message comes back as pasted text, all of it:
+   * it was not typed now, so [1a] treats it as untrusted like any paste. Past the newest, Down gives back the draft
+   * that was there before browsing, provenance and all. Undo steps back through it too.
+   */
+  const step = (dir: -1 | 1): boolean => {
+    const b = browse.current;
+    const i = Math.min(b?.i ?? recall.length, recall.length) + dir;
+    if (i < 0 || i > recall.length) return false;
+    const saved = b?.saved ?? current.current;
+    const next: Draft = i === recall.length ? saved : { text: recall[i]!, mask: 'p'.repeat(recall[i]!.length) };
+    browse.current = i === recall.length ? null : { i, saved };
+    autoSpace.current = null;
+    history.current = record(history.current, snapshot(), { source: 'pasted', insertedText: next.text, deleted: true });
+    restoreSel.current = { start: next.text.length, end: next.text.length };
+    current.current = next;
+    setDraft(next);
+    return true;
   };
 
   // An empty box gets the sample around it ("send 0.001 ETH to Alice "); otherwise it goes at the end. A space follows,
@@ -159,6 +192,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     const at = prev.text.length;
     history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'typed', ...describeEdit(prev.text, text, at) });
     const next = applyEdit(prev, text, 'typed', at);
+    browse.current = null;
     current.current = next;
     autoSpace.current = text.length - 1;
     restoreSel.current = { start: text.length, end: text.length };
@@ -182,6 +216,24 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     area.current?.focus();
   }, [quote]);
 
+  /**
+   * Files pasted into the box are attached. A clipboard with text in it is a text paste: Word and Excel copies also
+   * carry a picture of the selection, which the browser lists as a file, and that picture must not replace the text.
+   */
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const dt = e.clipboardData;
+    if (!onPasteFiles || dt?.getData('text/plain')) return;
+    const files = dt?.files?.length
+      ? Array.from(dt.files)
+      : Array.from(dt?.items ?? [])
+          .filter((it) => it.kind === 'file')
+          .map((it) => it.getAsFile())
+          .filter((f): f is File => f !== null);
+    if (files.length === 0) return;
+    e.preventDefault();
+    onPasteFiles(files);
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -201,6 +253,17 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
       setDraft(next);
       return;
     }
+    // Up on the first line, or Down on the last line while browsing, steps through earlier messages; elsewhere the
+    // arrows move the caret as usual.
+    const el = e.currentTarget;
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !mod && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing && el.selectionStart === el.selectionEnd) {
+      const up = e.key === 'ArrowUp';
+      const onEdge = up ? !el.value.slice(0, el.selectionStart).includes('\n') : !el.value.slice(el.selectionEnd).includes('\n');
+      if (onEdge && (up || browse.current) && step(up ? -1 : 1)) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
@@ -209,6 +272,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 shadow-card transition-colors focus-within:border-ink-3">
+      {attachments}
       <div className="flex items-end gap-2">
         {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
@@ -229,18 +293,25 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
             id="composer"
             value={draft.text}
             onChange={onChange}
+            onPaste={onPaste}
             onKeyDown={onKeyDown}
             onScroll={sync}
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder={`e.g. ${SAMPLE}0x…`}
+            placeholder={hasAttachments ? 'Add a message, or press Send to use the attached document…' : `e.g. ${SAMPLE}0x…`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
-        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
-          <ArrowUp size={18} weight="bold" />
-        </button>
+        {onStop ? (
+          <button type="button" onClick={onStop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-ink text-panel transition-opacity hover:opacity-90" aria-label="Stop (Esc)" title="Stop (Esc)">
+            <Stop size={16} weight="fill" />
+          </button>
+        ) : (
+          <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
+            <ArrowUp size={18} weight="bold" />
+          </button>
+        )}
       </div>
       {pasted && (
         <p id="composer-paste-hint" className="flex items-start gap-2 px-2 pt-1 pb-1 text-xs text-ink-3">
@@ -248,7 +319,6 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
           Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation.
         </p>
       )}
-      {attachments}
       {!built.ok && built.reason !== 'empty' && <p role="alert" className="px-2 pb-1 text-xs text-bad">{built.message}</p>}
     </form>
   );

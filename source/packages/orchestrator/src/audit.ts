@@ -34,6 +34,8 @@ export const AUDIT_EVENTS = [
   'mcp.explain_tx',
   // A typed balance question answered from a chain read, with no model or plan (ui/src/balance-question.ts, D-044).
   'balance.answered',
+  // The user pressed Stop while the request was still being worked out: its result was dropped, nothing was signed.
+  'request.stopped',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',
 ] as const;
 const isEvent = (s: string) => (AUDIT_EVENTS as readonly string[]).includes(s) || /^clarify\.[a-z_]+$/.test(s);

@@ -4,14 +4,14 @@ Every transaction the team sent on Sepolia (chain id `11155111`) while building 
 Anvil runs (for example the hash in [`worked-example-send.md`](../worked-example-send.md)) are not listed: they exist only
 on a throwaway chain.
 
-**How this list was checked (2026-11-27).** Each hash was looked up on the Sepolia Blockscout API
-(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 80 are mined with status success. Sender,
+**How this list was checked (2026-11-27; account A rows 12–24 added and checked the same way on 2026-12-03).** Each hash was looked up on the Sepolia Blockscout API
+(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 93 are mined with status success. Sender,
 recipient, value and time below come from the chain, not from the app's logs. "App status" is what the app recorded
 when it sent the transaction.
 
 | Account | Sent through the app | ETH moved | Source of the list |
 |---|---|---|---|
-| A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 10, plus 1 incoming funding | 0.0151002 | Account history on Blockscout, matched against the session log and the app's payment log |
+| A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 23 (one of them sent by the session key under this account's grant), plus 1 incoming funding | 0.0151002 (transaction values; batches and the redemption move ETH inside the call, shown in *What*) | Account history on Blockscout, matched against the session log, the app's payment log and [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md) |
 | B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23, [raw](exports/account-B-0x5310.txt)), every hash rechecked on chain |
 | C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export ([raw](exports/account-C-0x799b.txt); 16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
 
@@ -30,11 +30,24 @@ when it sent the transaction.
 | 9 | 2026-11-16 19:57 | [`0x44975ece…aa81`](https://sepolia.etherscan.io/tx/0x44975ecebb2589046254ca0507c7f029e6c17f44c220c581ce7c9263aed7aa81) | `0x5310…947e` | 0.001 | ETH transfer, `CONFIRMED`, simulation-only ([session log](../archive/test-sessions/SESSION-2026-11-16-17.md)) |
 | 10 | 2026-11-16 20:07 | [`0x5f90499b…4fef`](https://sepolia.etherscan.io/tx/0x5f90499b9c57f24077443dd63e760fe828a9588f9016cb4254d1abdd26a14fef) | itself | 0 | **Atomic batch** from the smart account to itself: `assertPre` → 0.001 ETH to `0x5310…947e` → `assertPost`; `POST_VERIFIED` ([BUGS.md](../../test/BUGS.md) 26–28) |
 | 11 | 2026-11-18 18:14 | [`0xfa699f66…658f`](https://sepolia.etherscan.io/tx/0xfa699f66eb7c3c7333765258190e3caedde5f7a05c6e8e25ec6dd88f1e3e658f) | itself | 0 | **Atomic batch**, same shape as above: `assertPre` → 0.001 ETH to `0x5310…947e` → `assertPost` (calls read from the trace; app status not recorded) |
+| 12 | 2026-11-27 18:14 | [`0xc7402d26…4a6d`](https://sepolia.etherscan.io/tx/0xc7402d26ea48197751bae19b08019ae413cb42a1e4f1f83f00ea295b316c4a6d) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0xb0e7…E60F` (calls read from the trace; app status not recorded) |
+| 13 | 2026-11-27 19:58 | [`0x8cd61d61…b169`](https://sepolia.etherscan.io/tx/0x8cd61d61b471383b54a6c3d91318541a51930a987bd797152e1553d16948b169) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0x5310…947e` (calls read from the trace; app status not recorded) |
+| 14 | 2026-11-27 20:22 | [`0x708e6d6f…65a4`](https://sepolia.etherscan.io/tx/0x708e6d6f823c335adcb05fd9aee70f282b4d22aa3969fb46f50c2ad0ff7865a4) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0xb0e7…E60F` (calls read from the trace; app status not recorded) |
+| 15 | 2026-11-27 23:26 | [`0x045c1b91…7300`](https://sepolia.etherscan.io/tx/0x045c1b91057bf1d349ae06ffa966ac76a25de2120aa0f437a4390d0194fe7300) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0xb0e7…E60F` (calls read from the trace; app status not recorded) |
+| 16 | 2026-11-29 00:03 | [`0x2faeb78f…c1f9`](https://sepolia.etherscan.io/tx/0x2faeb78fc4943c0e3a71982ae0a0aa5d651a78bc679978b26efc38af2e4ec1f9) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0xb0e7…E60F` (calls read from the trace; app status not recorded) |
+| 17 | 2026-12-02 19:51 | [`0xa0c28d11…2b9a`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a) | `0x4e59…956C` | 0 | **`OutcomeAssertions` redeploy** through the EIP-2470 CREATE2 factory, from the one-button deploy page (5,508,850 gas); created `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, this source's build byte for byte |
+| 18 | 2026-12-02 19:59 | [`0x5fc5b6f0…9bd3`](https://sepolia.etherscan.io/tx/0x5fc5b6f035e2e8006df08e5e4c7d8bade249b32405738ac7601f8d5d2de09bd3) | itself | 0 | Batch: 0.005 ETH to the session key `0x7Cbc…f07a` for gas (Settings, *Send it 0.005 ETH for gas*) |
+| 19 | 2026-12-02 20:30 | [`0x70931cd9…4817`](https://sepolia.etherscan.io/tx/0x70931cd91cf6d7f0f2e26464e631a5209d2b6301df3239304878cce14ca64817) | itself | 0 | Atomic batch with assertions: 0.0005 ETH to `0x9FE2…f402`, signed in MetaMask (session-permission run, first grant, step b), `POST_VERIFIED` |
+| 20 | 2026-12-03 05:13 | [`0xbfcb684f…5a35`](https://sepolia.etherscan.io/tx/0xbfcb684fe04a769d53344e9b9a854648b13e9a28dfea2f448f78c20bda165a35) | DelegationManager `0xdb9B…7dB3` | 0 | `disableDelegation`: revoke of the first session permission (bug 109: mined, but the app's check failed) |
+| 21 | 2026-12-03 09:48 | [`0xdecc4b25…010f`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f) | DelegationManager `0xdb9B…7dB3` | 0 | **Sent by the session key** `0x7Cbc…f07a`, not this account: `redeemDelegations` paying 0.0005 ETH from this account to `0x9FE2…f402` under the second grant, signed automatically (`AUTO_REDEEM`, `POST_VERIFIED`) |
+| 22 | 2026-12-03 09:49 | [`0xc8b4aba6…031c`](https://sepolia.etherscan.io/tx/0xc8b4aba6718982b7f03efc9725a2bbc02b8d95b884d8db00d2cce7fa0282031c) | DelegationManager `0xdb9B…7dB3` | 0 | `disableDelegation`: revoke of the second session permission, `POST_VERIFIED` |
+| 23 | 2026-12-03 09:50 | [`0x8290112e…8783`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783) | itself | 0 | Atomic batch with assertions: 0.0005 ETH to `0x9FE2…f402` after the revoke, asked and signed in MetaMask, `POST_VERIFIED` |
+| 24 | 2026-12-03 11:11 | [`0x5cb7a13e…8cfc`](https://sepolia.etherscan.io/tx/0x5cb7a13e2b40593548774835c9daab8d90c8f5cb3fe550a429564ac7d44f8cfc) | itself | 0 | Atomic batch with assertions on the redeployed `0x8a11…BcF3`: 0.002 ETH to `0x9FE2…f402` (calls read from the trace; app status not recorded) |
 
 Not listed: 8 earlier transactions from this account (2026-09-05 to 2026-11-02), before the repo's first commit on
 2026-11-05. One of them matters for the rows above: [`0xee0e9f09…f04a`](https://sepolia.etherscan.io/tx/0xee0e9f09cb9c39d7933ea23af14983c935d8f5cc19e2bdf3aa2bb7c78714f04a)
 (2026-10-04) is the EIP-7702 transaction that made this account a MetaMask smart account (delegate
-`0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B`), which the atomic batches (rows 10 and 11) rely on.
+`0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B`), which every batch from this account (To: *itself*) relies on.
 
 The deploy (row 8) is the `txHash` that the template in
 [`RUNBOOK.md`](../../experiments/sepolia-layer/contracts-tooling/RUNBOOK.md) leaves to be pasted.

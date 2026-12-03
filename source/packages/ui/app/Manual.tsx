@@ -99,6 +99,7 @@ const CHAPTERS: Chapter[] = [
       ['Shift + Enter', 'New line.'],
       ['Tab in an empty box', 'Fills in “send 0.001 ETH to”.'],
       ['Ctrl + Z / Ctrl + Y', 'Undo and redo, pasted marks included.'],
+      ['Up / Down', 'Earlier messages, as in a terminal. They come back as pasted text; Down past the newest brings back your draft.'],
       ['Paperclip', 'Attach a document to the message.'],
     ],
   },
