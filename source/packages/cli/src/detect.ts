@@ -5,6 +5,14 @@ import { delimiter, dirname, join } from 'node:path';
 import { binDir, homeEnvPath, modelsDir } from './catalog.ts';
 import { parseEnvText } from './config-writer.ts';
 
+export type DockerReason =
+  | 'ok'
+  | 'not_installed'
+  | 'wsl_integration_disabled'
+  | 'permission_denied'
+  | 'daemon_stopped'
+  | 'compose_missing';
+
 export interface EnvReport {
   platform: NodeJS.Platform;
   arch: string;
@@ -18,7 +26,15 @@ export interface EnvReport {
   llamaCpp: { installed: boolean; bin: string | null; version: string | null; localModels: string[] };
   foundry: { installed: boolean; anvil: string | null; cast: string | null };
   tor: { installed: boolean; running: boolean };
-  docker: { installed: boolean; running: boolean; containerRunning: boolean; bin: string | null };
+  docker: {
+    installed: boolean;
+    running: boolean;
+    containerRunning: boolean;
+    bin: string | null;
+    reason: DockerReason;
+    viaWindowsInterop: boolean;
+    wsl: boolean;
+  };
   git: {
     isRepo: boolean;
     repoRoot: string | null;
@@ -69,12 +85,70 @@ export function detectGitStatus(appRoot: string): EnvReport['git'] {
   return { isRepo: true, repoRoot, branch, aheadOfMain, dirty, hasLocalChanges };
 }
 
-export function dockerEnv(bin: string | null): NodeJS.ProcessEnv {
-  if (!bin) return { ...process.env };
-  const dir = dirname(bin);
-  const cur = process.env.PATH ?? '';
-  if (cur.split(delimiter).includes(dir)) return { ...process.env };
-  return { ...process.env, PATH: `${dir}${delimiter}${cur}` };
+export const WIN_DOCKER_EXE = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
+export const WSL_WIN_DOCKER_EXE = '/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe';
+
+/**
+ * Returns true when running inside Windows Subsystem for Linux (WSL1 or WSL2).
+ */
+export function isWsl(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  procVersion?: string,
+): boolean {
+  if (platform !== 'linux') return false;
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
+  try {
+    const ver = procVersion ?? readFileSync('/proc/version', 'utf8');
+    return /microsoft|wsl/i.test(ver);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Classifies a failed `docker version` probe into an actionable reason.
+ */
+export function classifyDockerProbeError(stderr: string, stdout = ''): DockerReason {
+  const combined = `${stdout}\n${stderr}`;
+  if (/could not be found in this wsl 2 distro|wsl integration/i.test(combined)) {
+    return 'wsl_integration_disabled';
+  }
+  if (/permission denied/i.test(combined)) {
+    return 'permission_denied';
+  }
+  return 'daemon_stopped';
+}
+
+/**
+ * Appends `entries` to `WSLENV` without duplicating variables (comparing base name before `/`).
+ */
+export function buildWslEnv(existingWslEnv: string | undefined, entries: readonly string[]): string {
+  const parts = (existingWslEnv ?? '').split(':').filter(Boolean);
+  const seen = new Set(parts.map((p) => p.split('/')[0]!));
+  for (const entry of entries) {
+    const name = entry.split('/')[0]!;
+    if (!seen.has(name)) {
+      seen.add(name);
+      parts.push(entry);
+    }
+  }
+  return parts.join(':');
+}
+
+export function dockerEnv(bin: string | null, extraWslEnvVars: readonly string[] = []): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (bin) {
+    const dir = dirname(bin);
+    const cur = env.PATH ?? '';
+    if (!cur.split(delimiter).includes(dir)) {
+      env.PATH = `${dir}${delimiter}${cur}`;
+    }
+    if (/\.exe$/i.test(bin) && process.platform === 'linux') {
+      env.WSLENV = buildWslEnv(env.WSLENV, ['ACL_NETWORK', 'ACL_MODELS_DIR/p', 'ACL_MODEL_NAME', ...extraWslEnvVars]);
+    }
+  }
+  return env;
 }
 
 export function nodeSupported(version: string): boolean {
@@ -239,30 +313,71 @@ export async function detectEnvironment(appRoot: string): Promise<EnvReport> {
   const torBin = findCommand(`tor${ext}`, [join(binDir(), `tor${ext}`)]);
   const gpu = detectDiscreteGpu(llamaBin);
 
-  const dockerBin = findCommand(
+  const wsl = isWsl();
+  const probeTimeout = wsl ? 10_000 : 5_000;
+
+  const probeDocker = (bin: string): { running: boolean; reason: DockerReason } => {
+    try {
+      const verRes = spawnSync(bin, ['version', '--format', '{{.Server.Version}}'], {
+        encoding: 'utf8',
+        timeout: probeTimeout,
+        env: dockerEnv(bin),
+        windowsHide: true,
+      });
+      if (verRes.status !== 0 || !`${verRes.stdout ?? ''}`.trim()) {
+        return { running: false, reason: classifyDockerProbeError(`${verRes.stderr ?? ''}`, `${verRes.stdout ?? ''}`) };
+      }
+      const composeRes = spawnSync(bin, ['compose', 'version'], {
+        encoding: 'utf8',
+        timeout: probeTimeout,
+        env: dockerEnv(bin),
+        windowsHide: true,
+      });
+      if (composeRes.status !== 0) {
+        return { running: false, reason: 'compose_missing' };
+      }
+      return { running: true, reason: 'ok' };
+    } catch {
+      return { running: false, reason: 'daemon_stopped' };
+    }
+  };
+
+  let dockerBin = findCommand(
     `docker${ext}`,
-    process.platform === 'win32' ? ['C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'] : [],
+    process.platform === 'win32' ? [WIN_DOCKER_EXE] : ['/usr/bin/docker', '/usr/local/bin/docker'],
   );
   let dockerRunning = false;
   let containerRunning = false;
+  let dockerReason: DockerReason = dockerBin ? 'daemon_stopped' : 'not_installed';
+  let viaWindowsInterop = false;
+
   if (dockerBin) {
+    const probed = probeDocker(dockerBin);
+    dockerRunning = probed.running;
+    dockerReason = probed.reason;
+  }
+
+  // In WSL, if native `docker` is missing or is a disabled Docker Desktop stub / stopped daemon,
+  // try Windows Docker Desktop (`docker.exe`) via WSL interop.
+  if (wsl && !dockerRunning && existsSync(WSL_WIN_DOCKER_EXE)) {
+    const fallbackProbed = probeDocker(WSL_WIN_DOCKER_EXE);
+    if (fallbackProbed.running || !dockerBin) {
+      dockerBin = WSL_WIN_DOCKER_EXE;
+      dockerRunning = fallbackProbed.running;
+      dockerReason = fallbackProbed.reason;
+      viaWindowsInterop = true;
+    }
+  }
+
+  if (dockerBin && dockerRunning) {
     try {
-      const infoRes = spawnSync(dockerBin, ['info'], {
+      const psRes = spawnSync(dockerBin, ['ps', '--filter', 'name=^/mp2-acl$', '--format', '{{.Names}}'], {
         encoding: 'utf8',
-        timeout: 5_000,
+        timeout: probeTimeout,
         env: dockerEnv(dockerBin),
         windowsHide: true,
       });
-      dockerRunning = infoRes.status === 0;
-      if (dockerRunning) {
-        const psRes = spawnSync(dockerBin, ['ps', '--filter', 'name=^/mp2-acl$', '--format', '{{.Names}}'], {
-          encoding: 'utf8',
-          timeout: 5_000,
-          env: dockerEnv(dockerBin),
-          windowsHide: true,
-        });
-        containerRunning = psRes.status === 0 && `${psRes.stdout ?? ''}`.split(/\r?\n/).some((l) => l.trim() === 'mp2-acl');
-      }
+      containerRunning = psRes.status === 0 && `${psRes.stdout ?? ''}`.split(/\r?\n/).some((l) => l.trim() === 'mp2-acl');
     } catch { /* ignore */ }
   }
 
@@ -301,6 +416,9 @@ export async function detectEnvironment(appRoot: string): Promise<EnvReport> {
       running: dockerRunning,
       containerRunning,
       bin: dockerBin,
+      reason: dockerReason,
+      viaWindowsInterop,
+      wsl,
     },
     git: detectGitStatus(appRoot),
     envFile: {
