@@ -1,5 +1,5 @@
 import { ArrowUp } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
   NO_HISTORY,
@@ -34,8 +34,9 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments, hasAttachments = false, insert }: {
+export function Composer({ disabled, uploading = false, onSend, attachButton, attachments, hasAttachments = false, onPasteFiles, insert }: {
   disabled: boolean;
+  uploading?: boolean;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
@@ -43,6 +44,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, hasAttac
   attachButton?: ReactNode;
   attachments?: ReactNode;
   hasAttachments?: boolean;
+  onPasteFiles?: (files: File[]) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -59,7 +61,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, hasAttac
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
-  const canSend = !disabled && (built.ok || (hasAttachments && !built.ok && built.reason === 'empty'));
+  const canSend = !disabled && !uploading && (built.ok || (hasAttachments && !built.ok && built.reason === 'empty'));
 
   const snapshot = (): Snapshot => {
     const el = area.current;
@@ -157,6 +159,19 @@ export function Composer({ disabled, onSend, attachButton, attachments, hasAttac
     area.current?.focus();
   }, [insert]);
 
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const dt = e.clipboardData;
+    const files = dt?.files?.length
+      ? Array.from(dt.files)
+      : Array.from(dt?.items ?? [])
+          .filter((it) => it.kind === 'file')
+          .map((it) => it.getAsFile())
+          .filter((f): f is File => f !== null);
+    if (files.length === 0) return;
+    e.preventDefault();
+    onPasteFiles?.(files);
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -204,6 +219,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, hasAttac
             id="composer"
             value={draft.text}
             onChange={onChange}
+            onPaste={onPaste}
             onKeyDown={onKeyDown}
             onScroll={sync}
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
