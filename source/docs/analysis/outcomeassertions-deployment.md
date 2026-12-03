@@ -19,3 +19,11 @@ still not the `3,416` bytes on chain. So the deployed code was built from the so
 (7a23384), not only with an older compiler, and no compiler pin can make it verify. `foundry.toml` now pins
 `solc_version = "0.8.38"` so local builds agree with each other; the deployed contract needs a redeploy from the pinned
 build, then `SEPOLIA_CONFIG.outcomeAssertionsAddress` updated to the new CREATE2 address.
+
+## Update 2026-12-03: redeployed, and it matches
+
+Redeployed through the CREATE2 factory from the pinned build (solc 0.8.38, via-IR, 200 runs, cancun) in [`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a).
+The address is `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, and `SEPOLIA_CONFIG.outcomeAssertionsAddress` now points there. The on-chain code is
+3,425 bytes, equal to `forge inspect OutcomeAssertions deployedBytecode` byte for byte (`node packages/assertions/scripts/check-deployment.ts`).
+The source is verified on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3). A dry run on a Sepolia fork first showed that `forge script` runs out
+of gas: its local simulation estimates about 0.85M, while Sepolia (Amsterdam) needs about 5.5M for this creation.
