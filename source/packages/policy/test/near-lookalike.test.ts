@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDR, PolicyVerdict, type PolicyInput } from '@acl/interfaces';
 import { evaluatePolicy as evaluate } from '../src/index.ts';
 
-// Every verdict here must be one the I4 schema accepts: the flow refuses any other (bug 100).
+// Every verdict here must be one the I4 schema accepts: the flow refuses any other (bug 103).
 const evaluatePolicy = (pi: PolicyInput) => PolicyVerdict.parse(evaluate(pi));
 
 // R15 near tier and R10 (attack review 2026-12-03).
@@ -26,7 +26,7 @@ describe('R15 near tier', () => {
   it('a near look-alike needs the explicit confirmation, shows a warning, and is never automatic', () => {
     const v = evaluatePolicy({ ...BASE, near_lookalike: true });
     expect(v.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
-    // R3, not R15: the I4 schema allows R15 only BLOCK_VIOLATION (bug 100, source/docs/INTERFACE_CHANGES.md).
+    // R3, not R15: the I4 schema allows R15 only BLOCK_VIOLATION (bug 103, source/docs/INTERFACE_CHANGES.md).
     expect(v.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R3', status: 'REQUIRE_EXPLICIT_TAINT_CONFIRM', detail: 'Resembles a known address at both ends: check every character.' }));
     expect(v.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R9', status: 'REQUIRE_CONFIRM' }));
     expect(v.warnings).toContain('NEAR_LOOKALIKE');

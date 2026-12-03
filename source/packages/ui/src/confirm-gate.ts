@@ -40,7 +40,7 @@ export type ConfirmRefusal =
 export function confirmGate(pending: PendingForConfirm, input: ConfirmInput, opts: { askTwice?: boolean } = {}): ConfirmRefusal | null {
   if (input.digest.toLowerCase() !== pending.digest.toLowerCase()) return { status: 409, error: 'DIGEST_MISMATCH' };
   // The same condition as the page's box (Chat.tsx `taint`): every explicit confirmation, also one for typed values (an
-  // unknown spender typed back, a near look-alike, bug 101), except one raised only by an ask-twice preference.
+  // unknown spender typed back, a near look-alike, bug 104), except one raised only by an ask-twice preference.
   const rm = pending.render_model;
   if (rm.confirmation === 'TAINT_EXPLICIT' && (!opts.askTwice || rm.fields.some((f) => f.untrusted)) && !input.taint_ack) {
     return { status: 428, error: 'TAINT_ACK_REQUIRED' };

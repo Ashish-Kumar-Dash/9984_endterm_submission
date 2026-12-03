@@ -28,7 +28,7 @@ describe('/api/confirm approves only what the screen showed', () => {
     expect(confirmGate(pending('TAINT_EXPLICIT', true), { digest: D, taint_ack: true })).toBeNull();
   });
 
-  // Bug 101: a typed unknown spender (R5) or a typed near look-alike has no untrusted field, but the screen still asks
+  // Bug 104: a typed unknown spender (R5) or a typed near look-alike has no untrusted field, but the screen still asks
   // for the box (Chat.tsx). Only the page asked; a client posting taint_ack false signed it.
   it('an explicit confirmation with only typed values needs the box too, unless only "ask twice" raised it', () => {
     expect(confirmGate(pending('TAINT_EXPLICIT', false), { digest: D, taint_ack: false })).toEqual({ status: 428, error: 'TAINT_ACK_REQUIRED' });
