@@ -43,6 +43,13 @@ const toBase64 = async (file: Blob): Promise<string> => {
   return btoa(bin);
 };
 
+/**
+ * Thumbnails of the images uploaded in this tab, by document id: the browser's own copy of the file, never fetched back
+ * from the server. Memory only, so after a reload an image chip shows its plain card again.
+ */
+const previews = new Map<string, string>();
+export const previewOf = (id: string): string | undefined => previews.get(id);
+
 export function documentsApi(token: string) {
   const post = async <T>(path: string, body: unknown, timeoutMs = 15_000): Promise<T> => {
     const res = await fetch(`/api/documents/${path}`, {
@@ -59,9 +66,19 @@ export function documentsApi(token: string) {
   };
   return {
     // A large PDF is also parsed once on the server (secret check), so it gets longer than the other calls.
-    upload: async (file: File) => (await post<{ document: StoredDoc }>('upload', { name: file.name, data: await toBase64(file) }, 60_000)).document,
+    upload: async (file: File) => {
+      const doc = (await post<{ document: StoredDoc }>('upload', { name: file.name, data: await toBase64(file) }, 60_000)).document;
+      if (doc.type === 'image' && !previews.has(doc.id)) previews.set(doc.id, URL.createObjectURL(file));
+      return doc;
+    },
     list: async () => (await post<{ documents: StoredDoc[] }>('list', {})).documents,
-    remove: (id: string) => post<{ ok: true }>('delete', { id }),
+    remove: async (id: string) => {
+      const r = await post<{ ok: true }>('delete', { id });
+      const url = previews.get(id);
+      if (url) URL.revokeObjectURL(url);
+      previews.delete(id);
+      return r;
+    },
   };
 }
 
