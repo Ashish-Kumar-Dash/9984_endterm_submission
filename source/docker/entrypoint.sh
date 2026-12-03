@@ -25,7 +25,8 @@ else
   stub="--stub"
 fi
 
-(cd packages/ui && exec node node_modules/vite/bin/vite.js) &
+# The UI bundle built into the image (packages/ui/dist), served on 127.0.0.1:5173 by the CLI's static server.
+node -e "import('./packages/cli/src/launcher.ts').then((m) => m.startStaticUiServer('packages/ui/dist', Number(process.env.ACL_API_PORT || 8787)))" &
 
 # Foreground: the supervisor runs the API server and Anvil, and restarts the server on a network switch from the UI.
 exec node packages/ui/scripts/app.ts "$ACL_NETWORK" $stub
