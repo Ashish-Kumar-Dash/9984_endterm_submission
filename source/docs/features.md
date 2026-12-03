@@ -185,7 +185,7 @@ The 3,110-attack injection campaign is committed and summarised in
   chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
   packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back. In the app, the **Audit** tab shows
   the recent requests in four columns; *Left this computer* lists each RPC call the gateway sent for the request, one
-  line per provider, without parameters (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
+  line per provider, and each model request, without parameters or the prompt (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -235,6 +235,10 @@ The 3,110-attack injection campaign is committed and summarised in
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
 - **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
+- **Privacy receipt** folded under each finished request: every outside party it reached, what each saw (in kind, never
+  the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
+  chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
+  `ui/app/privacy-receipt.ts`).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
