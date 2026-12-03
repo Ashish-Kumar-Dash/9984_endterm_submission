@@ -119,6 +119,10 @@ export const PolicyInput = z.strictObject({
   lookalike_link: z.boolean().optional(),
   /** R15 near tier: the counterparty shares 4-5 characters at its ends with a known address (explicit confirm, never auto). Absent = no. */
   near_lookalike: z.boolean().optional(),
+  /** R9: the recipient is exactly the recipient the active session grant names, which the user confirmed on the grant's
+   *  screen (compared by address in the orchestrator). Lets R9 auto-sign an ADDRESS_BOOK_FROM_EXTERNAL recipient, and
+   *  only that one. A grant without a recipient never sets it. Absent = no. */
+  recipient_is_grant_recipient: z.boolean().optional(),
   /** A document names another network; the user chose to pay on the configured one (warning only). Absent = no. */
   doc_chain_mismatch: z.boolean().optional(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */

@@ -12,7 +12,7 @@ import type { PermissionBuildContext } from './permissions.ts';
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
 export type Resolved = ResolvedIntentLike & {
   /** What code read from the user's words about acting now; `lowered_from` when EXECUTE was lowered to PREPARE. */
-  request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined } | undefined;
+  request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined; ability_ready?: boolean | undefined } | undefined;
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
   /** R17: the real site a link imitates, as a fixed sentence (`domainLookalikeMessage` in @acl/lookalike). */
   domain_lookalike_details?: { message: string } | undefined;
@@ -87,6 +87,12 @@ export interface SanitizeInput {
    * is skipped so the request always pauses on the full confirmation screen before signing.
    */
   skip_auto_redeem?: boolean;
+  /**
+   * @security The user pressed "Initiate payment" on the yes/no answer to "can you send…?" (BUGS #110): the same words are
+   * read as the command the button gave. Set only by the trusted UI button handler. Never signed automatically: the
+   * request always pauses on the full confirmation screen, as with `skip_auto_redeem`.
+   */
+  initiated?: boolean;
   /** The user's last requests as catalogue codes (`recentOutcomes`), for a help question. Set by the app, never by the page. */
   recent?: ReadonlyArray<RecentOutcome>;
 }
@@ -122,6 +128,8 @@ export interface UnderstandContext {
   candidates: ReadonlyArray<unknown>;
   clarifications: ReadonlyArray<{ slot: string; candidate_id: string }>;
   confirm_fx_conversion?: boolean;
+  /** SubmitInput.initiated, passed on to the resolver's request shape. */
+  initiated?: boolean;
 }
 
 /**

@@ -14,6 +14,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, watchFile } from 'node:fs';
 import { cpus } from 'node:os';
 import { resolve } from 'node:path';
+import { resolveModelProfileWithHash, verifyModelFileSync } from '@acl/wallet-access-layer';
 import { choicePath, clearRunning, deviceArgs, effectiveGpu, llamaServerBinary, parseDevices, pickGpu, runningPath, writeRunning } from '../src/model-compute.ts';
 
 const env = process.env;
@@ -24,9 +25,29 @@ function fail(msg: string): never {
 }
 
 if ((env.ACL_LLM_PROVIDER ?? 'llamacpp') !== 'llamacpp') fail(`ACL_LLM_PROVIDER is "${env.ACL_LLM_PROVIDER}", not llamacpp`);
-const model = env.ACL_LLAMA_MODEL;
-if (!model) fail('set ACL_LLAMA_MODEL in .env to a .gguf file (see .env.example)');
+const rawModel = env.ACL_LLAMA_MODEL;
+if (!rawModel) fail('set ACL_LLAMA_MODEL in .env to a .gguf file (see .env.example)');
+const model: string = rawModel;
 if (!existsSync(model)) fail(`model file not found: ${model}`);
+const profileArgIdx = process.argv.indexOf('--profile');
+const profileId = (profileArgIdx >= 0 ? process.argv[profileArgIdx + 1] : undefined) ?? env.ACL_MODEL_PROFILE?.trim() ?? undefined;
+const expectedHash = env.ACL_LLAMA_MODEL_SHA256?.trim() || undefined;
+let modelHash: string;
+let hashVerified: boolean;
+try {
+  if (profileId) {
+    const resolved = resolveModelProfileWithHash(profileId, { ggufPath: model, expectedHash });
+    modelHash = resolved.profile.model_hash!;
+    hashVerified = resolved.verified;
+  } else {
+    const res = verifyModelFileSync(model, expectedHash);
+    modelHash = res.sha256;
+    hashVerified = res.verified;
+  }
+} catch (err) {
+  fail(err instanceof Error ? err.message : String(err));
+}
+console.log(`[llama] model sha256 ${modelHash}${hashVerified ? ' (verified)' : ''}`);
 const key = env.ACL_LLM_API_KEY;
 if (!key || key === 'change-me') fail('set ACL_LLM_API_KEY in .env to a long random string');
 const url = new URL(env.ACL_LLM_URL ?? 'http://127.0.0.1:8080');
@@ -69,14 +90,19 @@ let child: ChildProcess | null = null;
 let restarting = false;
 
 function start(): void {
+  try {
+    verifyModelFileSync(model, modelHash);
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
   const d = chooseDevice();
   if (d.note) console.log(`[llama] ${d.note}`);
   console.log(`[llama] ${bin}
-[llama] model ${model}, http://127.0.0.1:${port}, ${threads} threads, ${d.device ? `GPU ${d.device} (${d.name})` : 'CPU only'}`);
+[llama] model ${model}, sha256 ${modelHash}, http://127.0.0.1:${port}, ${threads} threads, ${d.device ? `GPU ${d.device} (${d.name})` : 'CPU only'}`);
   const c = spawn(bin, [...base, ...deviceArgs(d.device)], { stdio: 'inherit' });
   child = c;
   c.on('error', (e) => fail(`could not start ${bin}: ${e.message} (set ACL_LLAMA_SERVER in .env)`));
-  c.on('spawn', () => writeRunning(runningFile, { gpu: d.device !== null, device: d.device, device_name: d.name, pid: process.pid, started_at: new Date().toISOString(), note: d.note }));
+  c.on('spawn', () => writeRunning(runningFile, { gpu: d.device !== null, device: d.device, device_name: d.name, pid: process.pid, started_at: new Date().toISOString(), note: d.note, model_hash: modelHash, model_path: resolve(model) }));
   c.on('exit', (code) => {
     if (c !== child) return;
     if (restarting) {
