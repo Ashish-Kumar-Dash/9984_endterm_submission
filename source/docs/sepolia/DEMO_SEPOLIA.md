@@ -16,8 +16,9 @@ This document is the official, end-to-end presentation and rehearsal guide for t
 >   `[assertPre, action, assertPost]` is built only for an account that sends calls atomically (an EIP-7702 smart account).
 > - **Helios is optional** and has no Windows build. Without its binary the gateway runs on public providers,
 >   cross-checked (trust `CROSS_CHECKED`); decoy padding and the role split apply on that tier, not on Helios.
-> - **Session permissions (T4)** have not been run against a real MetaMask on Sepolia; they are tested on Anvil with the
->   Delegation Framework's real bytecode (`packages/orchestrator/test/session-permissions-anvil.test.ts`).
+> - **Session permissions (T4)** were run once against a real MetaMask on Sepolia, ETH only
+>   ([`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md)); USDC is tested on Anvil with the Delegation Framework's real
+>   bytecode (`packages/orchestrator/test/session-permissions-anvil.test.ts`).
 
 ---
 
@@ -47,12 +48,12 @@ Before commencing the demonstration, verify each prerequisite item:
 - [ ] **EIP-7702 Smart Account Upgrade**:
   - Demo User upgraded to Smart Account via MetaMask delegation flow; delegation prefix verified on Sepolia Etherscan.
 - [ ] **Local Infrastructure Running**:
-  - Only where the Helios binary is installed (there is no Windows build): run live consensus verification with `pnpm test:helios-live`; Helios then syncs finalized Beacon slots on internal port `8546` (consensus endpoints tried in turn: Lodestar, Beaconcha.in, Publicnode). Without Helios the app starts on public providers (Tier 2).
+  - Only where the Helios binary is installed (there is no Windows build): run live consensus verification with `pnpm test:helios-live`; Helios then syncs finalized Beacon slots on internal port `8546` (consensus from Nimbus, `unstable.sepolia.beacon-api.nimbus.team`, checkpoint root from Lodestar over https). Without Helios the app starts on public providers (Tier 2).
   - Hardened checking RPC listener running on port `8545` (Host and Origin checks, launch token, method allowlist). Decoy padding ($k=8$) is active on Tier 2, not on Helios.
   - Role split on Tier 2 (the built-in default): reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts and receipt lookups to Tatum/1RPC.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
-  - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x1495188052DeeF78c8772e438173419c7534bD21`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its bytecode is not verified against this source (README, Known limits item 2). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
+  - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its code is this source's build byte for byte (`node packages/assertions/scripts/check-deployment.ts`). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
   - Verified token registry validated via `pnpm --filter sepolia-layer sepolia:check-registry`.
 - [ ] **OS-Level Traffic Monitor**:
   - Mitmweb / Wireshark active on browser network traffic, confirming zero third-party telemetry egress.
@@ -197,7 +198,7 @@ sequenceDiagram
 
 **Objective**: Demonstrate time-bounded, spending-capped delegation, autonomous redemption within bounds, and on-chain revocation.
 
-**Not run on Sepolia.** This step has never been run against a real MetaMask (README, known limits). What is tested is the same flow on Anvil with the framework's real bytecode. Details of what is built: [`docs/session-permissions.md`](../session-permissions.md).
+**Run once on Sepolia with a real MetaMask, ETH only:** step-by-step runbook in [`SESSION_LIVE_TEST.md`](SESSION_LIVE_TEST.md), results and tx hashes in [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md). Type the grant: a pasted one is blocked (R6). Details of what is built: [`docs/session-permissions.md`](../session-permissions.md).
 
 1. **User Action / Chat Prompt**:
    ```text
@@ -305,7 +306,7 @@ The **Audit** tab shows every request as one row of four columns (`packages/ui/a
 
 | Dependency Failure | Diagnostic Symptom | Automated / Manual Fallback Script |
 | :--- | :--- | :--- |
-| **Helios Consensus Stalled** | Helios fails its start-up health check on port 8546, or is not installed (no Windows build) | Automatic: at start, each consensus endpoint is tried in turn (Lodestar, `sepolia.beaconcha.in`, publicnode). If none gives a healthy Helios, the gateway falls back to Tier 2 public RPCs, each state read and receipt cross-checked by a second provider (trust `CROSS_CHECKED`, not `VERIFIED`). Log: `All Helios upstreams failed; falling back to Tier 2.` Helios is health-checked only at start, so one that stalls later is not detected. |
+| **Helios Consensus Stalled** | Helios fails its start-up health check on port 8546, or is not installed (no Windows build) | Automatic: at start, each consensus endpoint is tried in turn (Nimbus, then Lodestar). If none gives a healthy Helios, the gateway falls back to Tier 2 public RPCs, each state read and receipt cross-checked by a second provider (trust `CROSS_CHECKED`, not `VERIFIED`). Log: `All Helios upstreams failed; falling back to Tier 2.` A Helios that falls behind later answers reads with "out of sync", and that read moves to Tier 2 (under `STRICT_HELIOS` it fails closed instead). |
 | **MetaMask Batch Call Rejection** | The wallet cannot send calls atomically (`wallet_getCapabilities` shows no atomic support) | Automatic for a plain typed list ("send 5 USDC to alice and 3 USDC to bob", no paste or document): the server runs it as single payments, one after another, each with its own MetaMask confirmation and K6 check (`packages/ui/src/transfer-queue.ts`). Anything else the planner reads as a batch is refused with `BATCH_NOT_ATOMIC`; the pipeline never splits a batch into separate transactions. For one atomic transaction, upgrade the account to a MetaMask smart account. |
 | **MetaMask ERC-7715 Missing** | `wallet_requestExecutionPermissions` returns Method Not Found (MetaMask older than 13.23.0, or the account is not a smart account) | No fallback: the grant fails with a wallet error. The EIP-712 typed-data path cannot be signed by MetaMask for this (docs/INTERFACE_CHANGES.md). Not yet run against a real MetaMask (README, known limitations). |
 | **Sepolia Mempool Congestion** | Transaction unmined for > 60 seconds | Manual: speed up or cancel the transaction in MetaMask. The app does not replace transactions. |
