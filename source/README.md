@@ -376,7 +376,7 @@ their argument (`sepolia`/`anvil`).
 | `schemas/` | JSON Schemas generated from `@acl/interfaces` (`pnpm schemas`), examples, llama.cpp grammars |
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
-| `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
+| `docs/` | Current docs ([`docs/README.md`](docs/README.md)) |
 | `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
@@ -536,7 +536,9 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 9. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
-   scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
+   scattered through a sentence. They reach only the local planner, and since 2026-12-03 a free-text value it copies
+   into a slot (an amount in words, a chain) is kept in the audit log only with transcripts on, like the request text
+   (`slotsForAudit` in `packages/orchestrator/src/pipeline.ts`, `packages/orchestrator/test/audit-slot-text.test.ts`). WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
    is blocked at the piece that completes it, and since 2026-11-30 the earlier pieces are also taken out of the
    planner's history then, so no later prompt holds them (#58; `packages/sanitizer/src/scrub.ts`,
    `packages/sanitizer/test/cross-turn-scrub.test.ts`). What remains: a first piece is ordinary text on its own, so
