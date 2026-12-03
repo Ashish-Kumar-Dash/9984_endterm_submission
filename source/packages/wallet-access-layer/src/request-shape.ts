@@ -180,6 +180,10 @@ const REMAINDER = new RegExp([
   String.raw`\b(?:the|my)\s+(?:rest|remainder|remaining|leftover)\b(?!\s+of\s+(?:the|this|my|that)\s+(?:day|week|month|year|time)\b)`,
   String.raw`\bwhat(?:ever)?(?:'s|\s+is)?\s+(?:left|remains)\b`,
   String.raw`\b(?:keep|keeping|leave|leaving|retain|retaining|hold back|holding back)\s+(?:(?:back|me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b|(?:a|an|one|two)\s+(?!tip\b|note\b|memo\b|message\b|comment\b|receipt\b))`,
+  // The kept amount before "back"/"aside": "holding $amt_1 USDC back for fees", "keep $amt_1 aside", "leave $amt_1 in reserve".
+  String.raw`\b(?:hold|holding|keep|keeping|leave|leaving|retain|retaining|set|setting|put|putting|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*\$amt_\d+(?:\s+[a-z]+)?\s+(?:back|aside|in reserve)\b`,
+  // "set aside $amt_1", "reserve $amt_1 for gas", "save $amt_1 for fees".
+  String.raw`\b(?:set(?:ting)? aside|put(?:ting)? aside|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b)`,
 ].join('|'));
 /**
  * A share of a balance: "half my ETH", "a quarter of my USDC", "$amt_1%". The number words alone are amounts ("half an

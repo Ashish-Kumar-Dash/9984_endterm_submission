@@ -159,6 +159,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             {!t.queueStep && <motion.div {...enter} style={{ ...enter.style, transformOrigin: '100% 0%' }} className="lift ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
+              ) : t.segments.length === 0 && !t.running ? (
+                <p className="text-ink-2 italic">Message not kept in this browser (transcripts are off in Settings, Privacy).</p>
               ) : (
                 <>
                   {/* Pasted runs are highlighted in place, as they were in the composer. */}
