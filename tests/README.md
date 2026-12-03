@@ -51,12 +51,23 @@ all 90 adversarial files, grouped by target.
 
 ## Results
 
-- **[`results.json`](results.json):** every vitest test, with its file, name, status and time. It lists failures and
-  skips first, with the platform and commit it ran on. [`run.sh`](run.sh) rewrites it.
-- **Skipped tests (21 in the latest run).** The latest run (2026-12-02, commit `9105e61d`, Windows 11, Node 26.13.1)
-  had 8,182 tests in 1,045 files: 8,161 passed, 21 skipped, 0 failed. Twenty of the skips depend on the machine: a test
-  skips itself when Foundry `anvil` is missing (12), when `forge build` has not written `source/out/` (3, the Anvil
-  backstop), when no llama-server is running (2), when no RPC URL is set (1), or on a Windows file system (2).
+- **[`results.json`](results.json)** holds every failure, in this order:
+  - `found_failures.bugs`: the 114 bugs found by attacking the system, one entry per row of
+    [`BUGS.md`](../source/test/BUGS.md) (bug, severity, what found it, fix, status).
+  - `found_failures.campaign_rows`: the 72 failing rows (LOSS 5, HARM 58, ERROR 9) of the committed campaign data in
+    [`source/test/onchain-campaign/data/`](../source/test/onchain-campaign/data/README.md), each with its file and
+    what was sent. A row rerun later in the same file is marked `superseded`.
+  - `vitest_failures`, `skipped` and `tests`: every vitest test of the latest run, with its file, name, status and
+    time, and the platform and commit it ran on.
+
+  `summary` counts both. Its `vitest.failed` is 0 because the suite checks the current code, where each fixed bug
+  has a regression test that now passes; the failures themselves, open ones included, are the `found_failures`. [`run.sh`](run.sh) rewrites the whole file;
+  `node tests/summarize.mjs tests/results.json tests/results.json` refreshes only `found_failures`.
+- **Skipped tests (9 in the latest run).** The latest run (2026-12-03, commit `9b6e8abb`, Windows 11, Node 26.13.1,
+  Foundry `anvil` installed) had 8,421 tests in 1,109 files: 8,412 passed, 9 skipped, 0 failed. Eight of the skips
+  depend on the machine: a test skips itself when `forge build` has not written `source/out/` (3, the Anvil backstop),
+  when no llama-server is running (2), when no RPC URL is set (1), or on a Windows file system (2). Without Foundry
+  `anvil`, 12 more skip.
   [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. The remaining
   skip is a probe marked as an open specification question
   (`wallet-access-layer/test/attackerAudit.test.ts`, Probe 7b).
