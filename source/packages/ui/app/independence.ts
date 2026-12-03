@@ -11,7 +11,14 @@ export interface IndependenceInput {
   /** The model behind the planner; null when this server runs with stubbed components. */
   model: { provider: string; leavesDevice: boolean } | null;
   /** [13]: a local Anvil chain, or the egress gateway's mode on Sepolia (`ModeType` in @acl/egress). */
-  chain: { local: boolean; mode: string | null; tor: 'off' | 'connected' | 'unreachable'; accountProofs: boolean };
+  chain: {
+    local: boolean;
+    mode: string | null;
+    tor: 'off' | 'connected' | 'unreachable';
+    accountProofs: boolean;
+    /** The node in SEPOLIA_RPC_URL: on this computer, on the user's network (LAN), or a hosted service elsewhere. */
+    ownNode?: { host: string; where: 'LOCAL' | 'PRIVATE' | 'REMOTE' } | null;
+  };
   wallet: { kind: 'metamask' | 'anvil-test'; route: 'WALLET_DEFAULT' | 'GATEWAY_ONLY'; gatewayUrl: string };
   /** Live session permissions of the connected account on this chain. */
   livePermissions: number;
@@ -32,9 +39,8 @@ const OWN_NODE = 'Run your own Sepolia node and set SEPOLIA_RPC_URL to it: it th
 function modelRow(m: IndependenceInput['model']): IndependenceRow {
   const base = { part: 'model' as const, title: 'Language model' };
   if (!m) return { ...base, hosting: 'OFF', now: 'No model: this server runs with stubbed components, so no request reaches a model.', remove: null };
-  if (m.leavesDevice) {
-    return { ...base, hosting: 'OTHERS', now: `A remote provider (${m.provider}) gets each request, after you approve a preview.`, remove: 'Set ACL_LLM_PROVIDER=llamacpp and ACL_LLM_URL=http://127.0.0.1:8080, start it with pnpm llama, and choose Settings, Privacy, Only on this computer.' };
-  }
+  // The app starts the model with localOnly (llmConfigFromEnv), so this is only for a setup that changed that.
+  if (m.leavesDevice) return { ...base, hosting: 'OTHERS', now: `A remote provider (${m.provider}) gets each request.`, remove: 'Run llama-server on this computer (pnpm llama) and point ACL_LLM_URL at it.' };
   return { ...base, hosting: 'SELF', now: `${m.provider === 'ollama' ? 'Ollama' : 'llama-server'} on 127.0.0.1. Your words never leave this computer to reach a model.`, remove: null };
 }
 
@@ -42,7 +48,12 @@ function chainRow(c: IndependenceInput['chain']): IndependenceRow {
   const base = { part: 'chain' as const, title: 'Chain access (RPC)' };
   const seen = c.tor === 'connected' ? 'what you read, but not your IP address (Tor)' : 'your IP address and what you read';
   if (c.local) return { ...base, hosting: 'SELF', now: 'A local Anvil chain on this computer. Nothing leaves it, but it is a test chain.', remove: null };
-  if (c.mode === 'USER_NODE') return { ...base, hosting: 'SELF', now: 'Your own node (SEPOLIA_RPC_URL) answers every read and takes every broadcast. No public provider is used.', remove: null };
+  if (c.mode === 'USER_NODE') {
+    const node = c.ownNode;
+    if (node?.where === 'LOCAL') return { ...base, hosting: 'SELF', now: 'Your own node on this computer (SEPOLIA_RPC_URL) answers every read and takes every broadcast. No public provider is used.', remove: null };
+    if (node?.where === 'PRIVATE') return { ...base, hosting: 'PARTLY', now: `Your node on your own network (${node.host}, SEPOLIA_RPC_URL) answers every read and takes every broadcast. No public provider is used, but it is not this computer.`, remove: null };
+    return { ...base, hosting: 'OTHERS', now: `The node you named${node ? `, ${node.host},` : ''} answers every read and takes every broadcast, and sees ${seen}.`, remove: OWN_NODE };
+  }
   if (c.mode === 'HELIOS') {
     return { ...base, hosting: 'PARTLY', now: `The Helios light client on this computer checks every answer against the chain's consensus, but fetches the data from public RPC and beacon endpoints, which see ${seen}.`, remove: OWN_NODE };
   }

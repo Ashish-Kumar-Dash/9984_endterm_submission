@@ -136,8 +136,8 @@ The 3,110-attack injection campaign is committed and summarised in
 
 - [x] **Check balances by chat (D-044).** "What is my USDC balance?", "how much ETH do I have?" or "my balance" is
   answered from a chain read: the exact ETH and registry-token amounts (USDC, WETH), with no model, no plan and nothing
-  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters and spaces match, so
-  the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
+  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters, spaces and an
+  apostrophe match, so the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
   question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
   reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
 - [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
@@ -294,7 +294,8 @@ The 3,110-attack injection campaign is committed and summarised in
   marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
   server builds it from the running config each time Settings opens (`/api/independence` in `ui/src/server.ts`,
   `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
-  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor, the wallet and its route (MetaMask's own RPC, or only this computer's
+  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
+  a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
   gateway), and how many session permissions are live (the revoke kit is asked for only then).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
