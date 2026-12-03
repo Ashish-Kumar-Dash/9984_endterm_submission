@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–102: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–113: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -76,7 +76,8 @@ wrapped in chatter, encoded (base64, nested base64, base36, BIP-39 word numbers,
 scripts, or mixed with look-alike letters. **Technical cause, common to all:** detection matched a value's surface
 form, while an attacker (or a confused user) can spread one secret over many forms and many turns. **Fix pattern:** the
 sanitiser now decodes more views of the text (`secrets/encoded.ts`), carries partial matches across turns, and joins
-split values into a "tail". Each fuzz seed that found a bug is a saved case that is replayed clean
+split values into a "tail". When a later turn completes a secret, the earlier pieces are also taken out of the
+planner's history (`sanitizer/src/scrub.ts`, #58). Each fuzz seed that found a bug is a saved case that is replayed clean
 (`source/test/fuzz/cases/replay.ts`).
 
 ### 2.4 False refusals (legitimate requests stopped)
@@ -413,10 +414,13 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
    A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
    then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
-   sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
+   sees it once, on the turn it is typed (at most 31 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
-   default because it slows every request; the extra time is not measured yet.
+   default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the
+   parties a request reached and what each saw, so this is visible per request, not hidden. Two exceptions: MetaMask's
+   traffic through its own provider never reaches the gateway, and its gateway calls while more than one request waits
+   for it are filed under no single request.
 10. **Closed: an outside (MCP) agent could find your spending limit** by halving its proposal amount (bug 86). A
     proposal your checks stop now answers the agent exactly like one waiting for you, until it expires. What remains is
     timing: how long the answer takes is not measured.

@@ -23,6 +23,7 @@ wins: please fix the doc.
 
 | Doc | What it covers |
 |---|---|
+| [`user-manual.md`](user-manual.md) | What the app's screens show and how to use them; help mode answers from its sections |
 | [`user-settings.md`](user-settings.md) | Presets, per-token limits, privacy choices, preferences (R18) |
 | [`model-providers.md`](model-providers.md) | llama.cpp and Ollama (what the app runs); the `remote` provider and its preview, which the app refuses |
 | [`mcp-gateway.md`](mcp-gateway.md) | Connecting Claude Code, Cursor or Codex through MCP |
@@ -48,7 +49,7 @@ wins: please fix the doc.
 | [`analysis/`](analysis/) | Short analyses: hidden EIP-681 links in invoices, OutcomeAssertions deployment, what the model is sent (privacy capture) |
 | [`samples/`](samples/) | Snapshots of ablation, exhaustive-adversary and fix-comparison runs |
 | [`../test/README.md`](../test/README.md) | Test results index |
-| [`../test/BUGS.md`](../test/BUGS.md) | The bug ledger (bugs 1–102): what failed, how it was found, and the fix |
+| [`../test/BUGS.md`](../test/BUGS.md) | The bug ledger (bugs 1–113): what failed, how it was found, and the fix |
 | [`../test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md) | Nine design decisions, each fix compared with its alternatives as real patches (38 alternatives, 29 patches) |
 | [`../test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) | Why the scripted ablation (0 of 30) missed the live approval campaign's 20 HARM, re-tested with the live shapes as cases |
 | [`../test/COSTS.md`](../test/COSTS.md) | What the defences cost: time per layer, gas of the on-chain assertions, questions to honest users |
