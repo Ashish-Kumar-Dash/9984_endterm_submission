@@ -49,25 +49,46 @@ describe('independenceCheck (to-do 9)', () => {
     expect(hosted.now).toContain('sepolia.infura.io');
     expect(hosted.now).toContain('your IP address');
     expect(hosted.remove).toContain('SEPOLIA_RPC_URL');
-    // A hosted node never makes it 4 of 4.
-    expect(independenceSummary(independenceCheck({ ...sepolia, chain: { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: 'sepolia.infura.io', where: 'REMOTE' } }, wallet: { ...sepolia.wallet, route: 'GATEWAY_ONLY' } }))).toBe('3 of 4 run only on this computer.');
+    // A hosted node never makes it 4 of 4, nor counts a gateway-only wallet that reads through it as local.
+    expect(independenceSummary(independenceCheck({ ...sepolia, chain: { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: 'sepolia.infura.io', where: 'REMOTE' } }, wallet: { ...sepolia.wallet, route: 'GATEWAY_ONLY' } }))).toBe('2 of 4 run only on this computer.');
   });
 
   it("MetaMask's own RPC is partly outside until the strict gateway route is on; a test account and a local chain are not", () => {
     const def = row(sepolia, 'wallet');
     expect(def.hosting).toBe('PARTLY');
     expect(def.remove).toContain('http://127.0.0.1:8545');
-    expect(row({ ...sepolia, wallet: { ...sepolia.wallet, route: 'GATEWAY_ONLY' } }, 'wallet')).toMatchObject({ hosting: 'SELF', remove: null });
     expect(row({ ...sepolia, wallet: { ...sepolia.wallet, kind: 'anvil-test' } }, 'wallet').hosting).toBe('SELF');
     expect(row({ ...sepolia, chain: { ...sepolia.chain, local: true } }, 'wallet').now).toContain('local Anvil chain');
   });
 
-  it('the exit kit asks for the revoke kit only while a permission is live', () => {
+  // GPU tester: the summary counted a gateway-only wallet as local while the chain row said "Outside service".
+  it('a gateway-only wallet is no more local than the chain access it reads through', () => {
+    const gateway = { ...sepolia.wallet, route: 'GATEWAY_ONLY' as const };
+    const onPublic = row({ ...sepolia, wallet: gateway }, 'wallet');
+    expect(onPublic.hosting).toBe('PARTLY');
+    expect(onPublic.remove).toContain('chain access');
+    expect(row({ ...sepolia, wallet: gateway, chain: { ...sepolia.chain, mode: 'HELIOS' } }, 'wallet').hosting).toBe('PARTLY');
+    const ownNode = { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: '127.0.0.1', where: 'LOCAL' as const } };
+    expect(row({ ...sepolia, wallet: gateway, chain: ownNode }, 'wallet')).toMatchObject({ hosting: 'SELF', remove: null });
+  });
+
+  it('the exit kit asks for the revoke kit only while a permission is live, and is local only with a local node', () => {
     expect(row(sepolia, 'exit')).toMatchObject({ hosting: 'SELF', remove: null });
     const live = row({ ...sepolia, livePermissions: 2 }, 'exit');
     expect(live.now).toContain('2 live session permissions');
     expect(live.now).toContain('Save revoke kit');
+    expect(live.now).toContain('an outside node takes it');
+    expect(live.hosting).toBe('PARTLY');
     expect(live.remove).toContain('cast send');
+    const ownNode = { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: '127.0.0.1', where: 'LOCAL' as const } };
+    expect(row({ ...sepolia, livePermissions: 1, chain: ownNode }, 'exit').hosting).toBe('SELF');
+    expect(row({ ...sepolia, livePermissions: 1, chain: { ...sepolia.chain, local: true, mode: 'LOCAL_MODE' } }, 'exit').hosting).toBe('SELF');
+  });
+
+  it('never counts more parts as local than the chain allows', () => {
+    const all = independenceCheck({ ...sepolia, livePermissions: 1, wallet: { ...sepolia.wallet, route: 'GATEWAY_ONLY' } });
+    expect(all.filter((r) => r.hosting === 'SELF').map((r) => r.part)).toEqual(['model']);
+    expect(independenceSummary(all)).toBe('1 of 4 run only on this computer.');
   });
 
   it('summarises how many parts run only on this computer', () => {

@@ -64,12 +64,26 @@ function chainRow(c: IndependenceInput['chain']): IndependenceRow {
   return { ...base, hosting: 'OFF', now: 'No node is answering, so requests are paused until one does.', remove: OWN_NODE };
 }
 
-function walletRow(w: IndependenceInput['wallet'], local: boolean): IndependenceRow {
+/**
+ * A part that reaches the chain through the chain access row (the wallet through the gateway, the exit kit's revoke)
+ * is no more local than that row: SELF only when the chain row is, otherwise PARTLY (the key stays on this computer).
+ */
+const throughChain = (chain: Hosting): Hosting => (chain === 'SELF' ? 'SELF' : 'PARTLY');
+
+function walletRow(w: IndependenceInput['wallet'], local: boolean, chain: Hosting): IndependenceRow {
   const base = { part: 'wallet' as const, title: 'Wallet' };
   if (w.kind === 'anvil-test') return { ...base, hosting: 'SELF', now: "Anvil's test account, signed on this computer. Its key is public: test chains only.", remove: null };
   if (local) return { ...base, hosting: 'SELF', now: 'MetaMask keeps your key on this computer and uses the local Anvil chain.', remove: null };
   if (w.route === 'GATEWAY_ONLY') {
-    return { ...base, hosting: 'SELF', now: "MetaMask keeps your key on this computer, and signing waits until a test read shows MetaMask reads through this computer's gateway, so it uses the chain access above.", remove: null };
+    const hosting = throughChain(chain);
+    return {
+      ...base,
+      hosting,
+      now: hosting === 'SELF'
+        ? "MetaMask keeps your key on this computer, and signing waits until a test read shows MetaMask reads through this computer's gateway, so it uses the chain access above, which is on this computer too."
+        : "MetaMask keeps your key on this computer and reads through this computer's gateway, so it reaches the chain through the chain access above, with the same outside service.",
+      remove: hosting === 'SELF' ? null : 'Remove the outside service from chain access above; the wallet then follows.',
+    };
   }
   return {
     ...base,
@@ -79,20 +93,25 @@ function walletRow(w: IndependenceInput['wallet'], local: boolean): Independence
   };
 }
 
-function exitRow(live: number): IndependenceRow {
-  const base = { part: 'exit' as const, title: 'Exit kit', hosting: 'SELF' as const };
+function exitRow(live: number, chain: Hosting): IndependenceRow {
+  const base = { part: 'exit' as const, title: 'Exit kit' };
   if (live === 0) {
-    return { ...base, now: 'No live session permission, so there is nothing to revoke. The app never holds your account key: your funds stay in your wallet if you stop using it.', remove: null };
+    return { ...base, hosting: 'SELF', now: 'No live session permission, so there is nothing to revoke. The app never holds your account key: your funds stay in your wallet if you stop using it.', remove: null };
   }
+  // The revoke is a transaction: it needs a node to broadcast it, which is the chain access above unless you bring one.
+  const hosting = throughChain(chain);
+  const kit = `${live} live session permission${live === 1 ? '' : 's'}. Save the revoke kit (Session permissions, Save revoke kit, or pnpm exit:kit export): it is the only copy of the delegation outside the encrypted vault. Each permission also ends at its expiry, on chain.`;
   return {
     ...base,
-    now: `${live} live session permission${live === 1 ? '' : 's'}. Save the revoke kit (Session permissions, Save revoke kit, or pnpm exit:kit export): it is the only copy of the delegation outside the encrypted vault. Each permission also ends at its expiry, on chain.`,
+    hosting,
+    now: hosting === 'SELF' ? `${kit} The revoke is broadcast through the chain access above, on this computer.` : `${kit} The revoke is broadcast through the chain access above, so an outside node takes it.`,
     remove: 'Sending the revoke needs a wallet that can send hex data and a node to broadcast it. With cast send and your own node, nothing else is involved.',
   };
 }
 
 export function independenceCheck(i: IndependenceInput): IndependenceRow[] {
-  return [modelRow(i.model), chainRow(i.chain), walletRow(i.wallet, i.chain.local), exitRow(i.livePermissions)];
+  const chain = chainRow(i.chain);
+  return [modelRow(i.model), chain, walletRow(i.wallet, i.chain.local, chain.hosting), exitRow(i.livePermissions, chain.hosting)];
 }
 
 /** "3 of 4 run on this computer" for the section's heading line. */
