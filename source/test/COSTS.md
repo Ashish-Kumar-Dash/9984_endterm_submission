@@ -18,7 +18,7 @@ The security tables count what a defence stops. This page counts what it costs: 
 
 **Why it grows.** Each watched pair costs `assertPre` and `assertPost` one `allowance` call each: about 7.6k gas per pair, more when the token contract is new to the transaction. Before #187 the builder watched every registry token x known spender on every transfer: 30 pairs with the Sepolia lists, so a transfer cost about 5 times as much gas as without the backstop.
 
-**What is not counted.** The numbers are gas used inside the EVM. A real batch also pays the transaction's base cost and the calldata of the assertion spec (64 bytes per watched pair), so the real extra is a little higher. Approvals and revokes watch no pairs (`watchedAllowances: []`).
+**What is not counted.** The numbers are gas used inside the EVM. A real batch also pays the transaction's base cost and the calldata of the assertion spec (64 bytes per watched pair), so the real extra is slightly higher. Approvals and revokes watch no pairs (`watchedAllowances: []`).
 
 **What it buys.** The assertions are the last check after the transaction runs: a token that moves more than it should, or an allowance that changes, reverts the whole batch (the 12 tests in `OutcomeAssertions.t.sol`, the Halmos checks in [`BUGS.md`](BUGS.md) bug 24). They run only on a smart account that supports atomic batches. A plain account has no on-chain assertion; its pre-sign simulation runs only when the node is local or the user's own (`preSignSimulation: AUTO`, the default, skips a public RPC; `upstreamIsUsersOwn` in `packages/egress/src/rpcBackendManager.ts`), and the mined transaction is compared afterwards (K6).
 

@@ -7,8 +7,8 @@
 - **Produces:** `PolicyInput` (D-011)
 - **Consumes:** the output of AI1's resolver in #7
 
-AI1's `DeterministicResolver` in #7 already does the resolving: contacts, units, look-alikes, drift, literal corroboration. So
-this package does not repeat it. It holds the bridge from that output to the shared `PolicyInput`, so the policy engine [6] makes
+AI1's `DeterministicResolver` in #7 already does the resolving: contacts, units, look-alikes, drift, literal corroboration. This
+package therefore does not repeat it; it holds the bridge from that output to the shared `PolicyInput`, so the policy engine [6] makes
 the decision.
 
 ```ts
@@ -40,7 +40,7 @@ The bridge can never loosen what the resolver found.
 
 ## Consumes `@acl/wallet-access-layer`
 
-`ResolvedIntentLike` describes the resolver's `ResolvedIntent` by shape. `test/fixtures/resolved-intents.json` is real output from the resolver (commit `ca3fd52`), so regenerate it if that output changes.
+`ResolvedIntentLike` describes the resolver's `ResolvedIntent` by shape. `test/fixtures/resolved-intents.json` is real output from the resolver (commit `ca3fd52`), and must be regenerated if that output changes.
 
 ## Not in here
 

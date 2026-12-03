@@ -175,7 +175,7 @@ const CHAPTERS: Chapter[] = [
       ['Try it', 'Press “Test the secret blocker” on the start screen.'],
       ['Look-alikes', 'An address or site resembling a contact is named.'],
       ['Limits', 'Raising one asks you to confirm the new values.'],
-      ['Your rules', 'Preferences such as “never pay Shivam any ETH” stop matching payments.'],
+      ['Your rules', 'Preferences such as “never pay Morgan any ETH” stop matching payments.'],
       ['More info', 'Under every error: the reason code, what it means, the last steps.'],
     ],
   },

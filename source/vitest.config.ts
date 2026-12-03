@@ -29,5 +29,11 @@ export default defineConfig({
     // (11) on a 12-core, 16 GB laptop swapped and 2 s tests hit the 60 s timeout; one per 2 GB (7) still starved the
     // document sandbox (its 10 s parse limit fired, dos.test.ts) and the exit-kit CLI children. 3 workers pass there.
     maxWorkers: Math.max(1, Math.min(os.availableParallelism() - 1, Math.floor(os.totalmem() / 2 ** 32))),
+    // `pnpm test:coverage`; the report goes to coverage/ (git-ignored).
+    coverage: {
+      provider: 'v8',
+      include: ['packages/*/src/**/*.ts'],
+      reporter: ['text-summary', 'json-summary', 'html'],
+    },
   },
 });

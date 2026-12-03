@@ -14,20 +14,21 @@ value is an authorisation input rather than a footnote.
 **Where that idea comes from.** Keeping values away from the model that plans, and letting it name them only through
 symbols, is Simon Willison's Dual LLM pattern (2023). Tracking where each value came from and letting code, not the
 model, decide what may flow into an action is CaMeL (Debenedetti et al., 2025). Both are general agent designs. What is
-ours is the wallet version: a closed set of typed slots (recipient, amount, token, spender, limit, expiry), each
+original here is the wallet version: a closed set of typed slots (recipient, amount, token, spender, limit, expiry), each
 resolved by code and stamped with its origin, a policy whose verdict depends on that origin, and an approval bound to
-the exact bytes. [Prior art](#prior-art-this-builds-on) lists every source this design builds on and what we changed.
+the exact bytes. [Prior art](#prior-art-this-builds-on) lists every source this design builds on and what this design changed.
 
-Around that spine sit five second-order choices that are just as load-bearing: the built transaction is decoded twice
+Around that spine sit five second-order choices that are equally load-bearing: the built transaction is decoded twice
 by independent implementations (§6), a document is judged by how it renders rather than by its text (§7), a read can
-be checked against a state root two providers agreed on (§9; off by default), the session key sits in another process
+be checked against a state root two providers agreed on (§9; on by default on Sepolia since PR #212), the session key sits in another process
 that signs exactly one shape of transaction (§10), and the log still verifies after retention deletes its beginning
 (§13).
 
-**What runs where.** Three of the pieces below are not on the path a first-time user gets (a plain MetaMask account on
+**What runs where.** Two of the pieces below are not on the path a first-time user gets (a plain MetaMask account on
 a public RPC), and each section says so: the on-chain outcome assertion (§5) is built only for an account that sends
-its calls atomically (an EIP-7702 smart account); account proofs (§9) are a setting that is off by default; and the
-signer process (§10) holds the session key only, which exists once the user grants a session permission. On the
+its calls atomically (an EIP-7702 smart account), and the signer process (§10) holds the session key only, which
+exists once the user grants a session permission. Account proofs (§9) are on that path on Sepolia since PR #212, unless
+the user's own node replaces the public providers or `ACL_ACCOUNT_PROOFS=0` is set. On the
 default path the checks before a signature are the handle-only plan, the three policy runs, the two decoders and the
 digest; the wallet's own signature is the user's, and the mined transaction is compared with the approved one
 afterwards (K6).
@@ -43,7 +44,7 @@ afterwards (K6).
 | Independent calldata decoders | 2: viem and `cast`, with ethers as the fallback for `cast` | `verifier.ts`: `decodeWithCastSubprocessDetailed`, `decodeWithEthers` |
 | Things inside the approval hash | 3: the call, the spec, the screen | `digest.ts:64` |
 | Tools an agent can reach | 4, none of which signs | `gateway.ts` |
-| Fee ceiling bound into the digest | 500 gwei | `pipeline.ts:58` |
+| Fee ceiling bound into the digest | 500 gwei | `pipeline.ts:61` |
 | Decoy cohort | `k = 8`, sticky across reads | `decoyPadder.ts` `getCohort` |
 | Queued payments for a plain EOA | at most 10 | `transfer-queue.ts` `MAX_QUEUE_STEPS` |
 | Attacks in the ablation | 30, plus 8 benign tasks | `ablation/src/cases.ts` |
@@ -69,8 +70,8 @@ afterwards (K6).
   [14. Agent surface](#14-a-four-verb-capability-surface)
 - **What survives time** — [13. Retention](#13-tamper-evidence-that-survives-retention)
 - **The argument** — [Prior art](#prior-art-this-builds-on) ·
-  [15. Ours vs assembled](#15-what-is-ours-and-what-is-assembled) ·
-  [What we refused](#what-we-deliberately-refused-to-do) ·
+  [15. Original vs assembled](#15-what-is-original-and-what-is-assembled) ·
+  [Defaults refused](#defaults-deliberately-refused) ·
   [16. The measurement](#16-the-measurement-that-backs-the-design-argument) ·
   [Attack coverage](#what-each-novelty-is-actually-aimed-at) ·
   [Subsystem index](#where-each-novelty-lives-in-the-code) ·
@@ -98,7 +99,7 @@ Three words carry weight here, and they are used consistently:
 | TOCTOU | Time-of-check to time-of-use: the state checked at approval is not the state at signature. |
 | K1 | The verifier's calldata-decode check (§6). |
 | `[S]` | The isolated signer child process (§10). |
-| WYSIWYR | "What you see is what you review" — the §7 property. |
+| WYSIWYR | "What you see is what the reader read" — the §7 property. |
 | EOA | Externally owned account, with no native atomic batching — which is why §12 has a queue at all. |
 | MPT | Merkle Patricia Trie, the structure an `eth_getProof` is checked against (§9). |
 
@@ -128,7 +129,7 @@ named code rather than an exception that might be swallowed.
  policy #1 ...... provenance taint => REQUIRE_EXPLICIT_TAINT_CONFIRM, its own screen
         |
         v
- clarify ........ sum / option chips built from the user's own handles
+ clarify ........ one-total / one-each choice built from the user's own handles
         |         a plain EOA gets a sequential queue instead of a batch
         v
  builder ........ smart account: [assertPre, action, assertPost], atomicRequired; plain account: the call alone
@@ -150,7 +151,7 @@ named code rather than an exception that might be swallowed.
                   another process, DPAPI-sealed key, one accepted transaction shape, 7702 refused
         |
         v
- egress ......... auditable ledger, sticky k=8 cohort; opt-in: two-provider root + in-process MPT proof
+ egress ......... auditable ledger, sticky k=8 cohort; Sepolia default: two-provider root + in-process MPT proof
         |
         v
  chain .......... smart-account batch: assertPost reverts it if the outcome is not the approved one
@@ -170,7 +171,7 @@ of degrading to a permissive view, so no code path hands a halted request to a m
 
 `IntentIR` is the model's return type, and every slot is a reference with a validated shape: `$addr_1`, `$contact_2`,
 `$ens_1`, `$amt_1`, `$doc_1.PAYEE`, `$doc_1.LINE_3.AMOUNT_DUE` (`i2.ts:26-32`). `z.strictObject` means an unknown key is
-a parse error — there is no field a model can stuff an arbitrary address into.
+a parse error — no field exists into which a model could insert an arbitrary address.
 
 **A few slots are short strings, and each is checked by code.** An amount may be given as `{ kind: 'literal' }`, but
 only in **number words, never digits** (`i2.ts` `AmountSlot`, `WORD_LITERAL_RE`). The resolver does not take that at
@@ -208,8 +209,8 @@ pasted slot. A contact imported from an external source is therefore allowed to 
 label of their inputs (`joinLabels`, `LABEL_RANK` at `primitives.ts:97-98`), so provenance cannot be laundered by
 computing on it.
 
-We gave it its own verdict level, `REQUIRE_EXPLICIT_TAINT_CONFIRM` (`rules.ts:6`), rather than folding it into
-"confirm". It renders as a different screen (`packages/orchestrator/src/pipeline.ts:309`,
+Taint has its own verdict level, `REQUIRE_EXPLICIT_TAINT_CONFIRM` (`rules.ts:6`), rather than folding it into
+"confirm". It renders as a different screen (`packages/orchestrator/src/pipeline.ts:406`,
 `confirmation: 'TAINT_EXPLICIT'`) because "this address came from a web page" is different information from "this
 transfer is large", and one confirmation screen cannot say both.
 
@@ -228,7 +229,7 @@ and compares precedence against what the user was shown; if policy has become st
 `POLICY_CHANGED` (`pipeline.ts` `confirm`) and never reaches the signer.
 
 The comparison is concrete rather than rhetorical. The five verdicts form a total order — `ALLOW_AUTO` <
-`REQUIRE_CONFIRM` < `REQUIRE_EXPLICIT_TAINT_CONFIRM` < `HALT_CLARIFY` < `BLOCK_VIOLATION` — and `precedence()` is just
+`REQUIRE_CONFIRM` < `REQUIRE_EXPLICIT_TAINT_CONFIRM` < `HALT_CLARIFY` < `BLOCK_VIOLATION` — and `precedence()` is
 that array's index (`rules.ts:6-9`), so "stricter now" is an integer comparison against the verdict the user actually saw.
 
 Most agent-wallet designs check once, at proposal. Checking again at the point of signature is the difference between
@@ -297,7 +298,7 @@ decoder refuses any enforcer it does not know. The hooks are exercised by one `f
 
 **The novelty is the composition:** balance deltas, allowance pinning and 7702 code hashing are each known primitives.
 Binding all of them to *one* spec whose hash is inside the approval digest (§4; the contract itself is given the spec,
-not the digest), *one* transient-storage snapshot keyed to that spec, and *one* atomic batch is ours.
+not the digest), *one* transient-storage snapshot keyed to that spec, and *one* atomic batch is original here.
 
 ---
 
@@ -306,7 +307,7 @@ not the digest), *one* transient-storage snapshot keyed to that spec, and *one* 
 **`packages/verifier/src/verifier.ts`** (`verifyK1Calldata`, `decodeWithCastSubprocessDetailed`, `decodeWithEthers`,
 `verifyK1TypedDataDigest`), **`packages/interfaces/src/i5.ts:103`**.
 
-`verifyK1Calldata` does not trust the calldata the builder just produced. It decodes the bytes twice: viem in-process,
+`verifyK1Calldata` does not trust the calldata the builder has produced. It decodes the bytes twice: viem in-process,
 and a second decoder that is Foundry's `cast calldata-decode` in a subprocess — a Rust implementation from a different
 codebase, reading the same bytes. The two decodes must equal each other **and** the resolved intent, and the 4-byte
 selector must be the one the action needs: `approve(alice, 50)` cannot pass as `transfer(alice, 50)` even though both
@@ -348,7 +349,7 @@ transparency groups), `pdf:covered` (an opaque fill or image drawn **later** ove
 `pdf:color-matches-background`, `pdf:off-page`, `pdf:clipped`. Annotations, form fields, the Info dictionary and XMP
 metadata become hidden blocks too. HTML is the same argument in CSS: `display:none`, `visibility:hidden`, `font-size:0`,
 transparent text, off-screen positioning (`html.ts` `styleReasons`, `colourReason`), evaluated by JSDOM with **scripts never executed and
-sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding. jsdom's cascade
+sub-resources never loaded** (`html.ts:2,230`) — the parse cannot fetch the address it is hiding. jsdom's cascade
 ignores presentational attributes and has no layout, so those are modelled by hand: `<font color>`, `<body text>`,
 `bgcolor` and SVG `fill` are read with CSS still taking precedence (`presented`), the element's and its ancestors'
 transforms, `scale` and `zoom` are multiplied (`css:scaled-down` under 4 px, `transformScale`), `filter: invert()`
@@ -357,8 +358,8 @@ options a closed drop-down does not show are all hidden. Each of these was read 
 ([`test/BUGS.md`](test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
 
 Hidden text is not deleted — it is quarantined as a block with its `hidden_reasons`, so the reader never sees it as a
-candidate and the user can be told what was hidden and how. That is the WYSIWYR property ("what you see is what you
-review"), and it is decided per text run, not per document.
+candidate and the user can be told what was hidden and how. That is the WYSIWYR property ("what you see is what the
+reader read"), and it is decided per text run, not per document.
 
 The parsers run in a forked Node child (Node 24 or later) with `--permission`, `--allow-fs-read=<repo>`,
 `--disallow-code-generation-from-strings`, a memory cap and a per-document timeout (`sandbox.ts:47-50,72`). docnorm's
@@ -383,7 +384,7 @@ prefixes by design (Permit2 `0x000000000022…`, Seaport `0x000000000000…`); w
 like Permit2. The rule's own comment records the resulting chance false-flag rate as 3.9e-7 per known address.
 
 One implementation, `@acl/lookalike`, is called by both the document reader (`isLookalike`, flag `LOOKALIKE_OF_KNOWN`)
-and the resolver's check behind R15 (`findLookalike`), so the two views of "this address resembles one you know" cannot
+and the resolver's check behind R15 (`findLookalike`), so the two views of "this address resembles a known one" cannot
 drift apart. R15's message gives the only way forward: save the address through the address book, never by clicking
 it. The chat also names the resembled contact: the resolver builds a fixed sentence (`lookalikeMessage`, in
 `lookalike_details`; for R17 `domainLookalikeMessage`), and the server shows it under the refusal when R15 or R17
@@ -423,8 +424,10 @@ address would survive in every decoy beside the padded one. A cohort that change
 the intersection attack's best case; a sticky one trades that away deliberately, and the linkability experiment below
 states the price.
 
-**A read need not be taken on faith.** Account proofs are a setting, off by default (`accountProofs`,
-`packages/egress/src/types.ts`); without it a Tier-2 read is cross-checked between two providers of the same role, not
+**A read need not be taken on faith.** Account proofs are on by default on Sepolia since PR #212: the package default
+(`accountProofs` in `packages/egress/src/types.ts`) is `false`, and the app turns it on at start (`accountProofsOnBoot`
+in `packages/ui/src/server.ts`) unless the user's own node replaces the public providers, `STRICT_HELIOS=1` is set, or
+`ACL_ACCOUNT_PROOFS=0`. Without proofs a Tier-2 read is cross-checked between two providers of the same role, not
 proved. On the Tier-2 path with account proofs enabled and a cross-check provider configured, a balance, nonce or account proof is answered only from a state root two independent providers agree on:
 the gateway asks both for the header, by block number, which names no account — so the second provider does not learn
 whose balance is read — and proceeds only when number, hash and root are identical
@@ -434,12 +437,12 @@ built-ins only, no RPC library and no third-party verifier in the trust path. Fi
 and storageHash (`rpcBackendManager.ts` `provenAccountRead`). A valid proof presented beside a different balance is still a lie,
 and both cases fail closed as `MPT_VERIFICATION_FAILED`.
 
-**What is genuinely ours here is the honesty of the measurement.** `experiments/linkability/` publishes the conditions
+**What is original here is the honesty of the measurement.** `experiments/linkability/` publishes the conditions
 where this design *fails*: sticky cohorts stop attribution but let a read node link every session of one account, and
 read+verify collusion defeats padding because `eth_estimateGas` carries the real `from`. A privacy claim shipped with
 its own defeat conditions is a different artifact from a privacy claim.
 
-Proof: `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294` (tampered proof, proof/answer mismatch, providers
+Proof: `packages/egress/test/mpt-tier2-hybrid.test.ts:316,326,344` (tampered proof, proof/answer mismatch, providers
 disagreeing on the state root — all fail closed); `merkleVerifier.test.ts` (18); `decoy-hardening.test.ts:126`.
 
 ---
@@ -479,10 +482,10 @@ refusal, the sweep's owner), `signer.test.ts`, `fee-cap.test.ts`.
 
 ## 11. Normalise without corrupting, and catch the secret split across turns
 
-**`packages/sanitizer/src/unicode.ts:1-8,40-41`**, **`sanitize.ts:128-133`**, **`secrets/bip39.ts`** (`detectBip39`).
+**`packages/sanitizer/src/unicode.ts:1-8,40-41`**, **`sanitize.ts:224-248`**, **`secrets/bip39.ts`** (`detectBip39`).
 
 A sanitizer has to normalise before it matches, or one zero-width character inside a seed word (`aban\u200Bdon`) hides
-the whole phrase. Ours normalises with NFC and deliberately **not** NFKC on the working text: NFKC rewrites values
+the whole phrase. The sanitiser normalises with NFC and deliberately **not** NFKC on the working text: NFKC rewrites values
 before any amount parser sees them ("10²" → "102", "½" → "1⁄2"). Those characters are flagged instead
 (`NON_ASCII_DIGIT`, `SUPERSCRIPT_OR_FRACTION`, `LOOKALIKE_PUNCTUATION`, `MIXED_SCRIPT`), so a fullwidth digit becomes a
 question rather than a silent factor-of-ten change. Unicode tag characters (U+E0000–E007F, invisible copies of ASCII),
@@ -492,10 +495,10 @@ only for detection views — secret words and canaries — never for a value tha
 
 The cross-turn part is what single-turn DLP cannot do: one `Sanitizer` per conversation keeps a carry of trailing BIP-39
 list words and of a partial hex run, so "abandon abandon" in one message plus ten words in the next is a phrase, not two
-harmless messages (`sanitize.ts:128-133`). The carry survives a bounded number of turns of chatter (`carryIdleTurns`, 3),
+harmless messages (`sanitize.ts:224-248`). The carry survives a bounded number of turns of chatter (`carryIdleTurns`, 3),
 because a seed can be dribbled with small talk between pieces (`bip39.ts` `detectBip39`); a window that includes carried
-words is marked `crossTurn` and raises `CROSS_TURN_SECRET` (`sanitize.ts:248`). On a hit the request ends at
-`BLOCKED_SECRET` (`packages/orchestrator/src/machine.ts:65-66`) and the audit event carries only the kind and the count (`:138`) — the detector
+words is marked `crossTurn` and raises `CROSS_TURN_SECRET` (`sanitize.ts:261`). On a hit the request ends at
+`BLOCKED_SECRET` (`packages/orchestrator/src/machine.ts:66-67`) and the audit event carries only the kind and the count (`:145`) — the detector
 cannot become the leak.
 
 Proof: `unicode.test.ts` (11), `secrets.test.ts`, `seed-fragment.test.ts`, `seed-join-chatter.test.ts`,
@@ -505,13 +508,15 @@ Proof: `unicode.test.ts` (11), `secrets.test.ts`, `seed-fragment.test.ts`, `seed
 
 ## 12. Ambiguity becomes a question, never a guess
 
+**`packages/wallet-access-layer/src/resolver.ts`** (`amountSum`, `amountSumChoice`),
 **`packages/wallet-access-layer/src/accessLayer.ts:842-857`**, **`packages/ui/src/transfer-queue.ts:1-33`**
 (`splitTransfers`).
 
-"Send 0.001 ETH and 0.0001 ETH to Alice" has two defensible readings and no correct default. The resolver refuses both
-silent choices — first amount, sum — and halts with a pending clarification whose buttons are built from the user's own
-handles: `0.0011 ETH (Sum of all amounts)`, `0.001 ETH (Option 1)`, `0.0001 ETH (Option 2)`
-(`accessLayer.ts:842-857`; `autocorrect-clarifications.test.ts`). The same machinery offers the saved contact,
+"Send 0.1 and 0.2 ETH to Alice" has two defensible readings and no correct default. The resolver refuses both
+silent choices — one transfer of the sum, or one transfer per amount — and halts with a pending clarification whose
+buttons are built by code from the user's own handles: `One transfer of 0.3 ETH` and `Two transfers: 0.1 ETH and 0.2 ETH`
+(`resolver.ts` `amountSumChoice`; `autocorrect-clarifications.test.ts`). A subtraction ("0.5 - 0.2 ETH") offers only the
+difference, as one transfer, and amounts in different tokens are always separate transfers. The same machinery offers the saved contact,
 the token spelling and the missing `0x` prefix as one-click answers, and only an answer changes the value — code never
 "corrects" it on the user's behalf.
 
@@ -524,7 +529,7 @@ own — its own model call, resolver, policy verdict, confirmation screen and K6
 previous was sent and verified; a rejection, a failure or a new message stops the rest. The narrow grammar is the safety
 property: splitting cannot turn prose into a payment.
 
-Proof: `autocorrect-clarifications.test.ts` (14), `packages/ui/test/transfer-queue.test.ts` (30).
+Proof: `autocorrect-clarifications.test.ts` (27), `packages/ui/test/transfer-queue.test.ts` (30).
 
 ---
 
@@ -543,9 +548,9 @@ exactly like the vault key — DPAPI for the current Windows user, an owner-only
 and the audit module itself is pure, with storage kept separate.
 
 Neither hash chains nor re-anchoring a chain after pruning are new. What this code adds is that both are wired into the
-encrypted log the app writes on every request: a log you must prune to keep is still evidence after pruning.
+encrypted log the app writes on every request: a log that must be pruned to be kept remains evidence after pruning.
 
-Proof: `packages/orchestrator/test/audit.test.ts` (29, including "the CLI verifies a good database and fails a tampered
+Proof: `packages/orchestrator/test/audit.test.ts` (30, including "the CLI verifies a good database and fails a tampered
 one").
 
 ---
@@ -567,7 +572,7 @@ choices inside them:
   boundary by brute force.
 - No tool signs, submits, or forwards an untrusted address into a transaction.
 
-The fee ceiling, `DEFAULT_MAX_FEE_CAP_WEI = 500n * 10n ** 9n` (`pipeline.ts:58`), is bound into the render model and
+The fee ceiling, `DEFAULT_MAX_FEE_CAP_WEI = 500n * 10n ** 9n` (`pipeline.ts:61`), is bound into the render model and
 K6 — and therefore into the approval digest — so a provider-supplied `maxFeePerGas` spike is a rejected request, not an
 expensive signature.
 
@@ -590,41 +595,41 @@ against the papers' own pages on 2026-11-28.
 | Untrusted text marked as data inside the reader's prompt | K. Hines, G. Lopez, M. Hall, F. Zarfati, Y. Zunger, E. Kiciman, ["Defending Against Indirect Prompt Injection Attacks With Spotlighting"](https://arxiv.org/abs/2403.14720), arXiv:2403.14720, 2024 (delimiting, datamarking, encoding) | ±160-character datamarked windows around each candidate (`reader.ts` `buildSpotlightingWindow`); used as one layer, not relied on: the reader's answer cannot select a value |
 | Hidden instructions in documents and web pages as an attack (§7) | K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, M. Fritz, ["Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection"](https://arxiv.org/abs/2302.12173), AISec 2023, arXiv:2302.12173 | Text is judged by how it renders (PDF operator replay, CSS and presentational attributes), and hidden text is kept with its reasons and is never selectable |
 | Look-alike addresses planted in the history (§8) | T. Tsuchiya, J.-D. Dong, K. Soska, N. Christin, ["Blockchain Address Poisoning"](https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya), USENIX Security 2025, arXiv:2501.16681: look-alikes that match the first and last characters of an address the victim uses | Shared ends counted in any split with leading zeros capped at 3, checked against contacts, past payees, allowlisted spenders and registry tokens (R15) |
-| Measuring attack success with and without each defence (§16) | E. Debenedetti, J. Zhang, M. Balunović, L. Beurer-Kellner, M. Fischer, F. Tramèr, ["AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents"](https://arxiv.org/abs/2406.13352), NeurIPS 2024 Datasets and Benchmarks, arXiv:2406.13352 | Not AgentDojo itself: our own cases and harness, a judge that decodes the signed bytes, a worst-case model, and the bounded exhaustive sweep of every planner output |
+| Measuring attack success with and without each defence (§16) | E. Debenedetti, J. Zhang, M. Balunović, L. Beurer-Kellner, M. Fischer, F. Tramèr, ["AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents"](https://arxiv.org/abs/2406.13352), NeurIPS 2024 Datasets and Benchmarks, arXiv:2406.13352 | Not AgentDojo itself: the project's own cases and harness, a judge that decodes the signed bytes, a worst-case model, and the bounded exhaustive sweep of every planner output |
 
 Wallet standards and tools used as they are (ERC-7710/7715, the Delegation Framework, EIP-1153, EIP-7702, viem,
 Foundry, pdf.js, jsdom, llama.cpp) are listed in §15 and in the README's component table.
 
-## 15. What is ours, and what is assembled
+## 15. What is original, and what is assembled
 
-| Component | Our contribution |
+| Component | Contribution of this project |
 |---|---|
-| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **Our adaptation** of the Dual LLM pattern and CaMeL ([Prior art](#prior-art-this-builds-on)) to a wallet: typed, schema-enforced slots, and the model cannot hold a value, including the ones the user typed. |
+| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **An adaptation** of the Dual LLM pattern and CaMeL ([Prior art](#prior-art-this-builds-on)) to a wallet: typed, schema-enforced slots, and the model cannot hold a value, including the ones the user typed. |
 | Number-word amounts that must corroborate the user's own text (`resolver.ts` `corroborateLiteralWords`) | **New.** A literal amount is re-derived from the user's words and re-stamped `USER`; the other model strings (symbol, chain, expiry, period) are checked against registries or the user's text. |
-| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **Adapted** from CaMeL's capabilities and information-flow labels (FIDES). Ours: the closed set of wallet origins, the dedicated `REQUIRE_EXPLICIT_TAINT_CONFIRM` verdict and its own confirm screen. |
+| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **Adapted** from CaMeL's capabilities and information-flow labels (FIDES). Original here: the closed set of wallet origins, the dedicated `REQUIRE_EXPLICIT_TAINT_CONFIRM` verdict and its own confirm screen. |
 | Three policy passes, one at the confirmation boundary (`pipeline.ts` `prepareAndVerify`, `verify`, `confirm`) | **Standard practice** (re-check before acting). Specific here: the confirm-time pass uses the current settings and preferences and denies `POLICY_CHANGED` when the verdict is stricter than the screen the user saw. |
 | Digest over call list + assertion spec + render model (`digest.ts:64`) | **New composition.** Each element is ordinary; binding all three is not. |
-| `OutcomeAssertions`: EIP-1153 pre/post, atomicity clause, fail-closed task kinds | **New contract.** Reuses known checks; the atomicity clause and spec-keyed slots are ours. Used only for smart-account batches; its `ICaveatEnforcer` hooks are not used by any grant (§5). |
-| K1: two decoders over the exact payload, selector bound to the action, `k1_decoder` labelled | **New as a gate.** N-version decoding is an old principle; making it decide whether *this* resolved transfer may be signed, and naming the decoder that ran, is ours. |
+| `OutcomeAssertions`: EIP-1153 pre/post, atomicity clause, fail-closed task kinds | **New contract.** Reuses known checks; the atomicity clause and spec-keyed slots are original here. Used only for smart-account batches; its `ICaveatEnforcer` hooks are not used by any grant (§5). |
+| K1: two decoders over the exact payload, selector bound to the action, `k1_decoder` labelled | **New as a gate.** N-version decoding is an old principle; making it decide whether *this* resolved transfer may be signed, and naming the decoder that ran, is original here. |
 | EIP-712 digest computed twice, disagreement throws (`verifier.ts` `verifyK1TypedDataDigest`) | **New here.** Known technique, wired into the approval path instead of a unit test. |
-| PDF operator replay with render state; CSS equivalents; quarantined with reasons (`docnorm`) | **New.** The per-run judgement (covered, alpha, clip, colour, CTM) is ours; `getTextContent` is what everyone else does. |
-| Look-alike rule: shared ends ≥ 6 in any split, leading zeros capped at 3 (`lookalike`) | **New rule.** Both the sum-of-ends and the zero cap are ours (D-022). |
-| Agreed state root across two providers + in-process trie proof verify (off by default, §9) | **New composition.** MPT proofs and light clients are prior art; agreeing the root and then checking the answer against its own proof is ours. |
-| Sticky k=8 decoy cohort, auditable ledger, published failure modes | **New artifact.** Tor, role-split RPC and decoy padding are prior art; the auditable ledger and measured defeat conditions are ours. |
+| PDF operator replay with render state; CSS equivalents; quarantined with reasons (`docnorm`) | **New.** The per-run judgement (covered, alpha, clip, colour, CTM) is original here; `getTextContent` is what everyone else does. |
+| Look-alike rule: shared ends ≥ 6 in any split, leading zeros capped at 3 (`lookalike`) | **New rule.** Both the sum-of-ends and the zero cap are original here (D-022). |
+| Agreed state root across two providers + in-process trie proof verify (on by default on Sepolia, §9) | **New composition.** MPT proofs and light clients are prior art; agreeing the root and then checking the answer against its own proof is original here. |
+| Sticky k=8 decoy cohort, auditable ledger, published failure modes | **New artifact.** Tor, role-split RPC and decoy padding are prior art; the auditable ledger and measured defeat conditions are original here. |
 | `[S]`: key in another process, one accepted redemption shape, 7702 refusal, bytes re-checked | **Standard practice** (key isolation in a separate process, DPAPI). Specific here: `[S]` signs exactly one shape (`redeemDelegations` to the DelegationManager) and recomputes the approval digest itself; it trusts the parent's policy snapshot (§10). |
 | NFC-only normalisation + flags instead of NFKC; cross-turn secret carry | **New.** Refusing the usual NFKC advice is a deliberate inversion, and the carry is what single-turn DLP lacks. |
 | Clarification chips over the user's own handles; sequential queue for plain EOAs | **New.** Both replace a guess with a question the user can answer in one click. |
 | Audit chain re-anchored on prune (`audit-store.ts` `prune`) | **Standard practice** (a checkpoint anchor). Specific here: the app prunes its encrypted audit log at start (rows older than `ACL_AUDIT_RETENTION_DAYS`, 30 by default) and the remaining rows still verify (§13). |
 | Four-tool MCP surface; provenance argument ignored; fee cap in the digest; untrusted text withheld | **New scoping.** Deliberately small capability set. |
-| llama.cpp / Ollama + Qwen3 weights, MetaMask, Helios, Tor, Foundry `cast` | **Not ours.** Existing components, used as-is. |
-| ERC-7710 / ERC-7715, Delegation Framework v1.3.0, EIP-1153, EIP-7702, MPT/RLP | **Not ours.** We compose and enforce them; we did not invent them. |
-| zk unlinkable payments, stealth addresses, privacy pool | **Explicitly out of scope.** Our privacy focus is transport and RPC egress metadata control (Tor, sticky decoy cohorts, proved reads), not cryptographic payment unlinkability on-chain. |
+| llama.cpp / Ollama + Qwen3 weights, MetaMask, Helios, Tor, Foundry `cast` | **Not original.** Existing components, used as they are. |
+| ERC-7710 / ERC-7715, Delegation Framework v1.3.0, EIP-1153, EIP-7702, MPT/RLP | **Not original.** The project composes and enforces them; it did not invent them. |
+| zk unlinkable payments, stealth addresses, privacy pool | **Explicitly out of scope.** The privacy focus is transport and RPC egress metadata control (Tor, sticky decoy cohorts, proved reads), not cryptographic payment unlinkability on-chain. |
 
 ---
 
-## What we deliberately refused to do
+## Defaults deliberately refused
 
-A novelty list is usually read as things added. Half of what is distinctive here is the defaults we declined, each of
+A novelty list is usually read as things added. Half of what is distinctive here is the defaults the design declined, each of
 which is the obvious choice for an agent wallet. The refusal lives in the code, not in the prose.
 
 | Refused default | What the code does instead | Where |
@@ -637,12 +642,12 @@ which is the obvious choice for an agent wallet. The refusal lives in the code, 
 | Treat provenance as telemetry | provenance *is* the verdict, with its own screen | `policy.ts` `tainted`, `r3` |
 | Let a model or a learned scorer decide policy | 18 pure rules, fixed strings, no I/O | `policy.ts`, `invariants.ts` |
 | Check policy once, at proposal | check after building, and again at confirm | `pipeline.ts` `prepareAndVerify`, `verify`, `confirm` |
-| Believe the provider's balance (opt-in: account proofs) | accept it only against a root two providers agree on, proof verified in-process | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` |
+| Believe the provider's balance (account proofs, on by default on Sepolia) | accept it only against a root two providers agree on, proof verified in-process | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` |
 | Keep the session key in the app heap | fork a signer that accepts one shape of transaction | `signerWorker.ts`, `session-worker-core.ts` |
 | Sign whatever the parent asks for | recompute the approval digest inside the child | `session-worker-core.ts` `checkRedemption` |
-| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `packages/orchestrator/src/machine.ts:65-66` |
+| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `packages/orchestrator/src/machine.ts:66-67` |
 | Correct the user's typo for them | offer a chip; only an answer changes the value | `accessLayer.ts:842-857` |
-| Pick a reading when an amount is ambiguous | halt, and offer the sum and each option | `accessLayer.ts:842-857` |
+| Pick a reading when an amount is ambiguous | halt, and offer one combined transfer or one transfer per amount | `resolver.ts` `amountSumChoice` |
 | Prune the log and lose tamper-evidence | re-anchor the chain on the last removed hash | `audit-store.ts` `prune` |
 | Give the agent a general wallet tool | four verbs, one of them `explain_tx` with zero authority | `gateway.ts:279-299,699` |
 | Reach mainnet | 31337 and 11155111 only, refused by R2 | `policy.ts` `r2` |
@@ -666,8 +671,8 @@ attacker's value:
   **2**, document normalisation **0**.
 
 Two readings matter for the novelty claim. First, with an adversarial model the design still holds, so the safety is in
-our layers rather than in model quality. Second, the largest single contribution is **grounding** (+10) — exactly §1.
-The model not being able to name a value is worth more than any single rule we wrote.
+the layers rather than in model quality. Second, the largest single contribution is **grounding** (+10) — exactly §1.
+The model not being able to name a value is worth more than any single policy rule.
 
 ```bash
 node packages/ablation/scripts/ablation.ts          # ~10 s, writes results/ablation.md
@@ -739,7 +744,7 @@ none on `main`.
 ## Assumptions, and where this stops
 
 A claim is only as strong as the boundary drawn around it. These are the assumptions the code actually makes, and the
-places a reviewer should push.
+places a reviewer should examine.
 
 1. **The trust boundary is the OS user account.** Keys are DPAPI-sealed per user or `0600`; the proposal sink refuses
    non-loopback hosts and non-`http` URLs (`http-sink.ts` `assertLoopbackHttpUrl`); the request-id header is honoured only from a caller
@@ -747,24 +752,24 @@ places a reviewer should push.
    that user — is outside every layer here: the signer process raises the cost of a memory grab, not of an administrator.
 2. **Two chains, deliberately.** `31337` and `11155111`; R2 refuses anything else (`policy.ts` `ALLOWED_CHAINS`, `r2`) and `[S]` will not
    sign for another chain. Mainnet readiness is not claimed.
-3. **Proved reads are conditional, and off by default.** The two-provider root and the in-process MPT check apply on
-   the Tier-2 path with account proofs enabled (`accountProofs`, default `false`, or `ACL_ACCOUNT_PROOFS=1` at boot) and a cross-check provider configured
+3. **Proved reads are conditional.** The two-provider root and the in-process MPT check apply on
+   the Tier-2 path with account proofs enabled (on by default on Sepolia through `accountProofsOnBoot` in `packages/ui/src/server.ts`, turned off by `ACL_ACCOUNT_PROOFS=0`; the package default `accountProofs` is `false`) and a cross-check provider configured
    (`rpcBackendManager.ts` `accountProofsActive`), covering balance, nonce and contract code (`codeHash` in `provenAccountRead`); elsewhere a read is blinded and padded but not proved. §9 describes the proved path,
    not every read.
-4. **The pre-broadcast approval gate covers gateway traffic only.** `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`) wired into `rawTxValidator` (`packages/egress/src/index.ts`, with `recoverTransactionAddress`) checks signed `eth_sendRawTransaction` broadcasts against approved calls, recovered sender, fee cap and redemption/batch rules before forwarding; a wallet configured to use an external RPC instead of the gateway bypasses it (`SUBMISSION_EVIDENCE.md`).
-4. **The sandbox is the Node permission model.** `--permission`, a read allow-list, no code generation from strings, a
+4. **The pre-broadcast approval gate covers gateway traffic only.** `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`) wired into `rawTxValidator` (`packages/egress/src/index.ts`, with `recoverTransactionAddress`) checks signed `eth_sendRawTransaction` broadcasts against approved calls, recovered sender, fee cap and redemption/batch rules before forwarding; a wallet configured to use an external RPC instead of the gateway bypasses it ([`docs/SUBMISSION_EVIDENCE.md`](docs/SUBMISSION_EVIDENCE.md)).
+5. **The sandbox is the Node permission model.** `--permission`, a read allow-list, no code generation from strings, a
    memory cap and a timeout (`sandbox.ts` `runChild`) contain a malicious parser. That is not a VM, not seccomp, and not a
    defence against a kernel bug.
-5. **The model is assumed hostile, but it still chooses.** The ablation holds when the model always picks the attacker's
+6. **The model is assumed hostile, but it still chooses.** The ablation holds when the model always picks the attacker's
    value, because the layers decide, not the model. The residual risk is not a wrong *value* — it is a handle the user
    genuinely holds being the wrong one to pay, and the answer to that is the confirmation screen and provenance, not a
    smarter model.
-6. **Published defeats.** Sticky cohorts stop attribution but let a read node link every session of one account, and a
+7. **Published defeats.** Sticky cohorts stop attribution but let a read node link every session of one account, and a
    read-plus-verify collusion defeats padding because `eth_estimateGas` carries the real `from`
    (`experiments/linkability/`). Both are written down in the repository, not left for a reviewer to discover.
-7. **Document rendering covers what the code models.** Optional-content layers that are off by default, and translucent
+8. **Document rendering covers what the code models.** Optional-content layers that are off by default, and translucent
    images counted as opaque, are named as gaps in `pdf.ts:10-12`.
-8. **Three assertion reverts are code-only**, as §17 says: `PreStateAlreadyRecorded`, `CodeHashMutated` and the
+9. **Three assertion reverts are code-only**, as §17 says: `PreStateAlreadyRecorded`, `CodeHashMutated` and the
    `UserDeltaMismatch` bound have no dedicated Solidity test.
 
 ---
@@ -772,7 +777,8 @@ places a reviewer should push.
 ## 17. Each claim, and what proves it
 
 "Test" means a committed test; "checked" means a check run directly. A count in brackets is the number of tests that
-file ran in this working copy (all passing, re-verified 2026-11-27).
+file ran in the latest full run (`tests/results.json`, commit `9105e61d`, 2026-12-02), all passing. Rows marked "needs
+Foundry" were skipped in that run, which had no Foundry installed.
 
 | Claim | Code | Proof |
 |---|---|---|
@@ -780,36 +786,36 @@ file ran in this working copy (all passing, re-verified 2026-11-27).
 | A blocked intake never reaches the model | `i1.ts:284` | `schemas.test.ts:87` (`toThrow(/must not be sent/)`) |
 | Digits are rejected in a literal amount | `i2.ts:63-64` | `packages/wallet-access-layer/test/accessLayer.test.ts:44` ("validates I1..I5 schemas …") |
 | A word amount must appear in the user's text | `resolver.ts` `corroborateLiteralWords` | `accessLayer.test.ts:698`, `:2210` |
-| `AGENT_PROPOSED` forces the taint verdict | `policy.ts` `tainted`, `r3` | `packages/policy/test/policy.test.ts:221`; `packages/mcp-gateway/test/security.test.ts:298` (Test 10) |
+| `AGENT_PROPOSED` forces the taint verdict | `policy.ts` `tainted`, `r3` | `packages/policy/test/policy.test.ts:229`; `packages/mcp-gateway/test/security.test.ts:298` (Test 10) |
 | An agent cannot forge provenance | `gateway.ts:299` | `security.test.ts:242` (`client_provenance: 'USER'` forced to `AGENT_PROPOSED`) |
 | Policy re-runs at confirm and denies when stricter | `pipeline.ts` `confirm` | Checked directly: rig run showed `AWAITING_CONFIRM`/`REQUIRE_CONFIRM` → after lowering the limit, `DENIED`/`HALT_CLARIFY`, **0 signer calls** |
 | Changed limits are honoured on resume | `pipeline.ts` resume path | `packages/orchestrator/test/gap-closures.test.ts:150` |
-| Digest covers calldata, amount, chain, gas cap, render model | `digest.ts:64` | `packages/interfaces/test/h1-i5-digest.test.ts`; `gap-closures.test.ts:234` (each mutation throws) |
+| Digest covers calldata, amount, chain, gas cap, render model | `digest.ts:64` | `packages/interfaces/test/h1-i5-digest.test.ts`; `gap-closures.test.ts:268` (each mutation throws) |
 | Transfer postconditions (recipient delta, allowance, non-atomic, self-transfer, unknown task, fee-on-transfer, caveat hooks) | `OutcomeAssertions.sol` | `forge test` (root `foundry.toml`): the 12 tests in `packages/assertions/test/OutcomeAssertions.t.sol`; the run also has 7 gas tests (`OutcomeAssertionsGas.t.sol`) |
 | The pipeline really uses it on chain (smart account) | `pipeline.ts` + builder | `packages/orchestrator/test/anvil-backstop.test.ts` — a smart account sends `[assertPre, transfer, assertPost]` as one transaction and K6 accepts it; the chain reverts a batch whose transfer differs from its assertions (needs Foundry) |
-| A plain transfer is mined and checked by K6 | `pipeline.ts` | `packages/orchestrator/test/golden.test.ts:448` — "T1 on a real Anvil" (`Alice +0.05 exactly, K6 passes`; stub assertions, no on-chain assertion; needs Foundry) |
+| A plain transfer is mined and checked by K6 | `pipeline.ts` | `packages/orchestrator/test/golden.test.ts:527` — "T1 on a real Anvil" (`Alice +0.05 exactly, K6 passes`; stub assertions, no on-chain assertion; needs Foundry) |
 | A session key is bounded on chain by the delegation's period, token and expiry caveats | `packages/builder/src/permission.ts` (stock Delegation Framework enforcers) | `session-permissions-anvil.test.ts` — "grant, use, revoke" on Anvil (needs Foundry) |
 | `OutcomeAssertions` as a caveat enforcer for a session key | `OutcomeAssertions.sol` hooks | **Not used by the app**: one `forge` test of the hooks; no grant names the contract |
 | Second decoder equals viem, and the selector must match the action | `verifier.ts` `verifyK1Calldata` | `packages/verifier/test/k1.test.ts:10,17,33` |
 | A missing binary is labelled; a lying second decoder fails the check | `verifier.ts:99` | `k1.test.ts:41,54` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts` `verifyK1TypedDataDigest` | `packages/harness/test/blockchain-harness.test.ts:216` |
 | PDF text judged by render state (invisible, hidden, covered, alpha, clip) | `pdf.ts:173-197,320-325` | `packages/docnorm/test/docnorm.test.ts` |
-| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (33 tricks, 30 honest controls, 2 sandbox time checks); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
+| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (33 tricks, 30 honest controls, 2 sandbox time checks, 2 unit tests of `transformScale` and `clipPathHides`); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
-| A Tier-2 read (balance, nonce, `eth_getCode` `codeHash`) is verified against a state root two providers agreed on (account proofs on, or `ACL_ACCOUNT_PROOFS=1`) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
-| Signed raw broadcasts through the gateway must match an approved TX/batch/sweep/redemption, recovered sender and `max_fee_cap_wei` | `packages/ui/src/broadcast-gate.ts`, `packages/egress/src/index.ts` `rawTxValidator` | `packages/ui/test/broadcast-gate.test.ts` (11) |
+| A Tier-2 read (balance, nonce, `eth_getCode` `codeHash`) is verified against a state root two providers agreed on (account proofs on, the Sepolia default) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:316,326,344`; `merkleVerifier.test.ts` (18) |
+| Signed raw broadcasts through the gateway must match an approved TX/batch/sweep/redemption, recovered sender and `max_fee_cap_wei` | `packages/ui/src/broadcast-gate.ts`, `packages/egress/src/index.ts` `rawTxValidator` | `packages/ui/test/broadcast-gate.test.ts` (16) |
 | Ledger shows what left the machine, without parameters | `egress-ledger.ts` `egressAuditData` | `packages/ui/test/egress-ledger.test.ts` |
 | The request-id header is never forwarded upstream | `requestScope.ts:22` | `egress-ledger.test.ts:170-178` |
 | Same 8 decoys on every read | `decoyPadder.ts:264` | `packages/egress/test/decoy-hardening.test.ts:126` |
 | Session key signs only one shape, on two chains, under `ALLOW_AUTO` | `session-worker-core.ts` `SESSION_CHAINS`, `checkRedemption` | `packages/signer/test/session-worker.test.ts` |
 | Signed bytes with a 7702 authorization list are refused | `session-key.ts:79` | `packages/signer/test/signer.test.ts` |
-| Fee cap 500 gwei is bound in | `pipeline.ts:58` | `packages/signer/test/fee-cap.test.ts` |
+| Fee cap 500 gwei is bound in | `pipeline.ts:61` | `packages/signer/test/fee-cap.test.ts` |
 | NFC only; values like `10²` are flagged, not silently rewritten | `unicode.ts:1-8,40-41` | `packages/sanitizer/test/unicode.test.ts` (11) |
 | A mnemonic split across turns is still blocked | `bip39.ts` `detectBip39` | `seed-fragment.test.ts`, `seed-join-chatter.test.ts`, `seed-base64-pieces.test.ts` |
-| Ambiguous amounts become sum/option chips, not a guess | `accessLayer.ts:842-857` | `autocorrect-clarifications.test.ts:194-198` |
+| Ambiguous amounts become a one-total / one-each choice, not a guess | `resolver.ts` `amountSumChoice` | `autocorrect-clarifications.test.ts:212-234` |
 | A plain EOA's multi-payment list runs as a verified queue | `transfer-queue.ts` `splitTransfers` | `packages/ui/test/transfer-queue.test.ts` (30) |
-| A pruned audit log still verifies; tampering fails | `audit-store.ts` `prune` | `packages/orchestrator/test/audit.test.ts` (29) |
+| A pruned audit log still verifies; tampering fails | `audit-store.ts` `prune` | `packages/orchestrator/test/audit.test.ts` (30) |
 | Four tools, provenance ignored, explainer has zero authority | `gateway.ts:279,292,699,731` | `security.test.ts` (Tests 1, 2, 8); `explain-and-errors.test.ts:80`; `stdio.test.ts` |
 | Untrusted calldata text is withheld from the agent | `gateway.ts:72-80` | `packages/mcp-gateway/test/explain-and-errors.test.ts:96` |
 | An agent cannot probe the limit by brute force | `gateway.ts:173-174,320` | `packages/mcp-gateway/test/http-sink.test.ts:98` |
@@ -833,12 +839,12 @@ sends its calls atomically, an on-chain assertion reverts the whole batch if the
 are not the approved ones, and refuses to run at all across split transactions (`OutcomeAssertions.sol`); for a plain
 account the mined transaction is compared with the approved one afterwards. The built calldata is decoded a second time by a different
 implementation before that signature is possible (`verifier.ts` `decodeWithCastSubprocessDetailed`), documents are read by what they render
-(`pdf.ts:173-197`), reads can be proved against a two-provider state root when account proofs are switched on
+(`pdf.ts:173-197`), reads are proved against a two-provider state root with account proofs, on by default on Sepolia
 (`rpcBackendManager.ts` `provenAccountRead`), and the session key
 signs in another process that accepts exactly one shape of transaction (`session-worker-core.ts` `checkRedemption`). Around that,
 the egress ledger makes the privacy budget auditable rather than asserted, and the ablation shows the design holds 30/30
 with an adversarial model — with the largest single loss of safety coming from removing the grounding layer.
 
-**If you have to pick three sentences:** handles instead of values; provenance as authorisation; outcome bound to the
-hash and enforced on-chain in the same atomic batch. If there is time for a fourth: two independent decoders stand
+**In three sentences:** handles instead of values; provenance as authorisation; outcome bound to the
+hash and enforced on-chain in the same atomic batch. A fourth: two independent decoders stand
 between the approved transfer and the signature.

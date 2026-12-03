@@ -1,6 +1,6 @@
 # Features: what a user can do, and how each part works
 
-Moved here from the README (2026-11-20 docs audit; the text was the README as of commit `0c22b1e`). On 2026-11-24 the approval lines, the test-coverage table, the policy table and the request-shape notes were re-read against the code and the committed campaign rows; the rest was scanned for dead paths but not re-verified line by line. Design detail
+Moved here from the README (2026-11-20 docs audit; the text was the README as of commit `0c22b1e`). On 2026-11-24 the approval lines, the test-coverage table, the policy table and the request-shape notes were re-read against the code and the committed campaign rows; the rest was scanned for dead paths but not re-verified line by line. On 2026-12-03 the policy table was checked rule by rule against `packages/policy/src/policy.ts` at commit `65afe948`, and the text was reviewed for formal language. Design detail
 per component is in [`architecture.md`](architecture.md) and [`architecture_v3.md`](../architecture_v3.md).
 
 ## Checklist
@@ -13,7 +13,7 @@ works and what does not; "verified" notes say how it was checked.
 - [x] **1. Send ETH or ERC-20 tokens (USDC, WETH, USDT, DAI, LINK, UNI) to a saved contact, `0x` address or ENS
   name.** Contacts and `0x` addresses work end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode
   (K1). On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`) maps `alice.eth`, `bob.eth`, and
-  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name you typed — or a visible `.eth` candidate selected from a document — is resolved on chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called from `understand` in `packages/orchestrator/src/real.ts` and lazily from `runAccessLayer` in `packages/wallet-access-layer/src/accessLayer.ts`, so the read goes through the egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
+  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name the user typed, or a visible `.eth` candidate selected from a document, is resolved on chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called from `understand` in `packages/orchestrator/src/real.ts` and lazily from `runAccessLayer` in `packages/wallet-access-layer/src/accessLayer.ts`, so the read goes through the egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
 - [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
   impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
   ([`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,
@@ -79,7 +79,7 @@ works and what does not; "verified" notes say how it was checked.
   never corrected by code; nothing is built before the answer, and the answer builds what the user would have typed:
   a token symbol one edit off ("5 eht", "10 udsc", "2 wbct"), a misspelled name ("etherium", "tehter", "chainlnk"), both
   tokens when two are equally close ("seth": ETH or WETH) (`TYPO_TOKEN_UNIT`); and a name after "to"/"pay" one edit
-  (two for longer names) from exactly one saved contact, same first letter ("to Alcie": your contact Alice), in typed
+  (two for longer names) from exactly one saved contact, same first letter ("to Alcie": the saved contact Alice), in typed
   text only, keeping that contact's provenance (`TYPO_CONTACT_NAME`). Fiat codes ("5 USD") stay with the FX path, and
   addresses and ENS names are never guessed: a near miss of a known one stays a look-alike (R15). Tests:
   `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`,
@@ -97,7 +97,7 @@ are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT
 #212 and #223 (`bdd18ae`, 2026-12-03). Two runs
 reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
-[`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
+[`test/onchain-campaign/README.md`](../test/onchain-campaign/README.md).
 
 | Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
 |---|---|---|---|---|---|---|
@@ -127,7 +127,7 @@ The 3,110-attack injection campaign is committed and summarised in
   takes the message's one token, never a default. Tests: `ui/test/transfer-queue.test.ts`.
 - [x] **Payment reminders (PR #212).** "Remind me to pay Alice 5 USDC on Friday", the Reminders tab's form, or the
   "Save reminder for …" button on a request that gives a later time ("send 5 USDC to Alice tomorrow", which this app
-  will not send now: DEFERRED) saves a reminder in the vault (`orchestrator/src/reminder-store.ts`; dates and times are
+  does not send now: DEFERRED) saves a reminder in the vault (`orchestrator/src/reminder-store.ts`; dates and times are
   parsed by code, `sanitizer/src/schedule.ts`, and an ambiguous date such as 05/06 asks which one). It never pays by
   itself: when it is due, the sidebar opens the Reminders tab, and **Pay now** runs the whole pipeline with
   `skip_auto_redeem`, so even under a session permission it stops at the confirmation screen
@@ -141,9 +141,14 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Queries, settings and what is out of scope
 
-- [ ] **Check balances, transaction history, or current allowances by chat.** Not by chat. Balances (ETH, USDC, WETH) and
-  today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
-  shown anywhere.
+- [x] **Check balances by chat (D-044).** "What is my USDC balance?", "how much ETH do I have?" or "my balance" is
+  answered from a chain read: the exact ETH and registry-token amounts (USDC, WETH), with no model, no plan and nothing
+  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters, spaces and an
+  apostrophe match, so the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
+  question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
+  reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
+- [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
+  status are in the History panel. Allowances are not shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
   chat and the Contacts panel; a pasted address is saved as untrusted for good. A name starts with an ASCII letter,
   then has only letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`); names match without case,
@@ -175,10 +180,10 @@ The 3,110-attack injection campaign is committed and summarised in
 
 - **One pure function per rule** in `packages/policy/src/policy.ts`, no I/O, clock or randomness. Outcomes combine by
   precedence: `BLOCK_VIOLATION` > `HALT_CLARIFY` > `REQUIRE_EXPLICIT_TAINT_CONFIRM` > `REQUIRE_CONFIRM` > `ALLOW_AUTO`.
-- **Verdict text is fixed in the file** and never repeats request values, so untrusted content cannot reach you through a
+- **Verdict text is fixed in the file** and never repeats request values, so untrusted content cannot reach the user through a
   verdict. Clarification questions come from a fixed table chosen by the halting rule.
-- **Policy runs three times:** before build (assuming the verifier will pass), after the verifier, and again when you
-  press Confirm with current settings. If it got stricter meanwhile (another request used up today's limit), the request
+- **Policy runs three times:** before build (assuming the verifier will pass), after the verifier, and again when the user
+  presses Confirm with current settings. If it got stricter meanwhile (another request used up today's limit), the request
   is denied (`POLICY_CHANGED`).
 - `@acl/resolver-bridge` turns the resolver's output into `PolicyInput`: base-unit amounts, per-slot labels, `selected_by`
   taint, `pasted`, the token's own limits, hidden-only values for R14.
@@ -187,17 +192,17 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste, an agent proposal or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
-| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap | clarify; block above the hard cap |
-| R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); new spender confirm |
-| R6 | Permission changes only from your own channel | block otherwise |
-| R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
+| R3 | Each sensitive slot (recipient, spender, target, delegate). One from a document, a paste, an agent proposal or the model's choice needs explicit confirmation (a pasted spender the user then typed back counts as confirmed); any other needs normal confirmation | explicit confirm; otherwise confirm |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap; a pasted or untrusted amount; the limits and the amount's unit must match the token and action | confirm (explicit for a pasted or untrusted amount); clarify when over a limit or the amount or token is missing; block above the hard cap or when limits or unit do not match the token |
+| R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing; a spender not approved before (except on a revoke) | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); explicit confirm (a typed unknown spender whose address the user typed back); new spender confirm |
+| R6 | Permission changes only from the user's own channel (evaluated in every mode) | confirm; block otherwise |
+| R7 | A value fixed earlier in the request changed without the user saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
 | R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
-| R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
+| R13 | Reader conflicts (several payees or none, conflicting amounts, EIP-681 mismatch, the reader model disagreeing with the rules); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
 | R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
@@ -246,7 +251,8 @@ The 3,110-attack injection campaign is committed and summarised in
   one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
   account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks
   MetaMask for the EIP-7702 upgrade inside a payment.
-- **Verifier:** K1 decodes the calldata with viem and again with Foundry `cast` in a subprocess, and compares both with the
+- **Verifier:** K1 decodes the calldata with viem and again with Foundry `cast` in a subprocess (or, when `cast` is not
+  installed, the in-process ethers decoder), and compares both with the
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
 - **Signers:** the MetaMask adapter refuses another chain or account and hides wallet error text; the Anvil test signer
@@ -256,29 +262,31 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Egress gateway [13] and the Sepolia layer
 
-- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI, MetaMask's
+- **Checking RPC listener** on 127.0.0.1:8545 (8546 in Anvil mode): Host check (DNS rebinding), Origin allowlist (the UI, MetaMask's
   Chrome Web Store extension and any wallet listed in `ACL_WALLET_ORIGINS`; every other extension is refused), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
   every outbound body is scanned for seed phrases, extended private keys and keystores, also inside the encodings a
   model reads through (base64, hex, URL encoding, HTML entities, JSON/JS escapes, `\xNN` bytes, byte arrays, four- and
   three-letter word prefixes, BIP-39 word numbers; `packages/sanitizer/src/secrets/encoded.ts`), and for the keys of
-  your account and session key, also in base36. A raw
+  the user's account and session key, also in base36. A raw
   32-byte private key of any other account looks like any other 32-byte value, so it is not caught; no request the app
   builds carries user or model text (every RPC value comes from the builder or a validated hash), so the scan is a
   backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
-  server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
+  server does not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
 - **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
   ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
 
 ### The app [U]
 
-- **Chat** that records which characters you typed and which you pasted, through every edit, undo and IME composition;
+- **Chat** that records which characters the user typed and which were pasted, through every edit, undo and IME composition;
   pasted values stay untrusted.
 - **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
   characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
-  answered from the typed words alone; the quoted lines never reach the model (`ui/app/quote.ts`,
-  `orchestrator/src/pipeline.ts` `withoutQuotes`).
+  answered from the typed words alone, on both help routes (a bare code, and the backup route when the planner asks);
+  the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`).
+- **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space typed next
+  takes that space's place (`ui/app/contact-insert.ts`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
 - **Help mode:** a how/what/why question or a code alone is answered from the user manual and the error catalogue (see
@@ -293,6 +301,13 @@ The 3,110-attack injection campaign is committed and summarised in
   the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
   chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
+- **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
+  marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
+  server builds it from the running config each time Settings opens (`/api/independence` in `ui/src/server.ts`,
+  `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
+  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
+  a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
+  gateway), and how many session permissions are live (the revoke kit is asked for only then).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
@@ -302,8 +317,8 @@ The 3,110-attack injection campaign is committed and summarised in
   server, so they are the same whichever wallet signs (`ui/app/wallet.ts`, `ui/test/wallet-signing-support.test.ts`).
 - **Offline exit:** `pnpm exit:kit export --account <0x…>` writes the revoke kit, and `pnpm exit:kit sweep --account
   <0x…> --rpc-url <url>` returns the session key's ETH to its bound owner, without starting the app
-  (`ui/scripts/exit-kit.ts`). The sweep goes straight to the RPC you name, which sees your IP: use your own node, or
-  Tor. The transfer itself (session key to owner) is public on chain either way.
+  (`ui/scripts/exit-kit.ts`). The sweep goes straight to the RPC given, which sees the user's IP address; the user's own node or Tor avoids
+  this. The transfer itself (session key to owner) is public on chain either way.
 - **Developer trace page** (`dev.html`, with `ACL_DEV_UI=1`): the final state, the stage that stopped, the deciding rules
   with the inputs they read, every flag with the source line that raised it, every model prompt and raw answer, both
   policy runs rule by rule, and the audit events. See [`docs/dev-trace.md`](dev-trace.md).
@@ -312,7 +327,7 @@ The 3,110-attack injection campaign is committed and summarised in
 
 `@acl/settings` and the Settings panel: three presets (confirm everything, the default; confirm above a limit; session
 auto-sign within a delegation; the last two are offered only while a session permission is live), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
-0.5 per day) and privacy. Only you change settings: the orchestrator gets a frozen view, saving is refused while a
+0.5 per day) and privacy. Only the user changes settings: the orchestrator gets a frozen view, saving is refused while a
 request runs, raising a limit needs a second confirmation, and an invalid file refuses every request until fixed.
 See [`docs/user-settings.md`](user-settings.md).
 
@@ -327,8 +342,8 @@ stops at `AWAITING_CONFIRM`; the bridge has no confirm route. Setup: [`docs/mcp-
 ### USD amounts and price feeds
 
 "Send $20 of ETH": the resolver converts USD with Chainlink price feeds read through the RPC gateway. All feeds of the
-chain are read together, so the node cannot tell which token you pay with. USD to a stablecoin uses 1:1 only after the
-feed shows no depeg. You confirm the quote, and it is re-checked at signing: if the price moved beyond the slippage
+chain are read together, so the node cannot tell which token is being paid. USD to a stablecoin uses 1:1 only after the
+feed shows no depeg. The user confirms the quote, and it is re-checked at signing: if the price moved beyond the slippage
 limit, the signer is not called.
 
 ### Tests and evidence

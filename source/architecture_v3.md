@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where the v2.1 design (removed; in git history)
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
@@ -32,7 +32,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | **The model has no authority.** It proposes a typed intent; code resolves, decides, builds, verifies; the user approves     | The pipeline order in `orchestrator/src/pipeline.ts`; the state machine refuses any shortcut (`orchestrator/src/machine.ts`, `EDGES`)                                                                                                     |
 | **The model never sees or writes a value.** Addresses, amounts, hashes, contacts and documents reach the planner as handles | `sanitizer` turns values into handles; `interfaces/src/i2.ts` (IntentIR) accepts only handles, document roles, token symbols and number words in the recipient, spender, amount, asset and subject slots; the planner grammar (`interfaces/src/i2-grammar.ts`) bounds every slot. The reader model (not the planner) sees short windows of document text (§6.4) |
 | **Plans come from trusted input only.** Pasted text and documents never reach the planner as instructions                   | Paste quarantine (`sanitizer/src/paste.ts`, UI segments); documents enter only as `$doc_n` handles; the reader reads them with no tools and only labels candidates                                                                        |
-| **Select, don't generate.** A value from a document must be a candidate code found in it                                    | `interfaces/src/i3.ts` refines every resolved value to equal a visible, selectable candidate of the right kind; the reader's output schema allows only existing candidate ids                                                             |
+| **Select, do not generate.** A value from a document must be a candidate code found in it                                    | `interfaces/src/i3.ts` refines every resolved value to equal a visible, selectable candidate of the right kind; the reader's output schema allows only existing candidate ids                                                             |
 | **Every value carries a label** that never upgrades                                                                         | Labels in `interfaces/src/common.ts`; `joinLabels` (`interfaces/src/primitives.ts`) keeps the most restrictive of the labels it is given; the resolver uses it for a contact (`wallet-access-layer/src/resolver.ts`); the handle table refuses to relabel an `UNTRUSTED_EXTERNAL` handle as trusted (`handleTable.ts`, `setEntry`); the bridge maps labels into `PolicyInput` unchanged |
 | **WYSIWYR** (what you see is what the reader read)                                                                          | `docnorm` keeps hidden text as hidden blocks with reasons; hidden candidates are never selectable (P1, I3 refinement, R14)                                                                                                                |
 | **Fail closed.** Any parse error, timeout, unknown flag or unexpected state stops the request rather than guessing          | Schema parsing at every boundary; policy throws on invalid input and the pipeline turns that into `DENIED`; the bridge halts on any flag it does not know (§7.1)                                                                          |
@@ -98,7 +98,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | [10] state machine, pipeline | `orchestrator`        | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts`                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [11] signers                 | `signer`              | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/processManager.ts`, `src/signerWorker.ts`, `src/session-worker-core.ts`                                                                 | MetaMask, Anvil test signer, and session key (`[S]` in its own process, gated on EIP-7702 smart account) wired                                                                                                                                                                                                                                                                                                                             |
 | [12] audit log, vault        | `orchestrator`        | `src/audit.ts`, `src/audit-store.ts`, `src/vault.ts`, `src/document-store.ts`, `src/history-store.ts`                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| [13] egress                  | `egress`              | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/decoyPadder.ts`, `egress/src/crossCheck.ts`, `egress/src/merkleVerifier.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; on Sepolia with public providers the role split (`RoleSplitManager`, `DEFAULT_ROLE_SPLIT`) and decoy padding of single-address reads (`DecoyPadder`) are on by default; Tor (strict fail-closed) and timing jitter are opt-in; account proofs are off by default; `canaryDetector` is not called by the running app (it is the oracle of `egress/test/canary.test.ts`; the gateway's own outbound check is `containsSecret` + `secretsToBlock`); `createHeliosRpcProxy` and `internalRequestAllowed` are not started by the app (tests only) |
+| [13] egress                  | `egress`              | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/decoyPadder.ts`, `egress/src/crossCheck.ts`, `egress/src/merkleVerifier.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; on Sepolia with public providers the role split (`RoleSplitManager`, `DEFAULT_ROLE_SPLIT`) and decoy padding of single-address reads (`DecoyPadder`) are on by default; Tor (strict fail-closed) and timing jitter are opt-in; account proofs are on by default on Sepolia since PR #212 (`accountProofsOnBoot` in `ui/src/server.ts`); `canaryDetector` is not called by the running app (it is the oracle of `egress/test/canary.test.ts`; the gateway's own outbound check is `containsSecret` + `secretsToBlock`); `createHeliosRpcProxy` and `internalRequestAllowed` are not started by the app (tests only) |
 | settings                     | `settings`            | `src/settings.ts`, `src/first-run.ts`                                                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | MCP gateway                  | `mcp-gateway`         | `src/gateway.ts`, `src/http-sink.ts`, `src/orchestrator-sink.ts`                                                                                                                                                 | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | contracts                    | `interfaces`          | `src/i1.ts` … `src/i5.ts`, `src/policy-input.ts`, `src/digest.ts`, `src/invariants.ts`                                                                                                                           | —                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -117,7 +117,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`corepack pnpm llama`)            | Sees prompts only                                  |
 | MCP gateway (stdio)                     | none (stdio)                                    | the agent (Claude Code, Cursor, Codex)      | Zero authority                                     |
 | Anvil                                   | 127.0.0.1:8545                                  | `corepack pnpm anvil`                       | Local test chain only                              |
-| Helios (optional)                       | 127.0.0.1:8546 (`tier1Helios.internalPort`); the binary itself checks no secret | the backend manager on Sepolia, when the binary exists and Tor is off | Verifies RPC answers                               |
+| Helios (optional)                       | 127.0.0.1:8546 (`tier1Helios.internalPort`); the binary itself checks no secret | the backend manager on Sepolia, only with `STRICT_HELIOS=1` or when Tier 1 is selected, the binary exists and Tor is off | Verifies RPC answers                               |
 
 ## 3. Data contracts
 
@@ -485,7 +485,7 @@ role resolved; else `NONE_FOUND`. With `NO_TEXT_LAYER`, nothing resolves (the vi
 **Fallback:** `extractFromDocument()` (`src/index.ts`) runs this with no model at all; attackgen and the developer TUI
 call it. In the app the reader reaches the same `decide()` without labels when it has no model or the model fails
 (§6.4). Two earlier limits
-are closed in code: with near-duplicate contact names ("shivam" and "shivam2") only the best-matching contact names the
+are closed in code: with near-duplicate contact names ("morgan" and "morgan2") only the best-matching contact names the
 vendor, so the weaker match no longer blocks a correct invoice (`rules.ts`, P5); and a `P4_EIP681_MISMATCH` records
 which fields the link disagrees about (`rule_fields`), asks about those, and clears once each has been answered
 (`wallet-access-layer/src/accessLayer.ts`).
@@ -797,7 +797,7 @@ settings store assigned. The clarification question is the first of R13, R7, R5,
 
 | Rule | Question                                                                            |
 | ---- | ----------------------------------------------------------------------------------- |
-| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." |
+| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "Nothing marks this address as the one to pay. Check it with the sender, then tell me who to pay." |
 | R7   | "A value is different from what you said earlier. Which one should be used?"        |
 | R5   | `r5Question`: for a pasted approval, "This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address."; otherwise "<address> is an unknown spender: it is not on your allowlist. Check the address before you approve it." |
 | R8   | `r8Question`: "Please check …" naming the missing slots and the conflicting fields in fixed words (`R8_PARTS`, `SLOT_PARTS`); "Some details are missing or conflicting. Please provide them." when it can name none |
@@ -891,7 +891,7 @@ One `SignerAdapter` interface; no adapter holds a key.
   `wallet_requestExecutionPermissions` (ERC-7715) or `eth_signTypedData_v4`. Typed-data signatures must recover to the
   user. It refuses chain 31337. A wallet failure surfaces as the fixed code `WALLET_ERROR`; the wallet's own code and
   up to 200 characters of its text are kept as `SignerError.detail`, which the page shows only under "More info".
-  MetaMask never sees our digest and cannot enforce it, so this path relies on K6 after mining.
+  MetaMask never sees the app's digest and cannot enforce it, so this path relies on K6 after mining.
   - The fee cap bound into the approval (`RenderModel.max_fee_cap_wei`, default 500 gwei per gas) is applied by the
     page's provider wrapper (`ui/app/gas.ts`): a fee above it refuses with `FEE_CAP_EXCEEDED` before anything is sent,
     and K6 checks the mined fee again.
@@ -1011,7 +1011,7 @@ guard in front of a node. The app does not start that proxy; only tests use the 
 for internal ports that answer without one and reports them as open (by default it probes 127.0.0.1:8545).
 
 **Backend manager** (`egress/src/rpcBackendManager.ts`). The schema's default tier order is 1, 2, 3; the app sets it
-per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`, `[2]` with the user's own node) and
+per network (`ui/src/ports.ts`): `[2]` on Sepolia (`[1]` with `STRICT_HELIOS`, `[2]` with the user's own node) and
 `[3]` on Anvil.
 
 - **Tier 1:** Helios light client, verified against consensus (`VERIFIED`). Used only when the `helios` binary is found
@@ -1241,7 +1241,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Receipt RPCs still refusing lookups at 180 s (429, quota)           | `FAILED: RECEIPT_UNAVAILABLE` (K6 skipped); the transaction may well be mined, check the explorer                           | `pipeline.ts` `waitForReceipt`            |
 | Mined transaction differs                                            | `FAILED: K6_MISMATCH`; history marks it `UNVERIFIED`                                                                        | `k6PostVerify.ts`                         |
 | Batch or typed data after signing                                    | Batch calls checked via `callsStatus` + K6; typed data & ERC-7715 grants verified via K6 signature/context check            | `pipeline.ts`, `k6PostVerify.ts`          |
-| RPC tier down or on the wrong chain                                  | Next tier in the app's order (on Sepolia Helios, then public nodes; never a local chain); nothing available → fail closed. While the backend does not serve the configured chain, the balance and fee routes and every request route (`admission.ts`) answer `wrong_chain` | `rpcBackendManager.ts`, `server.ts` `onConfiguredChain` |
+| RPC tier down or on the wrong chain                                  | Next tier in the app's order (on Sepolia the public nodes, or Helios alone with `STRICT_HELIOS=1`; never a local chain); nothing available → fail closed. While the backend does not serve the configured chain, the balance and fee routes and every request route (`admission.ts`) answer `wrong_chain` | `rpcBackendManager.ts`, `server.ts` `onConfiguredChain` |
 | Gateway port already taken (8545 on Sepolia, 8546 in Anvil mode), or `ACL_EGRESS_PORT` invalid | The server logs the reason and exits with code 1. It never runs without the checking listener and never falls back to a public RPC | `ui/src/ports.ts` `bootEgressGateway`     |
 | Tor chosen but its proxy unreachable                                 | Non-local requests are refused (strict fail-closed), never sent direct                                                      | `egress/src/centralEgress.ts`, `socksTransport.ts` |
 | Words that are not a plain command (a question, "maybe", "tomorrow", "about 5") | `EXECUTE` is lowered to `PREPARE`: built and checked, not sent, never signed automatically. Words that ask for something else (a negation, a share, a remainder, a vague or multiplied amount) get a fixed question | `request-shape.ts`, `resolver.ts`         |
@@ -1273,7 +1273,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 **Precision and UX:**
 
-8. **Closed: near-duplicate contact names** ("shivam" and "shivam2") no longer block a correct invoice: only the
+8. **Closed: near-duplicate contact names** ("morgan" and "morgan2") no longer block a correct invoice: only the
    best-matching contact names the vendor (`candidates/src/rules.ts`, P5; §5.3).
 9. **R8 clarification questions** (`policy.ts`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
 10. **"First time" means not a contact and not paid before from this account:** the app passes the counterparties of
@@ -1292,7 +1292,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
     public providers, role split and decoy padding are on by default; Tor and timing jitter are opt-in (§9.4). All of
     them apply only to the app's own traffic through the gateway: MetaMask reads and broadcasts through its own provider
     unless the user points it at the gateway (`walletRoute: GATEWAY_ONLY` makes signing wait until it is).
-13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`. Account proofs (off by default, switched on from the layer menu or `ACL_ACCOUNT_PROOFS=1`) check a balance, nonce or code against a state root two providers agree on, which is the same trust, not a consensus proof.
+13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`. Account proofs (on by default on Sepolia since PR #212; `ACL_ACCOUNT_PROOFS=0` turns them off) check a balance, nonce or code against a state root two providers agree on, which is the same trust, not a consensus proof.
 14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
     separately keeps documents and history.
 15. **PDF optional-content layers that are off by default** are not detected as hidden (the viewer still shows them).
@@ -1307,7 +1307,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 18. **Closed: `mcp-gateway/test/stdio.test.ts`** no longer waits a fixed time for start-up; requests are piped at once
     and each wait allows up to 150 s, so a slow start under load does not fail it.
-19. **The MCP gateway's pre-filter uses its own default limits and contacts** (1 ETH / 100 USDC per transaction; Alice).
+19. **The MCP gateway's pre-filter uses its own default limits and contacts** (1 ETH / 100 USDC per transaction; no contacts, `src/gateway.ts`).
     The real check is the orchestrator's, with the user's settings.
 20. **Closed: `model_hash` is now the GGUF file's real SHA-256 (I-F4):** computed at startup (`pnpm llama` and `ui/src/server.ts`), recorded in the active `ModelProfile` and record/replay logs, and verified against `ACL_LLAMA_MODEL_SHA256` or a profile pin (refuses to start on mismatch).
 
@@ -1336,7 +1336,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 19  | §5.10           | Fork simulation feeds K2/K3                                            | Pre-sign simulation (`eth_simulateV1`) implemented and wired, per the `preSignSimulation` setting; the default AUTO runs it only on a local chain or the user's own node, so on the default public-RPC path K2/K3 report `SKIPPED` |
 | 20  | §5.12           | Session key for T4                                                     | Built and wired: grant, automatic payments within the limit, revoke ([`docs/session-permissions.md`](docs/session-permissions.md)); not yet run against a real MetaMask on Sepolia |
 | 21  | §5.13           | One audit log                                                          | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime                 |
-| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local (the app uses Helios then public nodes on Sepolia, local only on Anvil); `CentralEgress` host allowlist; role split and decoy padding on by default with public providers; opt-in strict fail-closed Tor and timing jitter |
+| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local (the app uses public nodes on Sepolia, Helios only with `STRICT_HELIOS=1`, and local only on Anvil); `CentralEgress` host allowlist; role split and decoy padding on by default with public providers; opt-in strict fail-closed Tor and timing jitter |
 | 23  | §5.15           | —                                                                      | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority)                                                                                                              |
 | 24  | §5.6            | —                                                                      | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check                                                                                  |
 | 25  | §5.1            | —                                                                      | Per-character paste tracking in the composer; developer trace page                                                                                                              |
@@ -1349,7 +1349,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
   the two cannot drift apart. The earlier failure of `experiments/sepolia-layer/test/deployments.test.ts` with Foundry
   installed (a local `solc` build predicts another CREATE2 address) is fixed: the pinned address is checked against the
   committed artifact only, and any local build against the CREATE2 formula.
-- **Adversarial tests:** 89 of those files (listed in `test/adversarial/targets.ts`), organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
+- **Adversarial tests:** 90 of those files (listed in `test/adversarial/targets.ts`), organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
   compromised-model kit (random schema-valid policy inputs against a reference policy, plus deliberately broken
@@ -1359,7 +1359,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
   (`attackgen/test/fuzz.test.ts`).
 - **Ablation** (`ablation`): 30 attacks and 8 benign tasks through the real layers, switched on one at a time. The full
   design: 0/30 harmful with an honest model and with a worst-case model, 8/8 benign tasks completed
-  (`results/ablation.md`). The negation case AT9
+  (`results/ablation.md`, generated; the committed copy is [`docs/samples/ablation.md`](docs/samples/ablation.md)). The negation case AT9
   ("to Alice, not to 0x…") is asked about: the resolver flags a message that names two different payees.
 - **Campaigns** (`test/`): an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, two open
   requests, and a log of every bug found with its fix.

@@ -1,13 +1,15 @@
 # User manual
 
-What the app shows and how to use it, written from the screens themselves (`packages/ui/app`). Help mode answers
-questions from these sections: each `## id: Title` heading is one section, and its id never changes. Steps are bullets.
+This manual describes what the app shows and how to use it, as written from the screens themselves (`packages/ui/app`).
+Help mode answers questions from these sections: each `## id: Title` heading is one section, and its id never changes.
+Steps are bullets.
 
 ## overview: What you can ask
 
 - Type what you want your wallet to do in the message box at the bottom and press Enter (or the arrow button).
 - You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, or explain a transaction or a signature.
 - You can also ask how to do something ("how do I add a contact?"), what a code means ("R5"), or why your last request was stopped ("why?").
+- Ask "what is my USDC balance?" or "how much ETH do I have?" and the app reads the balance from the chain and shows the exact amount. No model sees that question.
 - Nothing is signed until you press Sign on the confirmation screen, or until a session permission you granted allows it.
 - Type /help to list the chat commands: /save, /contacts, /forget and /help.
 
@@ -18,7 +20,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - On Sepolia, start the server with `pnpm app:server`. On a local Anvil chain, run `pnpm anvil`, then `pnpm anvil:setup`, then `pnpm app:anvil`.
 - Start the page with `pnpm app:ui`, then open the link the server prints. It looks like `http://127.0.0.1:5173/#token=…` and carries a fresh launch token, so open that exact link.
 - The model name shows in the header. If it says Stubbed, some parts run without the model.
-- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks stay the same.
+- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks remain the same.
 
 ## wallets: Connecting a wallet: MetaMask or the session key
 
@@ -55,7 +57,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - The tokens this network supports are the ones listed under Settings, Limits per token.
 - A token with no limit set is stopped ("No limit set: every amount is stopped"). Set a limit in Settings first.
 - Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction, all or nothing, on a MetaMask smart account.
-- On any other account, a plain list like that, with no document attached, runs one payment at a time: the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
+- On any other account, a plain list like that, with no document attached, runs one payment at a time. First a checklist lists them; uncheck any you do not want, then press Proceed. Then the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
 - Any other wording with several payments is refused on such an account (BATCH_NOT_ATOMIC): send them one at a time.
 
 ## contacts: Contacts and the Typed and Pasted labels
@@ -65,7 +67,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
 - A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
-- Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
+- Click a contact to write its name into the message, with a space after it; punctuation or a space typed straight after takes that space's place. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
 ## contact-names: Contact names
@@ -102,7 +104,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days", and confirm it.
 - It needs a MetaMask smart account: turn on the smart account in MetaMask's settings, then reconnect.
 - Settings, Session permissions shows the session key, its gas, and each live permission with a Revoke button.
-- The session key needs a little ETH for gas: press "Send it 0.005 ETH for gas". "Return its ETH to my account" sends its balance back to you.
+- The session key needs a small amount of ETH for gas: press "Send it 0.005 ETH for gas". "Return its ETH to my account" sends its balance back to you.
 - To revoke, press Revoke in Settings, Session permissions, or type "revoke the session permission".
 - Save revoke kit saves the exact transaction that ends each permission, so you can revoke it even without this app.
 - Automatic payments also need Settings, How transactions are signed set to "Sign automatically within my limits".
@@ -141,11 +143,11 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Shivam_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: write a rule in your own words (for example "never pay Morgan_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
-- The network menu in the header switches between Anvil and Sepolia when both are available. On Sepolia a second menu chooses how the app reads the chain: Tier 1 (Helios), Tier 2 (cross-checked) or Tier 2 + account proofs.
-- The Gas menu in the header sets slow, medium or fast for the next transaction. Fees are not part of what you approve.
-- The sun or moon button switches the light and dark theme.
+- The network menu in the header switches between Anvil and Sepolia when both are available.
+- Settings, Gas speed sets Slow, Medium or Fast for the next transaction. Fees are not part of what you approve.
+- The sun or moon button, in the header and in Settings, switches between the light and dark theme.
 
 ## privacy: Privacy
 
@@ -157,9 +159,16 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
 - Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
 
+## independence: The independence check
+
+- Settings, Independence check, at the top, lists the four parts this app needs: Language model, Chain access (RPC), Wallet and Exit kit.
+- Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
+- Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
+- While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
+
 ## history: History, Session and the trace
 
-- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: it may well have gone through, so open the transaction link before retrying. The arrow opens the block explorer.
+- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: the transaction may have been mined, so open the transaction link before retrying. The arrow opens the block explorer.
 - Press Statement in the History tab to see your transactions by month and day. Print, CSV and Download PDF save it.
 - Clear chat, at the top left of the chat, empties the conversation on screen after asking once. History keeps every transaction.
 - The book icon in the header opens the user manual, and the i icon starts a guided demo tour of the app.
