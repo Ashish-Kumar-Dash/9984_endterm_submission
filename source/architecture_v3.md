@@ -623,7 +623,11 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      `HYPOTHETICAL` (also a condition anywhere in the sentence, such as "if she asks" or "unless gas is high"),
      `DEFERRED` ("tomorrow", "in 2 hours"), `NEGATION`, `PAST`, `TO_USER`, `RECURRING`, `MULTIPLIER`, `REMAINDER`
      ("everything except `$amt`"), `SHARE` ("half my ETH") and `VAGUE_AMOUNT` ("a few") ask a fixed question
-     (`SHAPE_QUESTION`); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
+     (`SHAPE_QUESTION`). `ABILITY_QUESTION` ("can/could you send … ?", only when no other reason fired), or the planner's `ASKS_ABILITY` flag ("can I…", "is it possible to…", "kya … bhej sakte ho?") when the only reasons are `QUESTION`, `TRAILING_QUESTION` or `NO_COMMAND`, also stops before
+     anything is built; the resolver sets `request_shape.ability_ready` when it is the only thing stopping the request,
+     and the app answers yes or no from it, the policy verdict and one balance read (`ui/src/readiness.ts`). Its
+     "Initiate payment" button resubmits the words with `initiated`, which removes `ABILITY_QUESTION` (and those plain question reasons) and turns R9's
+     automatic signing off, so it ends on the confirm screen (BUGS #110); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
      its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
      `UNUSED_NUMBER`; these prepare. `AMOUNT_WORDS` (a word that changes the amount: "`$amt` cents of USDC", "`$amt`
      thousand", "plus tip", "worth of") asks. A command is something the words show: when no other reason fired and no
@@ -1125,12 +1129,15 @@ spenders and contract addresses come from `config/src/networks.ts`.
 **Server** (`src/server.ts`):
 
 - **Requests:** one orchestrator per connected account; requests run in the background, one step at a time (a second
-  click cannot race the first).
+  click cannot race the first). Stop (`/api/stop`, the square button or Esc) frees that lock while a chat request is
+  still being worked out: the step finishes in the background, its result is dropped, and it cannot reach [S] (refused
+  once an automatic payment starts signing). `/api/continue` runs a stopped request again from the start. The rules live
+  in `src/stop-request.ts` (tested in `test/stop-request.test.ts`); the page shows such a request as `STOPPED`.
 - **Polling:** the page polls audit events (`/api/poll`), so every stage shows as it is written. What the page sees is read
   back from the redacted audit log.
 - **Routes:** session, network switch, balance (ETH and registry tokens, through the gateway), fee quote, connect and
   disconnect, submit, queue-next, answer-hash, answer-fx, answer-clarification, cancel-clarification, poll, resume,
-  confirm, reject, signed, stop-waiting, wallet-probe, wallet-route, proposals, permissions (list, revoke, fund,
+  confirm, reject, signed, stop-waiting, stop, continue, wallet-probe, wallet-route, proposals, permissions (list, revoke, fund,
   revoke-kit, sweep), audit (verify, report), rpc status, egress layer, contacts, documents, history, settings,
   preferences, and `/api/dev/*`. `/api/allowances` exists, and the page's API client has a method for it, but
   nothing in the page calls it.

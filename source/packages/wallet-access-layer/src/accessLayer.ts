@@ -97,6 +97,11 @@ export interface AccessLayerOptions {
    * click—never parsed from chat text, LLM output (`IntentIR`), or document content.
    */
   confirmFxConversion?: boolean;
+  /**
+   * @security The user pressed "Initiate payment" on the yes/no answer to "can you send…?" (request-shape.ts
+   * ABILITY_QUESTION). Must only be set by the trusted UI button handler, never from chat text, LLM output or a document.
+   */
+  initiated?: boolean;
   configuredChain?: string;
   profile?: ModelProfile | string;
   /** Lazily resolves `.eth` names only after Planner [3] and Reader [4] select a document candidate. */
@@ -880,6 +885,7 @@ export async function runAccessLayer(
     ...options?.resolverEnv,
     ...(docEnsRegistry ? { ensRegistry: { ...options?.resolverEnv?.ensRegistry, ...docEnsRegistry } } : {}),
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
+    ...(options?.initiated ? { paymentInitiated: true } : {}),
     attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),
   };
   const resolver = new DeterministicResolver(resolverEnv);
