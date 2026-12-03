@@ -128,7 +128,6 @@ describe('help mode', () => {
     expect(h.events('help-1')).toContain('intent.help_routed');
     expect(h.helpCalls).toHaveLength(1);
     expect(h.helpCalls[0]).not.toMatch(/Lumen|\$doc/);
-    expect(s.question?.handles.some((x) => x.kind === 'DOC')).toBe(false);
     // The request itself keeps the quote as pasted: only the help question leaves it out.
     expect(s.intake.flags).toContain('PASTE_QUARANTINED');
   });

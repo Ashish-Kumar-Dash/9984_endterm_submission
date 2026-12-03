@@ -104,10 +104,6 @@ export interface Submission {
   retried?: true;
   /** The request this one retries. */
   retry_of?: string;
-  /** The help question without the reply the user quoted (withoutQuotes), when it differs from `intake`; a retry reuses it. */
-  question?: SanitizedIntake;
-  /** Every document in this request is a reply the user quoted from this chat; a retry words R13 the same way. */
-  quoted_reply?: true;
 }
 
 /**
@@ -188,20 +184,15 @@ export const pastedIn = (intake: SanitizedIntake): boolean =>
   || intake.flags.includes('PASTE_QUARANTINED')
   || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
 
-/** Everything the user pasted into this message is a quote of a reply (the UI's Quote, "> " lines), and there is some. */
-function onlyQuotesPasted(segments: ReadonlyArray<{ text: string; pasted: boolean }>): boolean {
-  const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
-  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
-  return pasted.length > 0 && pasted.every((s) => quoted(s.text));
-}
-
 /**
  * The help question without the reply the user quoted (the UI's Quote, "> " lines): when every pasted segment is a
  * quote and the sanitiser kept none inline, help answers the typed words alone. The quoted $docs leave the text, so the
  * model never sees them, and nothing else changes trust. A quote with no typed words, or any other paste, stays pasted.
  */
 function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean }>): SanitizedIntake {
-  if (intake.pasted_inline || !onlyQuotesPasted(segments)) return intake;
+  const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
+  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
+  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => quoted(s.text))) return intake;
   const quotes = new Set(intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'PASTED').map((h) => h.id));
   const text = intake.text.replace(/\$doc_\d+/g, (id) => (quotes.has(id) ? '' : id)).trim();
   if (text === '') return intake;
@@ -450,8 +441,6 @@ export class Orchestrator {
   private readonly imperative = new Map<string, boolean>();
   /** Per request: did pasted text stay in the user's words (I1 `pasted_inline`)? R9 never signs those automatically. */
   private readonly pastedText = new Set<string>();
-  /** Requests whose every document is a reply the user quoted from this chat (R13 says "message", not "document"). */
-  private readonly quotedReply = new Set<string>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
   private readonly verifyFxQuoteBeforeSign:
@@ -506,7 +495,7 @@ export class Orchestrator {
     return {
       // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
       // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
-      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, pasted_text: this.pastedText.has(request_id), quoted_reply: this.quotedReply.has(request_id), prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, pasted_text: this.pastedText.has(request_id), prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10: once built, the calldata is checked for text (disclosure.ts); before the build there is none. Nothing is
       // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
       // R12: no action targets a non-token contract.
@@ -610,7 +599,6 @@ export class Orchestrator {
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
     // Both help routes look at the typed words only: a quote (the UI's Quote, "> " lines) is not part of the question.
     const help = withoutQuotes(intake, input.segments ?? []);
-    if (help !== intake) out.question = help;
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
     const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);
     let { intent, resolved } = codeOnly
@@ -639,12 +627,6 @@ export class Orchestrator {
     else if (shape) this.imperative.set(request_id, shape.imperative);
     if (intake.pasted_inline) this.pastedText.add(request_id);
     else this.pastedText.delete(request_id);
-    // A quote is pasted into the message as a $doc; when it is the only document, the payee came from this chat.
-    const quotedOnly = docs.length > 0 && (input.attachments ?? []).length === 0 && docs.every((d) => (d as { origin?: string }).origin === 'PASTED') && onlyQuotesPasted(input.segments ?? []);
-    if (quotedOnly) {
-      this.quotedReply.add(request_id);
-      out.quoted_reply = true;
-    } else this.quotedReply.delete(request_id);
     if (lowered) this.log.append({ request_id, event: 'intent.mode_lowered', data: { from: 'EXECUTE', to: 'PREPARE', reasons: [...shape!.reasons] } });
     flow.interpreted(lowered ? 'PREPARE' : intent.mode);
     out.intent = intent;
@@ -763,17 +745,13 @@ export class Orchestrator {
       ...(original.intent ? { intent: original.intent } : {}),
       // A revoke targets the permission it was built for, not whichever is newest now.
       ...(resolved.action === 'REVOKE_PERMISSION' && original.permission_record ? { permission_record: original.permission_record } : {}),
-      // The same question the first run used: without the quoted reply, as withoutQuotes left it.
-      ...(original.question ? { question: { ...original.question, request_id } } : {}),
-      ...(original.quoted_reply ? { quoted_reply: true as const } : {}),
     };
     this.imperative.set(request_id, false);
     if (original.intake.pasted_inline) this.pastedText.add(request_id);
-    if (original.quoted_reply) this.quotedReply.add(request_id);
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'RETRY', retry_of, action: resolved.action } });
     // A request the planner only prepared stops at VERIFIED again, and the user signs it from there (resume).
     flow.interpreted(resolved.mode);
-    return this.prepareAndVerify(out, flow, resolved, original.docs ?? [], original.candidates ?? [], [], out.question);
+    return this.prepareAndVerify(out, flow, resolved, original.docs ?? [], original.candidates ?? []);
   }
 
   /** retryRefusal, or CONTACT_CHANGED when a counterparty taken from the address book is no longer saved as it was. */
@@ -817,7 +795,6 @@ export class Orchestrator {
         this.within.delete(request_id);
         this.imperative.delete(request_id);
         this.pastedText.delete(request_id);
-        this.quotedReply.delete(request_id);
       }
     };
     return new RequestFlow(request_id, sink);
