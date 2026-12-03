@@ -536,7 +536,7 @@ function FxQuestion({ question, disabled, onAnswer }: { question: string; disabl
   );
 }
 
-/** The yes-or-no answer to "can you send…?" (BUGS #107). Only a yes offers "Initiate payment", and only once. */
+/** The yes-or-no answer to "can you send…?" (BUGS #110). Only a yes offers "Initiate payment", and only once. */
 function ReadinessAnswer({ readiness, disabled, onInitiate, more }: { readiness: NonNullable<View['readiness']>; disabled: boolean; onInitiate?: () => void; more?: ReactNode }) {
   if (!readiness.ready) return <Note tone="warn" more={more}>{readiness.answer}</Note>;
   return (

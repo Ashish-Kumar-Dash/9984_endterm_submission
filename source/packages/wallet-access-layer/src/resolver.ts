@@ -2223,7 +2223,7 @@ export class DeterministicResolver {
       && !(intake.answer !== undefined && REPLY_CLEARS_SHAPES.has(r)));
     const abilityAsked = askedShape === 'ABILITY_QUESTION' && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
     if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
-      // "Can you send…?" (BUGS #107) is answered yes only when nothing else stops the request; that is known at the end.
+      // "Can you send…?" (BUGS #110) is answered yes only when nothing else stops the request; that is known at the end.
       if (clarifyReasons.length === 0 && blockReasons.length === 0 && !abilityAsked) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);
     }

@@ -145,7 +145,7 @@ export interface View {
   cross_turn_secret?: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
-  /** The yes-or-no answer to "can you send…?" (BUGS #107). A yes offers "Initiate payment" (initiate) until pressed. */
+  /** The yes-or-no answer to "can you send…?" (BUGS #110). A yes offers "Initiate payment" (initiate) until pressed. */
   readiness?: { ready: boolean; answer: string; initiated: boolean } | null;
   pending_clarification: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';

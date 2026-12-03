@@ -81,7 +81,7 @@ const CONDITION_ANYWHERE = /\b(?:if|unless|provided(?: that)?|as long as|only wh
 /** A polite command: "can you send…", "could you please pay…", "would you transfer…". */
 const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
 /**
- * "Can you send…?", "could you pay…?" with a question mark: the user asks whether the app is ready to send it (BUGS #107).
+ * "Can you send…?", "could you pay…?" with a question mark: the user asks whether the app is ready to send it (BUGS #110).
  * Not "would you…?" or "will you…?", which ask for the action, and not without the question mark ("can you send…").
  */
 const ABILITY_REQUEST = /^(?:please\s+)?(?:can|could)\s+(?:you|u)\b/;
