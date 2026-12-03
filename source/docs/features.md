@@ -274,8 +274,10 @@ The 3,110-attack injection campaign is committed and summarised in
   pasted values stay untrusted.
 - **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
   characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
-  answered from the typed words alone; the quoted lines never reach the model (`ui/app/quote.ts`,
-  `orchestrator/src/pipeline.ts` `withoutQuotes`).
+  answered from the typed words alone, on both help routes (a bare code, and the backup route when the planner asks);
+  the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`).
+- **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space typed next
+  takes that space's place (`ui/app/contact-insert.ts`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
 - **Help mode:** a how/what/why question or a code alone is answered from the user manual and the error catalogue (see

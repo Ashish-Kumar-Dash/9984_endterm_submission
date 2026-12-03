@@ -56,7 +56,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
 - A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
-- Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
+- Click a contact to write its name into the message, with a space after it; punctuation or a space typed straight after takes that space's place. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
 ## contact-names: Contact names

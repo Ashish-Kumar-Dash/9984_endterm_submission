@@ -17,12 +17,10 @@ import {
   type Segment,
   type Snapshot,
 } from './provenance.ts';
+import { SAMPLE, dropAutoSpace, withName } from './contact-insert.ts';
 import { addQuote } from './quote.ts';
 
 export type { Segment } from './provenance.ts';
-
-/** What Tab fills into an empty box; the user adds the address. */
-const SAMPLE = 'send 0.001 ETH to ';
 
 /** Shared by the textarea and the highlight layer behind it: any difference here breaks the alignment. */
 const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
@@ -58,6 +56,8 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   const lastSel = useRef({ start: 0, end: 0 });
   /** Selection to restore after an undo or redo has rendered. */
   const restoreSel = useRef<{ start: number; end: number } | null>(null);
+  /** Where the space after an inserted contact name sits, until the next edit (contact-insert.ts). */
+  const autoSpace = useRef<number | null>(null);
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
@@ -71,6 +71,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   const travel = (direction: 'undo' | 'redo') => {
     const r = (direction === 'undo' ? undo : redo)(history.current, snapshot());
     if (!r) return;
+    autoSpace.current = null;
     history.current = r.history;
     restoreSel.current = { start: r.snapshot.selStart, end: r.snapshot.selEnd };
     setDraft({ text: r.snapshot.text, mask: r.snapshot.mask });
@@ -127,9 +128,13 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     before.current = null;
     // A browser undo that got past beforeinput restores text with unknown provenance: sourceOf counts it as pasted.
     const source = sourceOf(inputType);
-    const cap = Math.min(sel.start, el.selectionStart);
-    history.current = record(history.current, { ...prev, selStart: sel.start, selEnd: sel.end }, { source, ...describeEdit(prev.text, el.value, cap) });
-    const next = applyEdit(prev, el.value, source, cap);
+    // A space or punctuation typed straight after an inserted name takes the place of the space that followed it.
+    const value = autoSpace.current === null ? el.value : dropAutoSpace(prev.text, el.value, autoSpace.current, inputType);
+    const cap = value === el.value ? Math.min(sel.start, el.selectionStart) : autoSpace.current!;
+    autoSpace.current = null;
+    if (value !== el.value) restoreSel.current = { start: value.length, end: value.length };
+    history.current = record(history.current, { ...prev, selStart: sel.start, selEnd: sel.end }, { source, ...describeEdit(prev.text, value, cap) });
+    const next = applyEdit(prev, value, source, cap);
     // A drag-and-drop move fires two input events (deleteByDrag, insertFromDrop); the second must see the first.
     current.current = next;
     setDraft(next);
@@ -140,20 +145,22 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     if (await onSend(built.segments)) {
       setDraft(EMPTY);
       history.current = NO_HISTORY;
+      autoSpace.current = null;
     }
   };
 
-  // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
-  // user chose it; the undo history gets it like any edit. A layout effect, like the quote's below, so a key pressed
-  // straight after it meets the new textarea value.
+  // An empty box gets the sample around it ("send 0.001 ETH to Alice "); otherwise it goes at the end. A space follows,
+  // so typing goes on as the next word. Typed, since the user chose it; the undo history gets it like any edit. A layout
+  // effect, like the quote's below, so a key pressed straight after it meets the new textarea value.
   useLayoutEffect(() => {
     if (!insert) return;
     const prev = current.current;
-    const text = prev.text === '' ? `${SAMPLE}${insert.text}` : `${prev.text}${/\s$/.test(prev.text) ? '' : ' '}${insert.text}`;
+    const text = withName(prev.text, insert.text);
     const at = prev.text.length;
     history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'typed', ...describeEdit(prev.text, text, at) });
     const next = applyEdit(prev, text, 'typed', at);
     current.current = next;
+    autoSpace.current = text.length - 1;
     restoreSel.current = { start: text.length, end: text.length };
     setDraft(next);
     area.current?.focus();
@@ -167,6 +174,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     const prev = current.current;
     const next = addQuote(prev, quote.text);
     const at = prev.text.length;
+    autoSpace.current = null;
     history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'pasted', ...describeEdit(prev.text, next.text, at) });
     current.current = next;
     restoreSel.current = { start: next.text.length, end: next.text.length };
@@ -185,6 +193,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
     // Tab in an empty box takes the sample (typed, since the user chose it); otherwise Tab moves focus as usual.
     if (e.key === 'Tab' && !e.shiftKey && !mod && !e.altKey && current.current.text === '') {
       e.preventDefault();
+      autoSpace.current = null;
       const next = applyEdit(EMPTY, SAMPLE, 'typed');
       history.current = record(history.current, { ...EMPTY, selStart: 0, selEnd: 0 }, { source: 'typed', insertedText: SAMPLE, deleted: false });
       restoreSel.current = { start: SAMPLE.length, end: SAMPLE.length };
