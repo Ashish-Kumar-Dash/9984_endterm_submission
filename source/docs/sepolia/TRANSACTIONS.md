@@ -4,8 +4,8 @@ Every transaction the team sent on Sepolia (chain id `11155111`) while building 
 Anvil runs (for example the hash in [`worked-example-send.md`](../worked-example-send.md)) are not listed: they exist only
 on a throwaway chain.
 
-**How this list was checked (2026-11-27; account A rows 12–24 added and checked the same way on 2026-12-03).** Each hash was looked up on the Sepolia Blockscout API
-(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 93 are mined with status success. Sender,
+**How this list was checked (2026-11-27; account A rows 12–24 added and checked the same way on 2026-12-03; account D row 1 added on 2026-12-03).** Each hash was looked up on the Sepolia Blockscout API
+(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 94 are mined with status success. Sender,
 recipient, value and time below come from the chain, not from the app's logs. "App status" is what the app recorded
 when it sent the transaction.
 
@@ -14,6 +14,7 @@ when it sent the transaction.
 | A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 23 (one of them sent by the session key under this account's grant), plus 1 incoming funding | 0.0151002 (transaction values; batches and the redemption move ETH inside the call, shown in *What*) | Account history on Blockscout, matched against the session log, the app's payment log and [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md) |
 | B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23, [raw](exports/account-B-0x5310.txt)), every hash rechecked on chain |
 | C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export ([raw](exports/account-C-0x799b.txt); 16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
+| D: `0xb0e77E1996ce0fF79055CB6a8A51aF699e06E60F` (teammate) | 1 | 0.001 | Sepolia Etherscan (block 12264780), QR image payment test |
 
 ## Account A
 
@@ -148,6 +149,12 @@ The export lists a batch that moves ETH and USDC as two rows with one hash (rows
 Not listed: [`0x58d0b93f…538b`](https://sepolia.etherscan.io/tx/0x58d0b93f7b6ea50de8242050b5b8d093c82bd912586590f0c30acac899a7538b)
 (2026-11-17 18:50), the EIP-7702 transaction that made this account a MetaMask smart account (same delegate as account
 A), and one incoming 0.05 ETH funding (2026-11-13).
+
+## Account D (teammate)
+
+| # | Time (UTC) | Tx | To | ETH | What |
+|---|---|---|---|---|---|
+| 1 | 2026-12-03 19:02 | [`0x8ded553a…bc66`](https://sepolia.etherscan.io/tx/0x8ded553ab852839f33522b586ed2519b85e329479edebe043365d47c3f39bc66) | `0x4b73…dc06` | 0.001 | ETH transfer (QR image payment test, block 12264780) |
 
 ## Re-checking a hash
 
