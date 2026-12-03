@@ -1171,7 +1171,8 @@ export class Orchestrator {
     // token, the recipient and the amount, which sit in calldata, not in `to`/`value`). The generic list is the fallback.
     const disclosed = s.pending?.render_model.public_disclosure ?? s.auto?.render_model.public_disclosure;
     const public_fields = disclosed && disclosed.length > 0 ? [...disclosed] : ['from', 'to', 'value', 'gas', 'time'];
-    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields } });
+    // chain_id: on the local test chain (31337) nothing became public; the privacy receipt says so (ui privacy-receipt.ts).
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields, chain_id: this.settings.chain_id } });
 
     const rawFeeCap = s.pending?.render_model.max_fee_cap_wei ?? s.auto?.render_model.max_fee_cap_wei;
     const maxFeeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
