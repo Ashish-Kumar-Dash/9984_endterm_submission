@@ -138,7 +138,7 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
   const apiPort = Number(process.env.ACL_API_PORT ?? 8787);
   const uiPort = 5173;
   const egressPort = Number(process.env.ACL_EGRESS_PORT ?? (opts.network === 'anvil' ? 8546 : 8545));
-  const mcpBridgePort = Number(process.env.ACL_MCP_BRIDGE_PORT ?? 8788);
+  const mcpBridgePort = Number(process.env.ACL_GATEWAY_PORT ?? 43123); // server.ts's MCP proposal bridge port
   const portsToFree = [...new Set([uiPort, apiPort, egressPort, mcpBridgePort])].filter(
     (p) => Number.isInteger(p) && p >= 1024 && p <= 65535,
   );
