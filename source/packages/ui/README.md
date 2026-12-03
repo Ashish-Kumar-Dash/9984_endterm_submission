@@ -215,7 +215,7 @@ browser only).
 All routes require the launch token (`x-ef-token`), loopback `Host`, and allowed `Origin`:
 
 - **Session & network:** `/api/session`, `/api/connect`, `/api/disconnect`, `/api/network/switch`, `/api/rpc/status`, `/api/egress/layer`, `/api/balance`, `/api/allowances` (no page calls it), `/api/fee`, `/api/wallet-probe`, `/api/wallet-route`
-- **Requests & signing:** `/api/submit`, `/api/poll`, `/api/resume`, `/api/queue-next`, `/api/answer-hash`, `/api/answer-fx`, `/api/answer-clarification`, `/api/cancel-clarification`, `/api/confirm`, `/api/reject`, `/api/signed`, `/api/stop-waiting`, `/api/proposals`
+- **Requests & signing:** `/api/submit`, `/api/poll`, `/api/resume`, `/api/queue-next`, `/api/answer-hash`, `/api/answer-fx`, `/api/answer-clarification`, `/api/cancel-clarification`, `/api/confirm`, `/api/reject`, `/api/signed`, `/api/stop-waiting`, `/api/stop`, `/api/continue`, `/api/proposals`
 - **Permissions, state & debug:** `/api/permissions`, `/api/permissions/revoke`, `/api/permissions/fund`, `/api/permissions/revoke-kit`, `/api/permissions/sweep`, `/api/contacts/*`, `/api/documents/*`, `/api/history/list`, `/api/settings/*`, `/api/preferences/*`, `/api/model/compute/*`, `/api/audit/verify`, `/api/audit/report`, `/api/dev/*` (when `ACL_DEV_UI=1`)
 
 Not built yet: a production bundle served by the API.
