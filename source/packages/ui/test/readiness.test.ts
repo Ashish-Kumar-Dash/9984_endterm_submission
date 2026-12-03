@@ -1,4 +1,4 @@
-// "Can you send Soham 0.001 ETH?" (BUGS #110): the yes-or-no answer, from the resolver's and the policy's read-only checks
+// "Can you send Riley 0.001 ETH?" (BUGS #110): the yes-or-no answer, from the resolver's and the policy's read-only checks
 // and one balance read. Only a "yes" offers "Initiate payment".
 import { describe, expect, it } from 'vitest';
 import { readinessOf } from '../src/readiness.ts';
