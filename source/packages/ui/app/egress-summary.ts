@@ -60,7 +60,8 @@ export function disclosedLines(items: readonly unknown[]): string[] {
     }
     if (str(item.purpose) === 'broadcast' && !str(item.where)) {
       const tx = str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : '';
-      if (item.by === 'wallet') lines.push(`Broadcast by MetaMask, through the RPC MetaMask is set to${tx}`);
+      if (item.by === 'wallet' && item.wallet_route !== 'gateway') lines.push(`Broadcast by MetaMask, through the RPC MetaMask is set to${tx}`);
+      else if (item.by === 'wallet') lines.push(`Broadcast by MetaMask through this app's gateway (route checked)${tx}; where it went is listed here`);
       else if (item.by === 'app') lines.push(`Broadcast by this app through the gateway${tx}; the provider is listed here`);
       // Rows written before this change (2026-11-21): `via` came from the setting, not from the route the request took.
       else lines.push(`Broadcast${tx}${str(item.via) ? ` (setting at the time: ${str(item.via)})` : ''}`);

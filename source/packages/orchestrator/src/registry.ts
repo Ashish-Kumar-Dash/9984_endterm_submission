@@ -55,7 +55,7 @@ export interface SanitizeInput {
    * The message split into typed and pasted runs, from the UI's paste events. What the real [1a] reads: offsets do
    * not survive normalisation and redaction, so the segment texts, joined, must equal `text` exactly (§5.2).
    */
-  segments?: ReadonlyArray<{ text: string; pasted: boolean }>;
+  segments?: ReadonlyArray<{ text: string; pasted: boolean; quote?: true }>;
   /**
    * Index of the first segment that is the user's typed reply to a clarifying question (the UI joins the original
    * request and the reply). Set by the app from its own record of the conversation, never by the page.

@@ -31,7 +31,7 @@ describe('egress records become audit events without parameters', () => {
     };
     const data = egressAuditData(rec, labels);
     expect(data).toEqual({
-      dest: 'eth***.publicnode.com', where: 'remote', kind: 'request', caller: 'app', methods: ['eth_call'],
+      dest: 'eth***.publicnode.com', where: 'remote', kind: 'request', caller: 'app', methods: ['eth_call'], calls: ['eth_call'],
       reads: ['price feed', 'ENS name lookup', 'contract call'], role: 'read', tor: true, bytes: 900,
     });
     // No address of any kind is stored: the contract addresses became labels.
