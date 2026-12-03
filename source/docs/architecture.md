@@ -185,7 +185,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste or the model's choice (a pasted spender the user then typed back counts as confirmed); also a near look-alike, 4–5 characters shared with a known address (R15's tier, fired as R3: bug 103) | explicit confirm |
+| R3 | Recipient or spender from a document, a paste or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
 | R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
 | R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
@@ -197,7 +197,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
-| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token) | block |
+| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
 | R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
