@@ -8,7 +8,7 @@ export default defineConfig({
   ...base,
   test: {
     ...base.test,
-    include: ['packages/verifier/test/**/*.test.ts', 'packages/sanitizer/test/**/*.test.ts', 'packages/wallet-access-layer/test/**/*.test.ts'],
+    include: ['packages/verifier/test/**/*.test.ts', 'packages/sanitizer/test/**/*.test.ts', 'packages/wallet-access-layer/test/**/*.test.ts', 'packages/builder/test/**/*.test.ts', 'packages/lookalike/test/**/*.test.ts'],
     execArgv: [],
   },
 });
