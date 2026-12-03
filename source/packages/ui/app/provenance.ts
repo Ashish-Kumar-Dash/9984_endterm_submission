@@ -27,6 +27,8 @@ export interface Draft {
 export interface Segment {
   text: string;
   pasted: boolean;
+  /** Set only on pasted text the Quote button inserted (quote.ts markQuotes). Never makes text more trusted. */
+  quote?: true;
 }
 
 export type Source = 'typed' | 'pasted';

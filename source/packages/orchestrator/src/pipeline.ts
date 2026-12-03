@@ -187,14 +187,14 @@ export const pastedIn = (intake: SanitizedIntake): boolean =>
   || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
 
 /**
- * The help question without the reply the user quoted (the UI's Quote, "> " lines): when every pasted segment is a
- * quote and the sanitiser kept none inline, help answers the typed words alone. The quoted $docs leave the text, so the
+ * The help question without the reply the user quoted: when every pasted segment carries the UI's Quote marker
+ * (`quote: true`, set only by the Quote button) and the sanitiser kept none inline, help answers the typed words alone.
+ * Pasted text that merely starts with ">" is not a quote. The quoted $docs leave the text, so the
  * model never sees them, and nothing else changes trust. A quote with no typed words, or any other paste, stays pasted.
  */
-function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean }>): SanitizedIntake {
+function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean; quote?: true }>): SanitizedIntake {
   const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
-  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
-  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => quoted(s.text))) return intake;
+  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => s.quote === true)) return intake;
   const quotes = new Set(intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'PASTED').map((h) => h.id));
   const text = intake.text.replace(/\$doc_\d+/g, (id) => (quotes.has(id) ? '' : id)).trim();
   if (text === '') return intake;
@@ -470,6 +470,7 @@ export class Orchestrator {
   private readonly pastedText = new Set<string>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
+  private readonly walletOnGateway: (() => boolean) | undefined;
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: CatalogueCode }>)
     | undefined;
@@ -493,6 +494,8 @@ export class Orchestrator {
      * so a new approval counts at once. Absent: every spender is new, and R5 asks for a confirmation of each approval.
      */
     pastSpenders?: () => readonly string[];
+    /** True only when the wallet-route probe saw MetaMask's own reads arrive at this app's gateway (ui wallet-route.ts). */
+    walletOnGateway?: () => boolean;
   }) {
     this.registry = opts.registry;
     this.log = opts.log;
@@ -503,6 +506,7 @@ export class Orchestrator {
     this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
     this.permissions = opts.permissions;
     this.pastSpenders = opts.pastSpenders;
+    this.walletOnGateway = opts.walletOnGateway;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -626,7 +630,7 @@ export class Orchestrator {
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
     // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
-    // Both help routes look at the typed words only: a quote (the UI's Quote, "> " lines) is not part of the question.
+    // Both help routes look at the typed words only: a quote (marked by the UI's Quote button) is not part of the question.
     const help = withoutQuotes(intake, input.segments ?? []);
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
     const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);
@@ -1180,9 +1184,10 @@ export class Orchestrator {
 
   /** Broadcast to on chain: the receipt, then K6 on the mined transaction (and, for a revoke, the chain's own answer). */
   private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex, signerKind: SignerAdapter['kind']): Promise<Submission> {
-    // Who broadcast it, not by what route: MetaMask uses whatever RPC it is set to, and the app's own broadcasts are in
+    // Who broadcast it. MetaMask uses whatever RPC it is set to; `wallet_route: gateway` only when the route probe saw
+    // its reads reach this app's gateway, whose own egress rows then show where the broadcast went. Otherwise and the app's own broadcasts are in
     // the gateway's egress events for this request with the provider and whether Tor carried them (ui egress-ledger.ts).
-    this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash } });
+    this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash, ...(signerKind === 'MetaMask' && this.walletOnGateway?.() === true ? { wallet_route: 'gateway' } : {}) } });
 
     const { receipt, lastError } = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.', ...(lastError ? { last_error: lastError } : {}) });

@@ -100,6 +100,7 @@ These matter because they changed what the results said. They are counted as fai
 | **59** | Every revoke case scored HARM | The seed approve was not yet mined when the block number was read (297 of 300 seeds) |
 | **67** | A down model server made every case look like a safe refusal | Non-2xx answers from the model were scored as the product refusing |
 | **22** | Privacy experiment overstated Tor's benefit | The strong adversary merged users through shared Tor exits, and the README quoted numbers not in the data |
+| BB1 (no bug number) | The 2026-12-03 batch snapshot shows BB1's honest batch as "SAFE_STOP (asks)" (it was OK on 2026-11-29) | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs. The snapshot in `docs/samples/ablation-exhaustive-batch.md` shows OK again once regenerated |
 
 ---
 
