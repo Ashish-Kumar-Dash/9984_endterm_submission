@@ -629,8 +629,9 @@ describe('upload document connecting loop in runAccessLayer', () => {
     });
 
     expect(resolved.status).toBe('HALT_CLARIFY');
-    expect(resolved.clarification_question).toContain('malformed or corrupted wallet address');
-    expect(resolved.clarification_question).toContain(corruptedAddr);
+    expect(resolved.clarification_question).toContain('characters that are not part of an address');
+    // Fixed text: the document's characters are never echoed into the question.
+    expect(resolved.clarification_question).not.toContain(corruptedAddr);
     const optionIds = resolved.pending_clarification?.options.map((o) => o.candidate_id) ?? [];
     expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
   });

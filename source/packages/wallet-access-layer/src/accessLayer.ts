@@ -1048,7 +1048,7 @@ export async function runAccessLayer(
       if (corruptedAddr) {
         resolved = {
           ...resolved,
-          clarification_question: `The document contains a malformed or corrupted wallet address ("${corruptedAddr}") — likely caused by PDF font/ligature encoding (such as Print-to-PDF). Please paste the recipient address directly or re-export the PDF.`,
+          clarification_question: 'The document has a wallet address with characters that are not part of an address (often a PDF that changed some letters when it was made). Please type or paste the recipient address, or attach a re-exported PDF.',
         };
       } else if (addressBook.length > 0) {
         const matched = matchDocumentContacts(docs, addressBook);
