@@ -77,3 +77,26 @@ describe('Base58 private keys never reach the model', () => {
     expect(decodeBase58('0OIl')).toBeNull();
   });
 });
+
+// Sanitizer property test, failing about once in 200 runs: the `x` of "0x" started a Base58 run, so a 32-byte hash
+// whose first `0` fell 42-43 characters in was redacted as a key and the transaction-hash question never came.
+describe('a 0x hex value is not read as Base58 from its x', () => {
+  it.each([
+    'f838ae58d3da357bcd98a96bfbc4fbec8ae21e9af10acfe80081b61caec5b14b',
+    '9f59f9331dfea854fcd4a9923fe8261a7322fedffc082b3c600755882b0231e3',
+    'f8ffcd7147aecc5bc29285adc96cc983332ec523a70003cf02b3c5f5566b2705',
+    'fa879d7bcf916eb947111594faa2fbfd8ed2c6d8370705025088747f76043a46',
+    '8cfd367b61befc88441bac25b1515d2e1cf952b89902b38b6301fd722c0059fb',
+  ])('explain tx hash 0x%s keeps its hash', (h) => {
+    expect(detectBase58Keys(`explain tx hash 0x${h}`)).toEqual([]);
+    const r = sanitize(`explain tx hash 0x${h}`);
+    expect(r.intake.handles).toEqual([{ id: '$hash_1', kind: 'TX_HASH', value: `0x${h}`, label: 'USER' }]);
+  });
+
+  it('a Base58 key written after "0x" is still found', () => {
+    const raw = enc(hex(OTHER));
+    const f = detectBase58Keys(`key 0x${raw}`);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ kind: 'BASE58_KEY', start: 6, end: 6 + raw.length });
+  });
+});

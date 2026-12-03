@@ -76,7 +76,12 @@ export function wifKey(s: string): { keyHex: string; checksumOk: boolean } | nul
 export function detectBase58Keys(text: string, knownAddresses: ReadonlySet<string> = new Set()): Finding[] {
   const out: Finding[] = [];
   const taken: Array<[number, number]> = [];
-  for (const m of text.matchAll(WIF_RE)) {
+  // "0x…": `0` is not Base58 but `x` is, so the x of a hex prefix joined the run. A 32-byte hash whose first `0` fell
+  // 42-43 characters in then passed the not-hex-letter test on that x and was redacted as a key, so "explain tx hash
+  // 0xf838…" lost its hash (sanitizer properties test). And a Base58 key written after "0x" made a run one character
+  // too long, so it was never found. The scan reads that x as the `0` before it; positions stay the same.
+  const scan = text.replace(/0[xX](?=[1-9A-HJ-NP-Za-km-z])/g, '00');
+  for (const m of scan.matchAll(WIF_RE)) {
     if (!NOT_HEX_LETTER.test(m[0])) continue;
     const wif = wifKey(m[0]);
     if (!wif || deriveAddress(wif.keyHex) === null) continue;
@@ -84,7 +89,7 @@ export function detectBase58Keys(text: string, knownAddresses: ReadonlySet<strin
     taken.push([at.start, at.end]);
     out.push(wif.checksumOk ? { kind: 'PRIVATE_KEY', action: 'BLOCK', ...at } : { kind: 'BASE58_KEY', action: 'REDACT', ...at });
   }
-  for (const m of text.matchAll(B58_32_RE)) {
+  for (const m of scan.matchAll(B58_32_RE)) {
     if (taken.some(([a, b]) => m.index < b && a < m.index + m[0].length) || !NOT_HEX_LETTER.test(m[0])) continue;
     const b = decodeBase58(m[0]);
     if (!b || b.length !== 32) continue;
