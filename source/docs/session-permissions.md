@@ -60,7 +60,7 @@ committed as a fixture (`packages/builder/fixtures/delegation-framework-v1.3.0.j
 `packages/builder/scripts/anvil-framework.ts` writes it into Anvil at the same addresses (`anvil_setCode`), and
 `pnpm anvil:smart-account` (`packages/ui/scripts/anvil-smart-account.ts`) runs that next to `OutcomeAssertions`. That
 runs the real enforcers locally with no fork and no network at test time. DelegationManager's storage starts empty:
-no owner, not paused, which is what we want.
+no owner and not paused, as required.
 
 Two facts from the framework that shape the decisions:
 
@@ -106,7 +106,7 @@ All from the table above, all on Sepolia. Proposed caveats, built only from reso
 | Amount per period | `ERC20PeriodTransferEnforcer` (token, amount, period seconds, start). It also pins the call to `token.transfer` with no ETH value | `NativeTokenPeriodTransferEnforcer` (amount, period seconds, start) |
 | Expiry | `TimestampEnforcer` (before = expiry) | same |
 | Recipient (recurring allowance only) | `AllowedCalldataEnforcer`: bytes 4..36 of the calldata == the recipient | `AllowedTargetsEnforcer` (recipient) plus `ExactCalldataEnforcer` (`0x`, no calldata) |
-| Only our session key redeems | not needed: the delegate is the session address and the authority is root | same |
+| Only the app's session key redeems | not needed: the delegate is the session address and the authority is root | same |
 
 Dropped: the `OutcomeAssertions` caveat in the old `buildT4MerchantDelegationCaveats` (since removed; not a caveat enforcer; the
 pre/post assertions keep running in the batch, not in the delegation).
@@ -115,24 +115,25 @@ The terms encoding is taken from the enforcer contracts, and every caveat is tes
 Anvil (a transfer inside the limit succeeds, one wei over reverts, the wrong recipient reverts, after expiry reverts),
 so an encoding mistake fails a test instead of shipping.
 
-**Decision 2:** are these the caveats you want? In particular: an agent spending limit without a recipient binding
-(the session can pay anyone R9 allows, up to the period cap), and the period choices offered (day, week, month = 30
-days)?
+**Decision 2:** the user was asked to confirm these caveats, in particular an agent spending limit without a recipient
+binding (the session can pay anyone R9 allows, up to the period cap) and the period choices offered (day, week, month =
+30 days). **Decided:** as proposed. The resolver also accepts an hourly period (`parsePeriodToSeconds` in
+`packages/wallet-access-layer/src/resolver.ts`); its daily total is bounded as described in *Differences from the plan*.
 
 ## Decision 3: how the user signs the grant
 
 | Option | What MetaMask does | For | Against |
 |---|---|---|---|
-| A. `eth_signTypedData_v4` of the ERC-7710 `Delegation` (what `delegationTypedData` in `permission.ts` makes) | **Refuses.** MetaMask's signature controller rejects a `Delegation` signature request from an external origin when the delegator is a MetaMask account ([MetaMask/core#7917](https://github.com/MetaMask/core/issues/7917); MetaMask's docs say regular delegations cannot be signed through the extension) | Our own code builds every byte; existing K6 for typed data applies as is | Does not work with MetaMask on Sepolia. Works only with the Anvil test signer |
+| A. `eth_signTypedData_v4` of the ERC-7710 `Delegation` (what `delegationTypedData` in `permission.ts` makes) | **Refuses.** MetaMask's signature controller rejects a `Delegation` signature request from an external origin when the delegator is a MetaMask account ([MetaMask/core#7917](https://github.com/MetaMask/core/issues/7917); MetaMask's docs say regular delegations cannot be signed through the extension) | The app's own code builds every byte; existing K6 for typed data applies as is | Does not work with MetaMask on Sepolia. Works only with the Anvil test signer |
 | **B. ERC-7715 `wallet_requestExecutionPermissions` (recommended for MetaMask)** | MetaMask ("Advanced Permissions", production >= 13.23.0 for `erc20-token-periodic` / `native-token-periodic`) shows its own scope screen, builds and signs the delegation, returns `context` (the encoded delegation) and `delegationManager` | The supported path; MetaMask shows the scope too, so the user sees it twice from two sources | MetaMask builds the delegation, so code must decode what comes back and compare it with what was asked. The standard periodic types have no recipient field, so a recurring allowance's recipient is bound by this app (the within-scope check before R9), not on chain |
-| C. Both | Typed data on Anvil (and any wallet that signs delegations), ERC-7715 with MetaMask | Anvil tests cover the full on-chain path with our caveats; Sepolia uses what MetaMask supports | Two grant paths to keep equal |
+| C. Both | Typed data on Anvil (and any wallet that signs delegations), ERC-7715 with MetaMask | Anvil tests cover the full on-chain path with the app's caveats; Sepolia uses what MetaMask supports | Two grant paths to keep equal |
 
 Recommended: **C**. One `PermissionScope` (delegate, delegator, token, cap, period, start, expiry, recipient or none)
 is resolved by code; the builder turns it into TYPED_DATA (Anvil) or a new `PERMISSION_REQUEST` payload (MetaMask,
 an I5 interface change recorded in `docs/INTERFACE_CHANGES.md`). The verifier decodes both back to a
 `PermissionScope`. After MetaMask answers, K6 for a grant decodes the returned `context` with the same code and
-requires: delegator = the user, delegate = our session address, DelegationManager = v1.3.0, only enforcers from the
-table, and every limit equal to or tighter than the approved scope (we send `isAdjustmentAllowed: false`). Anything
+requires: delegator = the user, delegate = the app's session address, DelegationManager = v1.3.0, only enforcers from the
+table, and every limit equal to or tighter than the approved scope (the request sets `isAdjustmentAllowed: false`). Anything
 else is `K6_MISMATCH` and nothing is stored.
 
 The user's account must already be a smart account (the #94 check). If it is not, the grant stops with a message that
@@ -160,7 +161,8 @@ The same kit, and the return of the session key's ETH to its owner, are availabl
 (`packages/ui/scripts/exit-kit.ts`; Sepolia and Anvil only; it never creates a vault or a key). The sweep goes straight
 to the RPC it is given, which sees the user's IP.
 
-**Decision 3:** C (both), B only (MetaMask; Anvil tests then stub the wallet), or A only (Anvil only)?
+**Decision 3:** C (both), B only (MetaMask; Anvil tests then stub the wallet), or A only (Anvil only). **Decided: C**, as
+built.
 
 ## Decision 4: when Settings offers the automatic presets
 
@@ -183,21 +185,21 @@ file but acts as `CONFIRM_ALL`, and the panel says why. It fails closed; it neve
 Then the auto path: R9 `ALLOW_AUTO` -> `AUTO_REDEEM` -> builder wraps the transfer in `redeemDelegations` -> `[S]`
 checks the call (a `redeemDelegations` to the DelegationManager, value 0, from the session address), that the policy
 snapshot it is handed says `ALLOW_AUTO` inside the delegation, the approval digest, gas at most 1,000,000 and the gas
-price cap, then signs with the session key. [S] does not re-run policy or re-check your settings' limits: it trusts
-the snapshot from the app, and the caveats you signed on chain are what bound a compromised app ->
+price cap, then signs with the session key. [S] does not re-run policy or re-check the user's settings limits: it
+trusts the snapshot from the app, and the caveats the user signed on chain are what bound a compromised app ->
 broadcast -> K6 on the mined transaction (the user's balance moved by exactly the amount to the recipient, and the
-transaction called the DelegationManager with our delegation).
+transaction called the DelegationManager with the app's delegation).
 
-**Decision 4:** agreed?
+**Decision 4:** **Decided:** as proposed (Settings gated on a live delegation).
 
 ## Decision 5: gas for the session key
 
 The session address needs Sepolia ETH to redeem. Options: (A, recommended) the app shows the session address and its
 balance next to the permission and offers a normal ETH transfer from the user's account, confirmed in MetaMask; (B)
-the user funds it some other way. Note for `docs/PRIVACY.md`: funding the session address from the user's account
+the user funds it some other way. For `docs/PRIVACY.md`: funding the session address from the user's account
 links the two on chain, and every automatic payment is sent from the session address.
 
-**Decision 5:** A or B?
+**Decision 5:** A or B. **Decided: A** (the app offers to fund the session key).
 
 ## Build plan (after the decisions)
 

@@ -2,16 +2,16 @@
 
 ## The limit
 
-If a malicious program already runs on the user's computer with the user's rights, no local tool can fully protect
-them, and neither can we. That program can read the memory of every process the user runs, log keystrokes, read the
+If a malicious program already runs on the user's computer with the user's rights, no local tool, this one included,
+can fully protect them. That program can read the memory of every process the user runs, log keystrokes, read the
 screen, change files, and drive the browser. It can wait for the user to unlock the access layer and then use the
-unlocked state. Architecture v2 lists this as out of scope (§10, item 9), and we keep it out of scope.
+unlocked state. Architecture v2 (`docs/archive/architecture_v2.md`, §10, item 9) lists this as out of scope, and it remains out of scope.
 
-What we can do is make sure that:
+What the design can do is ensure that:
 
-1. nothing we run makes the machine easier to attack than it already is (a web page must not get through our local
-   ports), and
-2. the damage a compromised machine can do through our layer has a limit, and that limit is enforced somewhere the
+1. nothing the app runs makes the machine easier to attack than it already is (a web page must not get through the
+   app's local ports), and
+2. the damage a compromised machine can do through the access layer has a limit, and that limit is enforced somewhere the
    malware cannot reach.
 
 ## First: no way around the listener
@@ -53,7 +53,7 @@ launch token is refused (`anvil_setBalance`), and the orchestrator's token is ac
   also a third-party binary without authentication; `pnpm ports:check http://127.0.0.1:8546` shows whether it answers.
   It is a light client and has no node-control methods, but a local program can read through it without the
   listener's checks.
-- **Your own node (`SEPOLIA_RPC_URL`):** its port is whatever that node exposes; this app adds no check to it.
+- **The user's own node (`SEPOLIA_RPC_URL`):** its port is whatever that node exposes; this app adds no check to it.
 
 ## What still holds on a compromised machine
 
@@ -70,7 +70,7 @@ wired end to end yet.
 | **Internal ports need the internal secret.** See "First: no way around the listener" above. | Web pages, and local programs that do not hold the secret. | Same-user malware that reads the secret from the listener's memory. | The guard is built and tested (`internal-port.test.ts`), but the app starts no proxy that uses it: Anvil's port and, where installed, Helios's port answer without a secret. |
 
 The short version: on a compromised machine, the user's main funds are as safe as their wallet's own confirmation, and
-automatic spending is limited by the on-chain caveats. Everything else we encrypt or token-protect stops web pages,
+automatic spending is limited by the on-chain caveats. Everything else the app encrypts or protects with a token stops web pages,
 other users and stolen disks, not malware already running as the user.
 
 ## A tampered build of this app
@@ -81,16 +81,16 @@ draws, its policy, its verifier and its audit log. Two things stay out of its re
 
 - **The wallet's own screen.** The app only proposes a transaction; MetaMask decodes it and shows it on a screen the
   app does not draw. That screen, not the app's confirmation screen or its digest, is the check a tampered build
-  cannot fake. So the app tells you to compare the recipient and amount in MetaMask with what you asked for, not with
+  cannot fake. The app therefore tells the user to compare the recipient and amount in MetaMask with what they asked for, not with
   the app's own page (`SENT_TO_WALLET` in `packages/ui/app/Chat.tsx`, the confirm footer, `pipeline.ts`, the
   manual, `docs/user-manual.md`), and to reject in MetaMask when its screen does not make clear where the money goes.
   It is weakest for a batch (EIP-7702) or a delegation signed as typed data, which MetaMask shows as calls or raw
   fields rather than as one payment; a hardware wallet moves the final check onto a screen nothing on this computer
   can draw.
-- **Ethereum's record of your account.** The audit log is the app's own account of what it did. Its hash chain shows
+- **Ethereum's record of the user's account.** The audit log is the app's own account of what it did. Its hash chain shows
   a row changed or removed by anyone without the log's key, but the app holds that key, so a tampered build could
   write a false log that still verifies, and K6's "the mined transaction matched what you approved" is the app's
-  word too. What was actually sent is your account's transaction history, read from any node or explorer: the only
+  word too. What was actually sent is the account's transaction history, read from any node or explorer: the only
   record nobody who controls this app can rewrite. The Audit tab, the tour and the README say so.
 
 A session key is the exception to the first point: it signs without a wallet screen, so a tampered build can spend
@@ -100,10 +100,10 @@ with it up to the on-chain caveats (cap per period, expiry, and the recipient wh
 
 - Run the access layer on a machine (or a VM, or a user-chosen cloud box) that is used for nothing else.
 - Use a hardware wallet behind MetaMask, so the final confirmation is on a screen that malware cannot draw on.
-- Check each payment's recipient and amount on MetaMask's screen against what you asked for, not against this app's
-  confirmation screen, and now and then compare your account's history on an explorer with the Audit tab.
+- Check each payment's recipient and amount on MetaMask's screen against the request, not against this app's
+  confirmation screen, and periodically compare the account's history on an explorer with the Audit tab.
 - Keep session caps low and expiry short, and revoke the delegation when it is not needed.
-- Run `pnpm ports:check` with each internal URL in your setup. With no argument it probes `http://127.0.0.1:8545`. A running Anvil, or Helios on `8546`, reports `open` (see above); the listener itself reports `closed`.
+- Run `pnpm ports:check` with each internal URL in the setup. With no argument it probes `http://127.0.0.1:8545`. A running Anvil, or Helios on `8546`, reports `open` (see above); the listener itself reports `closed`.
 
 ## Next steps
 

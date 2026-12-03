@@ -71,8 +71,8 @@ to set a limit in settings.
 `daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
 Approvals count toward it too (`spentToday` in `packages/orchestrator/src/history-store.ts`): an allowance is money the
-spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. The
-cost: after a large approval, fewer payments fit in the same 24 hours.
+spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. As a
+consequence, fewer payments fit in the 24 hours after a large approval.
 
 ## 3. Privacy level
 
@@ -193,7 +193,7 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 
 ## 4. MetaMask Hardened Privacy Settings & Egress Baseline (§9.1, §10.2)
 
-To prevent the browser extension from leaking transaction simulations, IP addresses, or token balances to external telemetry providers prior to policy evaluation:
+The following MetaMask settings prevent the extension from disclosing transaction simulations, IP addresses or token balances to external telemetry providers before policy evaluation.
 
 | MetaMask Setting | Required Value | Threat Mitigated |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 # Tests
 
 All test source lives under [`../source/`](../source/), and each test sits next to the code it tests, in
-`source/packages/<pkg>/test/`. That way its imports keep working. This folder is the entry point:
+`source/packages/<pkg>/test/`, so that its imports keep working. This folder is the entry point for:
 
 - **How to run** the tests.
 - **Where each required category** is tested.
@@ -14,18 +14,18 @@ bash tests/run.sh          # macOS / Linux / Git Bash
 pwsh tests/run.ps1         # Windows PowerShell
 ```
 
-Both scripts do the same steps:
+Both scripts perform the same steps:
 
 1. Install from the lockfile.
 2. Typecheck.
 3. Run every vitest file (unit, integration, adversarial).
 4. Write [`results.json`](results.json).
 
-The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), else a `pnpm` on your
-PATH, else `npx pnpm@10.18.0` (Node 25+ ships no corepack; npx needs the network once to fetch it). It takes about 15 min on a 12-core, 16 GB
-laptop.
+The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), otherwise a `pnpm` on
+the `PATH`, otherwise `npx pnpm@10.18.0` (Node 25 and later ship no corepack; npx needs the network once to fetch it).
+It takes about 15 min on a 12-core, 16 GB laptop.
 
-Other suites, all run from `source/` (with `corepack pnpm` instead of `pnpm` if you have corepack and no pnpm):
+Other suites, all run from `source/` (use `corepack pnpm` instead of `pnpm` where corepack is installed and pnpm is not):
 
 | Command | What |
 |---|---|
@@ -53,10 +53,13 @@ all 90 adversarial files, grouped by target.
 
 - **[`results.json`](results.json):** every vitest test, with its file, name, status and time. It lists failures and
   skips first, with the platform and commit it ran on. [`run.sh`](run.sh) rewrites it.
-- **Skipped tests (6).** These depend on the machine. They need a running llama-server, a mainnet RPC URL, or a
-  non-Windows file system. When a tool is missing, the test skips itself:
-  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. Three more
-  (the Anvil backstop) skip until `forge build` has written `source/out/`, which makes 9.
+- **Skipped tests (21 in the latest run).** The latest run (2026-12-02, commit `9105e61d`, Windows 11, Node 26.13.1)
+  had 8,182 tests in 1,045 files: 8,161 passed, 21 skipped, 0 failed. Twenty of the skips depend on the machine: a test
+  skips itself when Foundry `anvil` is missing (12), when `forge build` has not written `source/out/` (3, the Anvil
+  backstop), when no llama-server is running (2), when no RPC URL is set (1), or on a Windows file system (2).
+  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. The remaining
+  skip is a probe marked as an open specification question
+  (`wallet-access-layer/test/attackerAudit.test.ts`, Probe 7b).
 - **Failures found by attacking the system** are in these files:
   - [`source/test/BUGS.md`](../source/test/BUGS.md) lists every bug: its cause, its fix and what is still open.
   - [`source/test/README.md`](../source/test/README.md) has the campaigns run outside vitest:

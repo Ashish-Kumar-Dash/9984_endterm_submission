@@ -12,7 +12,7 @@ Run everything from `source/` (the project root).
 | Command | Runs | Needs |
 |---|---|---|
 | `pnpm test` | Every vitest file (unit, integration, adversarial) | Node, `pnpm install` |
-| `pnpm typecheck` | `tsc -p tsconfig.json` over the workspace | — |
+| `pnpm typecheck` | `tsc -p tsconfig.json` over the workspace, then `tsc -p packages/ui/tsconfig.app.json` (the UI app) | — |
 | `pnpm check` | `typecheck`, then `test` | — |
 | `pnpm test:watch` | vitest in watch mode | — |
 | `pnpm vitest run <path or name filter>` | A subset, e.g. `pnpm vitest run packages/policy` | — |
@@ -41,8 +41,8 @@ if they differ. After an intended change, rewrite them with
   one per 2 GB (7 workers there) the document sandbox hit its 10 s parse limit and the exit-kit CLI tests timed out.
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
-- **Largest suites** by file count: `ui` 39, `orchestrator` 29, `wallet-access-layer` 28, `sanitizer` 25, `egress` 19,
-  `attackgen` 14, `harness` 12 (`*.test.ts` under each package's `test/`, counted 2026-11-24).
+- **Largest suites** by file count: `ui` 48, `wallet-access-layer` 38, `orchestrator` 37, `sanitizer` 29, `egress` 21,
+  `attackgen` 15, `harness` 12 (`*.test.ts` under each package's `test/`, counted 2026-12-03 on `65afe948`).
 - **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
   `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
 
@@ -85,7 +85,7 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 ## CI
 
-`.github/workflows/`:
+`.github/workflows/` (at the repository root, one level above `source/`):
 
 | Workflow | Trigger | Steps |
 |---|---|---|
@@ -169,7 +169,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 2. **Bug fix:** write the failing case first and confirm it fails on `main`, then fix. Record the bug in
    [`test/BUGS.md`](../test/BUGS.md) with its cause and the fix PR.
 3. **Adversarial test:** add the file to a target in [`test/adversarial/targets.ts`](../test/adversarial/targets.ts),
-   then regenerate the folder README (command above). `manifest.test.ts` fails until you do.
+   then regenerate the folder README (command above). `manifest.test.ts` fails until the README is regenerated.
 4. **Needs a tool** (Anvil, `cast`, a model): gate the test with `describe.skipIf(!ready)`, as the tests in the table
    above do, so a fresh clone stays green.
 5. **Owned by H1** (`packages/interfaces`, `packages/harness`): propose the change in
@@ -182,5 +182,5 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
 | `verifier/test/batch.test.ts` fails with K1 `FAIL` | A `cast` was found but failed (timeout or unexpected output): run `cast --version`, or check `ACL_CAST_PATH`. With no `cast` at all, K1 uses the ethers decoder and passes |
 | Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
-| `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
+| `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks do not resolve on Windows; reinstall natively or run inside WSL |
 | `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |
