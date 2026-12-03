@@ -16,6 +16,7 @@ Run everything from `source/` (the project root).
 | `pnpm check` | `typecheck`, then `test` | — |
 | `pnpm test:watch` | vitest in watch mode | — |
 | `pnpm test:coverage` | `pnpm test` with v8 coverage of `packages/*/src`; summary in the terminal, report in `coverage/` (see [Coverage](#coverage)) | — |
+| `pnpm mutate` | Stryker mutation testing (`stryker.config.json`) of the verifier, the sanitizer and `resolver.ts`'s amount, period and look-alike checks; report in `coverage/mutation/` (see [Mutation](#mutation)) | — |
 | `pnpm vitest run <path or name filter>` | A subset, e.g. `pnpm vitest run packages/policy` | — |
 | `pnpm adversarial [target …]` | Only the adversarial files, grouped by target (see below) | — |
 | `pnpm fuzz-ci` | C4 compromised-model kit with 100,000 inputs (`vitest --mode fuzz`) | — |
@@ -155,6 +156,18 @@ passed, 6 skipped, 0 failed. Over `packages/*/src`: lines 78.7 %, statements 77.
 `ui` and `cli` are low because their servers, launcher and installers are driven by the live scripts and campaigns
 (above), not by vitest. The decision path (`policy`, `resolver-bridge`, `builder`, `lookalike`, `candidates`) is at
 98-100 % of lines.
+
+## Mutation
+
+`pnpm mutate`: Stryker changes the code one small edit at a time (a `<` to `<=`, a condition to `true`, a string
+emptied) and reruns the tests that cover it; a mutant the tests still pass on is a gap. `stryker.config.json` mutates
+the verifier, the sanitizer, and `resolver.ts`'s amount, period and look-alike checks (lines 390-695); the policy is
+mutated by the C4 kit instead. It runs only those packages' own tests (`vitest.stryker.config.ts`, which also drops
+`execArgv`: Stryker's worker threads refuse it), so the score is a lower bound. `ignoreStatic` skips constants
+evaluated once at load. On this laptop the verifier alone (1,883 mutants) takes about an hour, so to run one part use
+`pnpm mutate --mutate "packages/verifier/src/**/*.ts"`.
+
+First run started 2026-12-04; the scores are added here when it finishes.
 
 ## Adversarial tests
 

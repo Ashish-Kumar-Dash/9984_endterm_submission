@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": "pnpm mutate. Verifier and sanitizer whole; resolver.ts only the amount, period and look-alike checks (lines 390-695). The policy is mutated by the C4 kit instead (pnpm fuzz-ci). tsconfigFile names no file on purpose: TypeScript 7 has no JS API for Stryker's tsconfig rewrite, and vitest does not need it.",
+  "tsconfigFile": "no-tsconfig-rewrite.json",
+  "plugins": ["./node_modules/@stryker-mutator/vitest-runner/dist/src/index.js"],
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vitest.stryker.config.ts", "related": true },
+  "coverageAnalysis": "perTest",
+  "ignoreStatic": true,
+  "mutate": [
+    "packages/verifier/src/**/*.ts",
+    "packages/sanitizer/src/**/*.ts",
+    "packages/wallet-access-layer/src/resolver.ts:390-695"
+  ],
+  "concurrency": 3,
+  "timeoutMS": 60000,
+  "dryRunTimeoutMinutes": 30,
+  "reporters": ["clear-text", "progress", "json", "html"],
+  "jsonReporter": { "fileName": "coverage/mutation/mutation.json" },
+  "htmlReporter": { "fileName": "coverage/mutation/mutation.html" },
+  "tempDirName": "coverage/.stryker-tmp"
+}
