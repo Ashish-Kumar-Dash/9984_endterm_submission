@@ -2,7 +2,7 @@ import { ArrowDown, ArrowSquareOut, Broom, ChatCenteredText, CaretDown, Check, C
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { entryOf } from '@acl/help/catalogue';
-import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderField, Session, View, WordsCheckView } from './api.ts';
+import type { Action, ActOptions, BatchProposalView, ExplanationView, FeeQuote, QueueView, RenderField, Session, View, WordsCheckView } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -34,7 +34,7 @@ export interface ReminderActions {
   onCancelPay: (turn: Turn) => void;
 }
 
-export function Thread({ turns, selected, session, onSelect, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions, onQuote }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onConfirmBatch, onInitiate, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions, onQuote }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -43,6 +43,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onContinueSt
   onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onConfirmBatch?: (turn: Turn, confirm: boolean, selectedIndices?: number[]) => void;
   /** "Initiate payment" on a yes to "can you send…?". */
   onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
@@ -215,7 +216,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onContinueSt
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
               <div data-quotable className="flex max-w-full flex-col gap-3">
-                <Reply turn={t} session={session} onAct={onAct} onContinueStopped={onContinueStopped} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onInitiate={onInitiate} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+                <Reply turn={t} session={session} onAct={onAct} onContinueStopped={onContinueStopped} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onConfirmBatch={onConfirmBatch} onInitiate={onInitiate} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
               </div>
               {!t.running && t.events.length > 0 && <PrivacyReceipt events={t.events} />}
             </motion.div>
@@ -492,13 +493,133 @@ function DocContactMatchDialog({
   );
 }
 
-function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
+function BatchConfirmDialog({
+  proposal,
+  disabled,
+  onConfirm,
+  onCancel,
+}: {
+  proposal: BatchProposalView;
+  disabled: boolean;
+  onConfirm: (selectedIndices: number[]) => void;
+  onCancel: () => void;
+}) {
+  const [checked, setChecked] = useState<Set<number>>(() => new Set(proposal.steps.map((s) => s.index)));
+  const [dismissed, setDismissed] = useState(false);
+
+  const toggle = (idx: number) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const selectedIndices = proposal.steps.map((s) => s.index).filter((i) => checked.has(i));
+
+  if (dismissed) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setDismissed(false)}
+        className="inline-flex min-h-9 items-center rounded-lg border border-line bg-panel px-3 text-xs font-medium text-ink hover:border-ink-2 disabled:opacity-40"
+      >
+        Open batch confirmation checklist ({selectedIndices.length}/{proposal.steps.length})
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="batch-confirm-title"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-[2px]"
+    >
+      <div className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-panel p-5 shadow-card">
+        <div className="space-y-1.5">
+          <h2 id="batch-confirm-title" className="text-base font-semibold text-ink">
+            Confirm batch transactions
+          </h2>
+          <p className="text-sm text-ink-2">
+            {proposal.source === 'document' && proposal.document_name
+              ? `Found ${proposal.steps.length} transactions in "${proposal.document_name}". Uncheck any transaction you do not want to execute.`
+              : `Found ${proposal.steps.length} transactions in your request. Uncheck any transaction you do not want to execute.`}
+          </p>
+        </div>
+
+        <ul className="max-h-64 space-y-2 overflow-y-auto" aria-label="Batch transactions">
+          {proposal.steps.map((step) => {
+            const isChecked = checked.has(step.index);
+            return (
+              <li key={step.index}>
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-colors ${
+                    isChecked
+                      ? 'border-line bg-raised text-ink'
+                      : 'border-line/60 bg-panel/60 text-ink-3 line-through opacity-75'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    disabled={disabled}
+                    onChange={() => toggle(step.index)}
+                    className="mt-0.5 size-4 shrink-0 accent-accent"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium break-words">
+                      {step.amount} {step.token ?? '(token)'} → {step.recipient}
+                    </div>
+                    <div className="text-xs text-ink-3 break-words">{step.text}</div>
+                  </div>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setDismissed(true)}
+            className="inline-flex min-h-10 items-center rounded-xl px-3 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40"
+          >
+            Hide
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onCancel}
+            className="inline-flex min-h-10 items-center rounded-xl border border-line px-3.5 text-sm text-ink-2 hover:bg-raised disabled:opacity-40"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={disabled || selectedIndices.length === 0}
+            onClick={() => onConfirm(selectedIndices)}
+            className="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Proceed with {selectedIndices.length} transaction{selectedIndices.length === 1 ? '' : 's'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onConfirmBatch, onInitiate, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
   onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onConfirmBatch?: (turn: Turn, confirm: boolean, selectedIndices?: number[]) => void;
   onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
@@ -537,6 +658,18 @@ function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswer
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+      if (turn.batchDecision?.confirmed === false || v.batch_cancelled) return <Note tone="neutral">Batch cancelled. Nothing was prepared or signed.</Note>;
+      if (turn.batchDecision?.confirmed) return <Note tone="neutral">Confirmed {turn.batchDecision.count} of {turn.batchDecision.total} transaction{turn.batchDecision.count === 1 ? '' : 's'}. Preparing below.</Note>;
+      if (v.batch_proposal) {
+        return (
+          <BatchConfirmDialog
+            proposal={v.batch_proposal}
+            disabled={busy}
+            onConfirm={(indices) => onConfirmBatch?.(turn, true, indices)}
+            onCancel={() => onConfirmBatch?.(turn, false)}
+          />
+        );
+      }
       if (v.readiness) return <ReadinessAnswer readiness={v.readiness} disabled={busy} onInitiate={onInitiate ? () => onInitiate(turn) : undefined} />;
       if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
       if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
@@ -652,6 +785,9 @@ function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswer
       }
       return <Note tone="neutral">Stopped. Nothing was signed or sent.</Note>;
     case 'EXPLAINED': {
+      if (v.batch_cancelled || turn.batchDecision?.confirmed === false) {
+        return <Note tone="neutral">Batch cancelled. Nothing was prepared or signed.</Note>;
+      }
       if (v.reminder_cancelled) {
         return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
       }

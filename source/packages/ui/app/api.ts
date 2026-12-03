@@ -172,6 +172,21 @@ export interface View {
   stopped?: { continuable: boolean } | null;
   /** Offered when a normal send mentions a future time (DEFERRED). */
   defer_reminder?: { due_at: string; due_display: string } | null;
+  /** Pending multi-recipient batch awaiting checklist confirmation. */
+  batch_proposal?: BatchProposalView | null;
+  batch_cancelled?: boolean;
+}
+
+export interface BatchProposalView {
+  source: 'chat' | 'document';
+  document_name?: string;
+  steps: Array<{
+    index: number;
+    text: string;
+    amount: string;
+    token: string | null;
+    recipient: string;
+  }>;
 }
 
 export type ReminderStatus = 'PENDING' | 'SNOOZED' | 'TRIGGERED' | 'PAID' | 'DISMISSED';
@@ -434,6 +449,13 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     /** Starts the next payment of a typed list once this one (`request_id`) was sent and checked. 409 if it may not. */
     queueNext: (request_id: string) => post<{ request_id: string }>('queue-next', { request_id }),
+    /** Confirms or cancels a multi-recipient batch with the user's checked transaction indices. */
+    confirmBatch: (request_id: string, confirm: boolean, selected_indices?: number[]) =>
+      post<{ request_id: string | null }>('confirm-batch', {
+        request_id,
+        confirm,
+        ...(selected_indices ? { selected_indices } : {}),
+      }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
     confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false, words_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice, words_ack }),
