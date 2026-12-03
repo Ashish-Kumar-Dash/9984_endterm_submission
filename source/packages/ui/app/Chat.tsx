@@ -6,7 +6,7 @@ import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderFi
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
-import { formatSize } from './documents-api.ts';
+import { formatSize, previewOf } from './documents-api.ts';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
 import { useStageProgression } from './useStageProgression.ts';
@@ -170,13 +170,18 @@ export function Thread({ turns, selected, session, onSelect, onAct, onContinueSt
                   <ul className="flex flex-wrap justify-end gap-2" aria-label="Attached documents">
                     {t.documents.map((d) => {
                       const badge = d.type === 'text' ? 'TXT' : d.type === 'image' ? 'QR' : d.type.toUpperCase();
+                      const preview = previewOf(d.id);
                       return (
                         <li
                           key={d.id}
                           title={`${d.name} · ${badge} · ${formatSize(d.size)} · untrusted`}
                           className="lift flex min-h-24 w-36 flex-col justify-between rounded-xl border border-line bg-panel p-3 shadow-card"
                         >
-                          <p className="line-clamp-2 break-words text-xs font-medium text-ink">{d.name}</p>
+                          {preview ? (
+                            <img src={preview} alt={d.name} className="mb-2 h-20 w-full rounded-md bg-white object-contain" />
+                          ) : (
+                            <p className="line-clamp-2 break-words text-xs font-medium text-ink">{d.name}</p>
+                          )}
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex w-fit items-center rounded-md bg-raised px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-2">
                               {badge}
