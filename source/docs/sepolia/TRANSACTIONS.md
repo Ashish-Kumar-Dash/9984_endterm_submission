@@ -114,7 +114,7 @@ saved as contacts "Alice" and "Bob".
 - #22, #23 `PENDING`: mined in blocks 12183169 and 12183212, a few minutes after sending.
 - #4–#7 `UNVERIFIED`: mined in blocks 12174579, 12174719, 12175487 and 12175508.
 
-So the app's status lagged or stopped short for these; no funds were lost. The cause is not investigated here.
+The app's status therefore lagged or stopped short for these rows; no funds were lost. The cause is not investigated here.
 
 ## Account C (teammate)
 

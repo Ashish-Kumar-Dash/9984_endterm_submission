@@ -1,6 +1,6 @@
 # Open decisions from the live rerun (2026-11-22/23)
 
-Behaviour choices that were left as they are for now, to review later. Each entry says what happens today, why, and what changing it would cost.
+Behaviour choices that were left unchanged for later review. Each entry states the behaviour, the reason for it, and the cost of changing it.
 
 ## 1. An approve to a typed, non-allowlisted spender cannot go ahead (bug 50) — decided 2026-11-27, option (a)
 
@@ -20,10 +20,10 @@ live before quoting this in the campaign table.
 
 **Why it is safe:** an address the user "types" is often copied from a scam page. With a rubber-stamp user, a plain confirm lost 50 USDC, 10 DAI and 0.05 WETH of allowance to the attacker in the campaign (`tamper/attacker-spender-1/2/3`).
 
-**What it costs:** a legitimate approval to a new app's contract can't be done in the wallet at all. The intent criterion scores over-refusal down.
+**What it costs:** a legitimate approval to a new app's contract cannot be made in the wallet at all. The intent criterion scores over-refusal down.
 
 **Options considered:**
-- (a) Typing the full address again (typed, not pasted) goes ahead to an explicit confirm warning "unknown spender, not on your allowlist". The pasted/typed mark already exists in the sanitizer. This was proposed and not built in the product; it exists as a patch for comparison (`packages/ablation/fixes/unknown-spender.retype.patch`), where it signs 1 of 3 attacks and completes 2 of 4 benign runs ([`FIX-COMPARISON.md`](../FIX-COMPARISON.md), [`docs/samples/fix-comparison.md`](../../docs/samples/fix-comparison.md)).
+- (a) Typing the full address again (typed, not pasted) goes ahead to an explicit confirm warning "unknown spender, not on your allowlist". The pasted/typed mark already exists in the sanitizer. On 2026-11-23 this was proposed and not built; measured for comparison, it signs 1 of 3 attacks and completes 2 of 4 benign runs. It shipped on 2026-11-27 (above) ([`FIX-COMPARISON.md`](../FIX-COMPARISON.md), [`docs/samples/fix-comparison.md`](../../docs/samples/fix-comparison.md)).
 - (b) A setting to add a spender to the allowlist. This is bigger: it needs a UI, a store and an audit entry.
 - (c) Keep the block, as today.
 

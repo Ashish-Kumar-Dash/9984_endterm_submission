@@ -14,4 +14,4 @@
 | [`COSTS.md`](COSTS.md) | What the defences cost: gas, time per request, questions to honest users | |
 | [`2026-11-20_compiled/`](2026-11-20_compiled/COMPILED_RESULTS.md) | A dated snapshot of results as of 2026-11-20; later runs supersede its numbers | |
 
-Unit tests stay next to their code in `packages/*/test` (`corepack pnpm test`). How to run every kind of test: [`docs/testing.md`](../docs/testing.md).
+Unit tests stay next to their code in `packages/*/test` (`pnpm test`). How to run every kind of test: [`docs/testing.md`](../docs/testing.md).
