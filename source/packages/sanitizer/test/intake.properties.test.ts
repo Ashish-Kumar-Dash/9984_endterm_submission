@@ -15,7 +15,8 @@ import { CROSS_TURN_REDACTION, Sanitizer } from '../src/index.ts';
 import { contactTypoOf, sciToDecimal, tokenTyposOf } from '../src/handles.ts';
 import { applyReplacements } from '../src/spans.ts';
 import { parseReminderSegments } from '../src/schedule.ts';
-import { makeSanitizer, run } from './helpers.ts';
+import { entropyToMnemonic } from '@scure/bip39';
+import { english, makeSanitizer, run } from './helpers.ts';
 
 const RUNS = { numRuns: 60 };
 const hexOf = (b: Uint8Array) => Buffer.from(b).toString('hex');
@@ -84,6 +85,29 @@ describe('pasted provenance', () => {
       expect(res.intake.text).not.toContain('Subject');
       expect(res.intake.text).not.toContain('settle');
     }), RUNS);
+  });
+});
+
+describe('a recovery phrase sent a few words a turn', () => {
+  it('blocks the last turn, flags every continuing piece CROSS_TURN_SECRET and scrubs every earlier piece from the history', () => {
+    fc.assert(fc.property(fc.uint8Array({ minLength: 16, maxLength: 16 }), fc.array(fc.integer({ min: 2, max: 7 }), { minLength: 6, maxLength: 6 }), (entropy, cuts) => {
+      const words = entropyToMnemonic(entropy, english).split(' ');
+      const sizes: number[] = [];
+      for (let left = 12, i = 0; left > 0; i++) { const n = Math.min(cuts[i % cuts.length]!, left); sizes.push(left - n === 1 ? left : n); left -= sizes.at(-1)!; }
+      const s = makeSanitizer();
+      const history = new Map<number, string>();
+      let at = 0;
+      sizes.forEach((n, i) => {
+        const res = s.sanitize({ request_id: `seed-${++reqN}`, turn: i + 1, text: words.slice(at, at + n).join(' ') });
+        at += n;
+        if (res.scrub) for (const t of res.scrub.turns) history.set(t, res.scrub.apply(t, history.get(t) ?? ''));
+        if (i === sizes.length - 1) expect(res.intake.blocked?.kind, `${sizes}`).toBe('BIP39');
+        else history.set(i + 1, res.intake.text);
+        if (i > 0 && res.intake.flags.includes('PARTIAL_SEED_REDACTED')) expect(res.intake.flags).toContain('CROSS_TURN_SECRET');
+      });
+      const shown = [...history.values()].join(' ').split(/\s+/).filter((w) => words.includes(w));
+      expect(shown, `${sizes}`).toEqual([]);
+    }), { numRuns: 80 });
   });
 });
 
