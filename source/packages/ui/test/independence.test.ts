@@ -77,12 +77,31 @@ describe('independenceCheck (to-do 9)', () => {
     const live = row({ ...sepolia, livePermissions: 2 }, 'exit');
     expect(live.now).toContain('2 live session permissions');
     expect(live.now).toContain('Save revoke kit');
-    expect(live.now).toContain('an outside node takes it');
+    expect(live.now).toContain('sent by your wallet, through the RPC it uses, which is not only on this computer');
+    expect(live.now).not.toMatch(/outside (node|service)/);
     expect(live.hosting).toBe('PARTLY');
     expect(live.remove).toContain('cast send');
     const ownNode = { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: '127.0.0.1', where: 'LOCAL' as const } };
-    expect(row({ ...sepolia, livePermissions: 1, chain: ownNode }, 'exit').hosting).toBe('SELF');
+    const gateway = { ...sepolia.wallet, route: 'GATEWAY_ONLY' as const };
+    expect(row({ ...sepolia, livePermissions: 1, chain: ownNode, wallet: gateway }, 'exit').hosting).toBe('SELF');
     expect(row({ ...sepolia, livePermissions: 1, chain: { ...sepolia.chain, local: true, mode: 'LOCAL_MODE' } }, 'exit').hosting).toBe('SELF');
+  });
+
+  // Review R1: the in-app Revoke is confirmed in the wallet, which sends it through its own RPC.
+  it('the exit kit is no more local than the wallet that sends the revoke', () => {
+    const ownNode = { ...sepolia.chain, mode: 'USER_NODE', ownNode: { host: '127.0.0.1', where: 'LOCAL' as const } };
+    const rows = independenceCheck({ ...sepolia, livePermissions: 1, chain: ownNode });
+    expect(rows.find((r) => r.part === 'wallet')!.hosting).toBe('PARTLY');
+    expect(rows.find((r) => r.part === 'exit')!.hosting).toBe('PARTLY');
+    expect(independenceSummary(rows)).toBe('2 of 4 run only on this computer.');
+  });
+
+  it('a gateway-only wallet on a partly-outside or missing chain is not called an outside service', () => {
+    for (const mode of ['HELIOS', 'NONE']) {
+      const wallet = row({ ...sepolia, livePermissions: 1, wallet: { ...sepolia.wallet, route: 'GATEWAY_ONLY' }, chain: { ...sepolia.chain, mode } }, 'wallet');
+      expect(wallet.now).toContain('not only on this computer');
+      expect(wallet.now).not.toContain('outside service');
+    }
   });
 
   it('never counts more parts as local than the chain allows', () => {

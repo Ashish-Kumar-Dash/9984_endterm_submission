@@ -165,7 +165,7 @@ Steps are bullets.
 - Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
 - Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
 - While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
-- A wallet that reads through this computer's gateway, and the revoke, go through Chain access, so they are On this computer only when it is.
+- A wallet that reads through this computer's gateway is On this computer only when Chain access is. The revoke is sent by your wallet, through the RPC it uses, so Exit kit is On this computer only when both are.
 
 ## history: History, Session and the trace
 
