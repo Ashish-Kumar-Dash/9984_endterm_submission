@@ -494,7 +494,10 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
       if (!yes) continue;
       prepareStreamScreen('Installing Foundry');
       const ok = await installFoundry();
-      if (!ok) continue;
+      if (!ok) {
+        await confirm('Foundry installation failed. Press Enter to continue.', true);
+        continue;
+      }
     }
     break;
   }
@@ -748,7 +751,10 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
       if (mode !== 'docker' && nextNet === 'anvil' && !report.foundry.installed) {
         if (!(await confirm('Foundry (anvil) is not installed. Install Foundry now?', true))) continue;
         prepareStreamScreen('Installing Foundry');
-        if (!(await installFoundry())) continue;
+        if (!(await installFoundry())) {
+          await confirm('Foundry installation failed. Press Enter to continue.', true);
+          continue;
+        }
       }
       writeAclConfig({
         envPath: report.envFile.path,
@@ -839,6 +845,16 @@ export async function runMainMenu(appRoot: string): Promise<void> {
 
     const chosenNet = action === 'start-other' ? (net === 'sepolia' ? 'anvil' : 'sepolia') : net;
     await confirmBranchIfAhead(report);
+
+    if (mode !== 'docker' && chosenNet === 'anvil' && !report.foundry.installed) {
+      const yes = await confirm('Foundry (anvil) is not installed. Install Foundry automatically now?', true);
+      if (!yes) continue;
+      prepareStreamScreen('Installing Foundry');
+      if (!(await installFoundry())) {
+        await confirm('Foundry installation failed. Press Enter to continue.', true);
+        continue;
+      }
+    }
 
     if (mode === 'docker') {
       if (!report.docker.running) {
