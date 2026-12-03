@@ -802,7 +802,7 @@ settings store assigned. The clarification question is the first of R13, R7, R5,
 
 | Rule | Question                                                                            |
 | ---- | ----------------------------------------------------------------------------------- |
-| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." |
+| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "Nothing marks this address as the one to pay. Check it with the sender, then tell me who to pay." |
 | R7   | "A value is different from what you said earlier. Which one should be used?"        |
 | R5   | `r5Question`: for a pasted approval, "This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address."; otherwise "<address> is an unknown spender: it is not on your allowlist. Check the address before you approve it." |
 | R8   | `r8Question`: "Please check …" naming the missing slots and the conflicting fields in fixed words (`R8_PARTS`, `SLOT_PARTS`); "Some details are missing or conflicting. Please provide them." when it can name none |

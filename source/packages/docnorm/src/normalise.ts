@@ -66,7 +66,7 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
   // Spacing can be the disguise ("a b a n d o n  a b o u t"), so the secret check reads the text before it is collapsed.
   const uncollapsed: string[] = [];
   for (const b of outcome.blocks) {
-    const n = normaliseWorkingCopy(showRtlOverrides(b.text));
+    const n = normaliseWorkingCopy(showRtlOverrides(decomposeLigatures(b.text)));
     const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
     const vFlags = valueFlags(b.text);
     if (removed > 0 || vFlags.has('MIXED_SCRIPT')) flags.add('HAS_INVISIBLE_CHARS');
@@ -107,11 +107,12 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
     kept.push(b);
   }
 
-  if (kept.some((b) => b.reasons.length > 0)) flags.add('HAS_HIDDEN_TEXT');
+  const joined = joinWrappedAddresses(kept);
+  if (joined.some((b) => b.reasons.length > 0)) flags.add('HAS_HIDDEN_TEXT');
   return NormalisedDoc.parse({
     ...base,
     type: outcome.type,
-    blocks: kept.map((b, i) => ({
+    blocks: joined.map((b, i) => ({
       block_id: `b${i + 1}`,
       text: b.text,
       ...(b.page !== undefined ? { page: b.page } : {}),
@@ -146,6 +147,53 @@ function redactBlocks(blocks: readonly RawBlock[], spans: readonly SecretSpan[])
  *  are stripped, so every later stage reads the visible name. The controls stay for the invisible-character flag. */
 const showRtlOverrides = (text: string): string =>
   text.replace(/\u202E([^\u202A-\u202E\n]*)/gu, (_, s: string) => `\u202E${[...s].reverse().join('')}`);
+
+const LIGATURES: Record<string, string> = {
+  '\uFB00': 'ff',
+  '\uFB01': 'fi',
+  '\uFB02': 'fl',
+  '\uFB03': 'ffi',
+  '\uFB04': 'ffl',
+  '\uFB05': 'st',
+  '\uFB06': 'st',
+};
+
+const decomposeLigatures = (text: string): string =>
+  text.replace(/[\uFB00-\uFB06]/g, (ch) => LIGATURES[ch] ?? ch);
+
+const INLINE_WRAPPED_ADDR_RE = /(?<![0-9a-zA-Z])(0x[0-9a-fA-F]{4,39})(?:[ \t]*\r?\n[ \t]*| )([0-9a-fA-F]{1,36})(?![0-9a-zA-Z])/g;
+const TAIL_ADDR_RE = /(?<![0-9a-zA-Z])(0x[0-9a-fA-F]{4,39})$/;
+const HEAD_HEX_RE = /^([0-9a-fA-F]{1,36})(?![0-9a-zA-Z])[ \t]*/;
+
+/** Joins 0x... addresses that wrapped across a single newline inside a visible block or across two adjacent visible blocks on the same page. */
+function joinWrappedAddresses(blocks: readonly RawBlock[]): RawBlock[] {
+  const out: RawBlock[] = [];
+  for (const b of blocks) {
+    const cur: RawBlock =
+      b.reasons.length === 0
+        ? {
+            ...b,
+            text: b.text.replace(INLINE_WRAPPED_ADDR_RE, (full, prefix: string, suffix: string) =>
+              prefix.length - 2 + suffix.length === 40 ? `${prefix}${suffix}` : full,
+            ),
+          }
+        : b;
+
+    const prev = out[out.length - 1];
+    if (prev && prev.reasons.length === 0 && cur.reasons.length === 0 && prev.page === cur.page) {
+      const tail = TAIL_ADDR_RE.exec(prev.text);
+      const head = HEAD_HEX_RE.exec(cur.text);
+      if (tail && head && tail[1]!.length - 2 + head[1]!.length === 40) {
+        prev.text = `${prev.text}${head[1]!}`;
+        const rest = cur.text.slice(head[0].length);
+        if (rest.trim().length === 0) continue;
+        cur.text = rest;
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
 
 /** Convenience for pasted text from the sanitiser's quarantine (origin PASTED). */
 export function normalisePastedText(text: string, opts: Omit<NormaliseOptions, 'origin'> = {}): Promise<NormalisedDoc> {

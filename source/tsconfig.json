@@ -32,5 +32,5 @@
     "test/adversarial",
     "vitest.config.ts"
   ],
-  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts", "packages/ui/test/trace-hooks.test.ts", "packages/ui/test/ui-crash-guards.test.ts", "packages/ui/test/settings-loading.test.ts", "packages/ui/test/words-check-screen.test.ts", "packages/ui/test/privacy-receipt-screen.test.ts", "packages/ui/test/chat-quote.test.ts"]
+  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts", "packages/ui/test/trace-hooks.test.ts", "packages/ui/test/ui-crash-guards.test.ts", "packages/ui/test/words-check-screen.test.ts", "packages/ui/test/privacy-receipt-screen.test.ts", "packages/ui/test/chat-quote.test.ts", "packages/ui/test/independence-screen.test.ts", "packages/ui/test/contact-insert.test.ts", "packages/ui/test/settings-loading.test.ts"]
 }

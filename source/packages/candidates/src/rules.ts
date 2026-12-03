@@ -41,7 +41,13 @@ export interface LlmLabels {
 
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
-const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address/i;
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address|\b(?:send|pay|transfer)\s+(?:[\d.,]+\s*(?:eth|ether|usdc|usdt|dai|weth|wbtc|tokens?)?|funds|money|payment|(?:the\s+)?(?:amount|total|balance|sum)(?:\s+due)?)\s+to\b/i;
+/**
+ * A line that says not to pay ("Do not send anything to 0x…", "we no longer use this address") names an address to
+ * avoid: it is no pay-to wording, so a lone address on it stays P2_PAYEE_UNLABELLED and R13 asks.
+ */
+const NEGATED_PAY = /\b(?:do\s+not|don['’]t|never|no\s+longer|not|stop|avoid|instead\s+of)\s+(?:\w+\s+){0,2}?(?:send|pay|transfer|remit|donate|use)\b/i;
+const payeeWording = (text: string) => PAYEE_CUE.test(text) && !NEGATED_PAY.test(text);
 const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
@@ -163,7 +169,7 @@ export function decide(
   const payeeCued = (o: Candidate) => {
     const prev = visibleBlocks[visibleBlocks.findIndex((b) => b.block_id === o.block_id) - 1];
     const label = prev !== undefined && prev.text.length <= 40 && !en.candidates.some((x) => x.block_id === prev.block_id && VALUE_KINDS.has(x.kind));
-    return PAYEE_CUE.test(block(o.block_id)?.text ?? '') || (label && PAYEE_CUE.test(prev.text));
+    return payeeWording(block(o.block_id)?.text ?? '') || (label && payeeWording(prev.text));
   };
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
