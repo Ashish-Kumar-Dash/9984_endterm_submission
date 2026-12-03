@@ -323,11 +323,6 @@ describe('field mapping', () => {
       expect(evaluatePolicy(toPolicyInput(limitGrant({ provenance: 'USER' }), pasted)).status).toBe('BLOCK_VIOLATION');
     });
 
-    it('passes on a quoted reply (R13 wording) only when set', () => {
-      expect(toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), { ...CTX, quoted_reply: true }).quoted_reply).toBe(true);
-      expect('quoted_reply' in toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), CTX)).toBe(false);
-    });
-
     it('a pasted revoke still goes through: it only narrows', () => {
       const pasted: PolicyContext = { ...CTX, pasted_text: true };
       expect(toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), pasted).permission_change).toEqual({ origin: 'USER_CHANNEL', widens: false });

@@ -2,12 +2,12 @@ diff --git a/packages/policy/src/policy.ts b/packages/policy/src/policy.ts
 index 1c31f3a..3fd6725 100644
 --- a/packages/policy/src/policy.ts
 +++ b/packages/policy/src/policy.ts
-@@ -182,7 +182,7 @@ const unlabelledPayee = (pi: PolicyInput) =>
+@@ -154,7 +154,7 @@ const unlabelledPayee = (pi: PolicyInput) =>
    (pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE') && pi.recipient !== null && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_PAYEE_UNLABELLED');
  const r13: Rule = (pi) => [
    ...(pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []),
--  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', `${payeeSource(pi)} does not say this address is the one to pay.`)] : []),
-+  ...(unlabelledPayee(pi) ? [fire('R13', 'BLOCK_VIOLATION', `${payeeSource(pi)} does not say this address is the one to pay.`)] : []),
+-  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', 'The document does not say this address is the one to pay.')] : []),
++  ...(unlabelledPayee(pi) ? [fire('R13', 'BLOCK_VIOLATION', 'The document does not say this address is the one to pay.')] : []),
  ];
  
  const r14: Rule = (pi) =>
