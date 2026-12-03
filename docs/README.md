@@ -182,7 +182,7 @@ graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, r
 | `pnpm test`                                                                 | 235 s on an idle machine; about 19 min with `--maxWorkers=3` on a loaded one |
 | `pnpm typecheck`                                                            | 16 s                                                                         |
 | `pnpm ablation`                                                             | 17.7 s (760 runs)                                                            |
-| `pnpm repro`                                                                | 91–125 s (sweeps on 4 jobs); `--quick` 16 s                                  |
+| `pnpm repro`                                                                | 1.5–3.5 min on 16 cores, by load (91 s idle, 198 s busy); `--quick` 16 s idle|
 | The 50-test on-chain slice with the real model                              | about 25 min on a CPU                                                        |
 | The full on-chain campaign (2,468 document tests)                           | 11.5 h on an RTX 3050 laptop GPU                                             |
 
