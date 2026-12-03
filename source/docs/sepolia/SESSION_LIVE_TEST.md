@@ -41,15 +41,15 @@ start the server with `ACL_UI_ORIGIN=http://127.0.0.1:5174`. `ACL_DEV_UI=1` keep
 
 1. **Connect and fund.** Connect MetaMask. Settings > Session permissions shows the session key; press *Send it 0.005
    ETH for gas* and confirm in MetaMask.
-2. **a. Grant.** Type `let the session pay soham up to 0.001 ETH a day for 7 days`. Confirm in the app, then approve
+2. **a. Grant.** Type `let the session pay riley up to 0.001 ETH a day for 7 days`. Confirm in the app, then approve
    MetaMask's permission screen. Settings > Session permissions then lists it.
 3. **Automatic signing on.** Settings > How transactions are signed > *Sign automatically within my limits*, Save.
-4. **b. Inside the limit.** `pay soham 0.0005 ETH`. Expected: no MetaMask window; the session key signs.
-5. **c. Over the limit.** `pay soham 0.002 ETH`. Expected: MetaMask opens. Reject.
-6. **d. Another recipient.** `pay shivam 0.0005 ETH`. Expected: MetaMask opens. Reject.
+4. **b. Inside the limit.** `pay riley 0.0005 ETH`. Expected: no MetaMask window; the session key signs.
+5. **c. Over the limit.** `pay riley 0.002 ETH`. Expected: MetaMask opens. Reject.
+6. **d. Another recipient.** `pay morgan 0.0005 ETH`. Expected: MetaMask opens. Reject.
 7. **e. Revoke.** Settings > Session permissions > Revoke; confirm in the app and in MetaMask (a `disableDelegation`
    transaction).
-8. **After the revoke.** `pay soham 0.0005 ETH`. Expected: MetaMask opens (nothing is signed automatically). Reject.
+8. **After the revoke.** `pay riley 0.0005 ETH`. Expected: MetaMask opens (nothing is signed automatically). Reject.
 
 Record each request's tx hash (the chat links it) and what each screen showed. The developer trace has the policy
 input (`within_delegation_scope`, the recipient's provenance) for any step.

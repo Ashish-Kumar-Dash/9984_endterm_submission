@@ -89,7 +89,7 @@ The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT`
 
 ## Your preferences (R18)
 
-Rules in the user's own words, for example "never pay Shivam_2 any ETH", "alice gets no ETH, ever" or "ask me twice
+Rules in the user's own words, for example "never pay Morgan_2 any ETH", "alice gets no ETH, ever" or "ask me twice
 for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.json` next to the settings file
 (`packages/ui/src/preferences-api.ts`). The rule logic is in `packages/settings/src/preferences.ts`.
 
@@ -97,7 +97,7 @@ for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.
 stored rule.
 
 1. **Code finds the values.** It finds every address and every amount written in the sentence. A contact's name is
-   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Shivam_2" or "Shivam 2" is never read
+   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Morgan_2" or "Morgan 2" is never read
    as an amount. Amounts must be written in digits.
 2. **The local model reads the sentence once.** Its output grammar is built for that sentence, and every field is an
    enum of options code made:
@@ -113,7 +113,7 @@ stored rule.
    a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
    or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
-   ETH to Shivam_2 (0x90F7…b906).") and warns when:
+   ETH to Morgan_2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
    - a name or amount in the sentence is used by no rule;
    - the rule blocks every payment.
