@@ -161,7 +161,9 @@ export function findExecutablesRecursive(dir: string, names: readonly string[]):
 }
 
 /**
- * Copies a binary to `dest`, killing a running `binName` process on Windows if locked (`EBUSY`/`EPERM`/`EACCES`).
+ * Copies a binary to `dest`. On Windows a running copy locks the file (`EBUSY`/`EPERM`/`EACCES`): stop only the process
+ * running that exact file, then retry. Not every `anvil.exe` (`taskkill /IM`): another project's node, or one started
+ * from another folder, is not ours to stop. `binName` is kept for the error message.
  */
 export function copyBinarySafely(src: string, dest: string, binName: string): void {
   try {
@@ -169,8 +171,17 @@ export function copyBinarySafely(src: string, dest: string, binName: string): vo
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')) {
-      spawnSync('taskkill', ['/IM', binName, '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
-      copyFileSync(src, dest);
+      const escaped = dest.replaceAll("'", "''");
+      spawnSync('powershell', ['-NoProfile', '-Command', `Get-Process | Where-Object { $_.Path -ieq '${escaped}' } | Stop-Process -Force`], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 10_000,
+      });
+      try {
+        copyFileSync(src, dest);
+      } catch {
+        throw new Error(`${binName} at ${dest} is in use and could not be replaced; stop it and run the installer again`);
+      }
       return;
     }
     throw err;
