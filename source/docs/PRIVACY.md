@@ -44,6 +44,25 @@ We decided not to build it, for three reasons **[inference]**:
   pass (`<ADDR_1>`, `<NAME_1>`), and the user approves a preview of each body. What is missing is the preview screen in
   the app, the relay itself, and a fresh Tor circuit per session so the IP does not undo the unlinkable payment.
 
+### Why the app does not use encrypted inference (FHE) either
+
+Encrypted inference is the other way to use a remote model privately, and it hides what zk-API leaves visible: the
+prompt. Belfort's Bel-0 runs Llama 3.1 8B on prompts encrypted with fully homomorphic encryption, and only the client
+holds the decryption key **[source]** ([introduction](https://bel.belfortlabs.com/about/introduction)). We do not use it,
+for four reasons **[inference]**:
+
+- **Metadata still leaks.** The operator still sees when a request is sent, from which address, and roughly how large
+  it is **[source]**. These are the same links the RPC protections above address.
+- **It needs a provider the user cannot host.** The preview runs on eight NVIDIA B200 GPUs as a hosted research
+  preview **[source]**. That is a required third party, which a local model avoids.
+- **It does not fit a wallet request.** Prompts are limited to 128 tokens (513 counting the answer), no history is kept
+  between requests, output runs at about 1.7 tokens per second, and all preview users share one secret key **[source]**
+  ([limitations](https://bel.belfortlabs.com/about/limitations)).
+- **Confidentiality is not correctness.** Bel-0 gives no proof of correct computation **[source]**, so a dishonest
+  server could return any proposal. This would not weaken signing here. The access layer checks every model proposal
+  against what the user authorised, outside the model, so a dishonest server is handled the same way as a
+  prompt-injected local model.
+
 ## 1. When zk-API's unlinkability holds
 
 zk-API makes the *payment* unlinkable. One deposit funds a private note, and each session pays with a Groth16 proof
