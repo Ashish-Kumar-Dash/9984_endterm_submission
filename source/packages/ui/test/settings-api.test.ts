@@ -307,19 +307,19 @@ describe('transcripts', () => {
   const TEXT = 'Send 0.01 ETH to Alice';
   const received = (log: AuditLog, request_id: string) => log.eventsAfter(request_id, 0, 50).find((e) => e.event.event === 'request.received')?.event.data;
 
-  it('ON keeps the request text; OFF keeps only the keyed hash', async () => {
+  it('ON (the default) keeps the request text; OFF keeps only the keyed hash', async () => {
     const dir = tmp();
     const api = apiAt(join(dir, 'settings.json'));
-    const offLog = new AuditLog({ path: join(dir, 'off.db'), keyHex: randomBytes(32).toString('hex'), ...auditLogOptions(api.privacy()) });
-    const off = await submit(api, orchestrator(live(api), offLog), TEXT);
-    expect(received(offLog, off.request_id)).toEqual({ text_hash: offLog.textHash(TEXT) });
+    const onLog = new AuditLog({ path: join(dir, 'on.db'), keyHex: randomBytes(32).toString('hex'), ...auditLogOptions(api.privacy()) });
+    const on = await submit(api, orchestrator(live(api), onLog), TEXT);
+    expect(received(onLog, on.request_id)).toEqual({ text_hash: onLog.textHash(TEXT), text: TEXT });
 
     let saved = 0;
     const api2 = apiAt(join(dir, 'settings2.json'), { onSaved: () => { saved++; } });
-    expect(call(api2, 'save', { permission: 'CONFIRM_ALL', limits: [], privacy: { ...DEFAULT_PRIVACY, transcripts: 'ON' } }).status).toBe(200);
+    expect(call(api2, 'save', { permission: 'CONFIRM_ALL', limits: [], privacy: { ...DEFAULT_PRIVACY, transcripts: 'OFF' } }).status).toBe(200);
     expect(saved).toBe(1);
-    const onLog = new AuditLog({ path: join(dir, 'on.db'), keyHex: randomBytes(32).toString('hex'), ...auditLogOptions(api2.privacy()) });
-    const on = await submit(api2, orchestrator(live(api2), onLog), TEXT);
-    expect(received(onLog, on.request_id)).toEqual({ text_hash: onLog.textHash(TEXT), text: TEXT });
+    const offLog = new AuditLog({ path: join(dir, 'off.db'), keyHex: randomBytes(32).toString('hex'), ...auditLogOptions(api2.privacy()) });
+    const off = await submit(api2, orchestrator(live(api2), offLog), TEXT);
+    expect(received(offLog, off.request_id)).toEqual({ text_hash: offLog.textHash(TEXT) });
   });
 });
