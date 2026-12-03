@@ -1154,12 +1154,17 @@ export function App() {
           )}
           <Composer
             disabled={!session?.from || busy}
+            uploading={docs.uploading}
             onSend={send}
             onStop={stoppableId ? () => void stop(stoppableId) : undefined}
             insert={insert}
             quote={quote}
             recall={recall}
             hasAttachments={docs.attached.length > 0}
+            onPasteFiles={(files) => {
+              if (!session?.from || busy || docs.uploading || docs.attached.length >= MAX_ATTACHMENTS) return;
+              void docs.upload(files.slice(0, MAX_ATTACHMENTS - docs.attached.length));
+            }}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
           />
