@@ -210,7 +210,8 @@ The 3,110-attack injection campaign is committed and summarised in
   Reject) or `FAILED` before anything was broadcast or by a mined revert (`RETRYABLE_FAILURES`) once more, as a new
   request from the same resolved intent: policy, build, verify and policy again with the chain as it is now. Nothing
   of the old payload, digest or signature is reused, R9's `imperative` is off so it never signs automatically, and a
-  `PREPARE` request stays `PREPARE` (it stops at `VERIFIED`). Refused once retried (`ALREADY_RETRIED`), when a failure
+  `PREPARE` request stays `PREPARE` (it stops at `VERIFIED`). Refused once retried (`ALREADY_RETRIED`), when a rule that depends only on the request's own content blocked it
+  (R1, R5, R6, R7, R10, R12, R14, R15, R16, R17: `SECURITY_BLOCK`, bug 97), when a failure
   may have left a live transaction (`MAY_BE_SENT`), and when a contact it pays was deleted or now has another address
   (`CONTACT_CHANGED`) (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The new request's `request.received` and
   `intent.proposed` audit events carry `{source: 'RETRY', retry_of}`, linking it to the original.
