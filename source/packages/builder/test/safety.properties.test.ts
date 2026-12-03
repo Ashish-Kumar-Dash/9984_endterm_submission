@@ -8,7 +8,7 @@ import { concatHex, decodeFunctionData, getAddress, pad, toHex, type Address, ty
 import { describe, expect, it } from 'vitest';
 import { ERC20_ABI, compileAndBuildAction, watchedAllowancesFor, type BuilderInput } from '../src/builder.ts';
 import {
-  DELEGATION_FRAMEWORK, PermissionScopeError, ROOT_AUTHORITY, assertValidScope, caveatsFor, scopeFromDelegation, scopeWithin,
+  DELEGATION_FRAMEWORK, PermissionScopeError, ROOT_AUTHORITY, assertValidScope, caveatsFor, decodePermissionContext, encodePermissionContext, scopeFromDelegation, scopeWithin,
   type Caveat, type Delegation, type PermissionScope,
 } from '../src/permission.ts';
 
@@ -89,6 +89,7 @@ describe('scopeFromDelegation', () => {
     'ERC-20 terms with bytes appended': ['ERC20', 'BAD_TERMS', (cs, _s, x) => replace(cs, E.ERC20PeriodTransferEnforcer, `${termsOf(cs, E.ERC20PeriodTransferEnforcer)}${'ab'.repeat(1 + (x % 8))}`)],
     'ERC-20 limit that also allows exact calldata': ['ERC20', 'UNEXPECTED_CAVEAT', (cs) => [...cs, cav(E.ExactCalldataEnforcer, '0x')]],
     'ERC-20 limit with a target other than the token': ['ERC20', 'UNEXPECTED_CAVEAT', (cs, _s, _x, other) => [...cs, cav(E.AllowedTargetsEnforcer, other.toLowerCase() as Hex)]],
+    'ERC-20 limit allowing the token and one more target': ['ERC20', 'UNEXPECTED_CAVEAT', (cs, s, _x, other) => [...cs, cav(E.AllowedTargetsEnforcer, concatHex([s.token as Hex, other]))]],
     'recipient binding at another offset': ['ERC20', 'BAD_TERMS', (cs, s, x, other) => [...cs.filter((c) => !isEnforcer(c, E.AllowedCalldataEnforcer)), cav(E.AllowedCalldataEnforcer, concatHex([word(5 + (x % 100)), pad(s.recipient ?? other, { size: 32 })]))]],
     'recipient binding that is not a padded address': ['ERC20', 'BAD_TERMS', (cs, s, x, other) => [...cs.filter((c) => !isEnforcer(c, E.AllowedCalldataEnforcer)), cav(E.AllowedCalldataEnforcer, concatHex([word(4), toHex(1 + (x % 255), { size: 12 }), s.recipient ?? other]))]],
     'native terms with bytes appended': ['ETH', 'BAD_TERMS', (cs, _s, x) => replace(cs, E.NativeTokenPeriodTransferEnforcer, `${termsOf(cs, E.NativeTokenPeriodTransferEnforcer)}${'cd'.repeat(1 + (x % 8))}`)],
@@ -171,5 +172,17 @@ describe('compileAndBuildAction: the action call is exactly the intent', () => {
       const tokens = i.action === 'TRANSFER_ERC20' ? [i.tokenAddress] : i.action === 'TRANSFER_NATIVE' ? i.registryTokens : [];
       expect(got).toEqual(tokens.flatMap((token) => i.knownSpenders.map((spender) => ({ token, spender }))));
     }), RUNS);
+  });
+});
+
+describe('decodePermissionContext', () => {
+  it('reads back what encodePermissionContext wrote, and refuses anything cut short or garbled with BAD_CONTEXT', () => {
+    fc.assert(fc.property(scopeArb, fc.nat(), fc.uint8Array({ minLength: 0, maxLength: 80 }), (s, cut, junk) => {
+      const ctx = encodePermissionContext([delegationOf(s)]);
+      expect(scopeFromDelegation(decodePermissionContext(ctx)[0]!, s.chain_id).token).toEqual(s.token);
+      const short = ctx.slice(0, 2 + 2 * (1 + (cut % ((ctx.length - 2) / 2 - 1)))) as Hex;
+      expect(codeOf(() => decodePermissionContext(short))).toBe('BAD_CONTEXT');
+      expect(codeOf(() => decodePermissionContext(toHex(junk)))).toBe('BAD_CONTEXT');
+    }), { numRuns: 60 });
   });
 });

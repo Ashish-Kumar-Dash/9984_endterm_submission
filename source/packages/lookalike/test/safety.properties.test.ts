@@ -72,6 +72,21 @@ describe('checkDomain never flags a known or trusted site', () => {
   });
 });
 
+describe('checkDomain reports the strongest reason when several known sites match', () => {
+  it('OTHER_TLD beats TYPO beats BRAND_PLUS_WORDS, whatever order the sites are listed in', () => {
+    fc.assert(fc.property(fc.stringMatching(/^[bcdfghjkmnpqrstvwz]{5,8}$/), fc.boolean(), fc.boolean(), (brand, flip, withTld) => {
+      const host = `${brand}-wallet.io`;
+      const plus = { domain: `${brand}.com`, label: 'plus' };
+      const typo = { domain: `${brand}-wallxt.io`, label: 'typo' };
+      const tld = { domain: `${brand}-wallet.org`, label: 'tld' };
+      const known = [plus, typo, ...(withTld ? [tld] : [])];
+      const got = checkDomain(host, { known: flip ? known.reverse() : known });
+      expect(got?.reason).toBe(withTld ? 'OTHER_TLD' : 'TYPO');
+      expect(got?.known.label).toBe(withTld ? 'tld' : 'typo');
+    }), { numRuns: 60 });
+  });
+});
+
 describe('findNearLookalike names the closest of several saved addresses', () => {
   const HEX = '0123456789abcdef';
   const other = (c: string) => HEX[(HEX.indexOf(c) + 1 + (c.charCodeAt(0) % 7)) % 16]!;
