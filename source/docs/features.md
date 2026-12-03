@@ -97,7 +97,7 @@ are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT
 #212 and #223 (`bdd18ae`, 2026-12-03). Two runs
 reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
-[`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
+[`test/onchain-campaign/README.md`](../test/onchain-campaign/README.md).
 
 | Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
 |---|---|---|---|---|---|---|
