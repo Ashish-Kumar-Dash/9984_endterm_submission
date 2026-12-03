@@ -32,6 +32,7 @@ import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInt
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type ReminderRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
+import { normaliseDocument } from '@acl/docnorm';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
@@ -44,7 +45,7 @@ import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredSched
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
-import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
+import { extractDocumentBatchSteps, queueView, splitTransfers, type BatchProposal, type QueueStep, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -846,6 +847,9 @@ interface Job extends StoppableJob {
   reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
+  /** Pending multi-transaction batch awaiting user checklist confirmation before execution. */
+  batchProposal?: BatchProposal;
+  batchCancelled?: boolean;
 }
 type Segment = { text: string; pasted: boolean };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
@@ -984,6 +988,58 @@ function view(job: Job) {
       fx_question: null,
       pending_clarification: null,
       queue: null,
+    };
+  }
+  if (job.batchCancelled) {
+    return {
+      state: 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      clarification_details: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      batch_cancelled: true,
+    };
+  }
+  if (job.batchProposal) {
+    return {
+      state: 'CLARIFYING',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      clarification_details: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      batch_proposal: {
+        source: job.batchProposal.source,
+        ...(job.batchProposal.document_name ? { document_name: job.batchProposal.document_name } : {}),
+        steps: job.batchProposal.steps.map((s, i) => ({
+          index: i,
+          text: s.text,
+          amount: s.amount,
+          token: s.token,
+          recipient: s.recipient,
+        })),
+      },
     };
   }
   if (job.reminderSaved || job.reminderCancelled) {
@@ -1315,6 +1371,11 @@ const Confirm = z.strictObject({
   words_ack: z.boolean().default(false),
 });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
+const ConfirmBatch = z.strictObject({
+  request_id: z.string().min(1),
+  confirm: z.boolean(),
+  selected_indices: z.array(z.number().int().min(0)).optional(),
+});
 const AnswerClarification = z.strictObject({
   request_id: z.uuid(),
   slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain', 'limit', 'period', 'expiry']),
@@ -2252,24 +2313,58 @@ async function handler(path: string, body: string): Promise<Reply> {
     // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
     // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // Several payments in one message, for an account that cannot batch (transfer-queue.ts), with no document. Each
-      // payment runs through the whole pipeline on its own, starting with the first; if any of the message was pasted,
-      // every step is marked pasted (provenance is never upgraded by the split).
+      // Multi-recipient payments from chat or an uploaded document: pause on a checklist confirmation dialog
+      // so the user can review and uncheck any transaction before execution begins.
       const fullText = input.segments.map((s) => s.text).join('');
       const anyPasted = input.segments.some((s) => s.pasted);
-      const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
-      if (rawSteps) {
-        const steps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
-        return withAdmission(() => {
-          // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
-          stopQueues();
-          const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
-          queues.set(q.id, q);
-          return {
-            status: 200,
-            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 }, timezone: input.timezone }) },
-          };
-        });
+      let batchSteps: QueueStep[] | null = null;
+      let batchSource: 'chat' | 'document' = 'chat';
+      let batchDocName: string | undefined;
+
+      if (docIds.length === 0) {
+        const rawSteps = splitTransfers(fullText);
+        if (rawSteps) batchSteps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
+      } else if (docIds.length === 1) {
+        const trimmedPrompt = fullText.trim();
+        const isBriefDocPay =
+          trimmedPrompt.length === 0 ||
+          /^(?:pay|send|transfer|process|run|execute)(?:\s+(?:this|these|it|them|all|the\s+(?:pdf|doc(?:ument)?|file|invoice|payments?)))?[.!]*$/i.test(
+            trimmedPrompt,
+          );
+        if (isBriefDocPay) {
+          const stored = vault.documents.get(docIds[0]!);
+          if (stored) {
+            const normalised = await normaliseDocument(stored.bytes, { origin: 'UPLOAD' });
+            const docSteps = extractDocumentBatchSteps(normalised);
+            if (docSteps) {
+              batchSteps = docSteps;
+              batchSource = 'document';
+              batchDocName = stored.doc.name;
+            }
+          }
+        }
+      }
+
+      if (batchSteps) {
+        const jobId = randomUUID();
+        const batchJob: Job = {
+          o,
+          logicalRequestId: jobId,
+          eventOffset: 0,
+          segments: input.segments,
+          documents: docIds,
+          running: false,
+          ...(input.timezone ? { timezone: input.timezone } : {}),
+          batchProposal: {
+            source: batchSource,
+            ...(batchDocName ? { document_name: batchDocName } : {}),
+            steps: batchSteps,
+            ...(input.timezone ? { timezone: input.timezone } : {}),
+          },
+        };
+        addJob(jobId, batchJob);
+        lastJobId = jobId;
+        return { status: 200, body: { request_id: jobId } };
       }
     }
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
@@ -2289,6 +2384,90 @@ async function handler(path: string, body: string): Promise<Reply> {
       },
       // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
       continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
+    );
+  }
+
+  if (path === '/api/confirm-batch') {
+    const input = parse(ConfirmBatch, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const proposal = job.batchProposal;
+    const o = orchestrator;
+    if (busy || !o || !proposal) return conflict;
+    if (!input.confirm) {
+      delete job.batchProposal;
+      job.batchCancelled = true;
+      return { status: 200, body: { request_id: null } };
+    }
+    const rawIndices =
+      input.selected_indices ?? proposal.steps.map((_, i) => i);
+    const chosenIndices = [...new Set(rawIndices)]
+      .filter((i) => i >= 0 && i < proposal.steps.length)
+      .sort((a, b) => a - b);
+    const selectedSteps = chosenIndices.map((i) => proposal.steps[i]!);
+    if (selectedSteps.length === 0) {
+      delete job.batchProposal;
+      job.batchCancelled = true;
+      return { status: 200, body: { request_id: null } };
+    }
+    return withAdmission(
+      () => {
+        stopQueues();
+        delete job.batchProposal;
+        if (selectedSteps.length === 1) {
+          const single = selectedSteps[0]!;
+          return {
+            status: 200,
+            body: {
+              request_id: startRequest(
+                o,
+                [{ text: single.text, pasted: Boolean(single.pasted) }],
+                [],
+                [],
+                [],
+                false,
+                { ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
+              ),
+            },
+          };
+        }
+        if (batchAccount !== null) {
+          const combined = selectedSteps.map((s) => s.text).join(', ');
+          const anyPasted = selectedSteps.some((s) => Boolean(s.pasted));
+          return {
+            status: 200,
+            body: {
+              request_id: startRequest(
+                o,
+                [{ text: combined, pasted: anyPasted }],
+                [],
+                [],
+                [],
+                false,
+                { ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
+              ),
+            },
+          };
+        }
+        const q: TransferQueue = { id: randomUUID(), steps: selectedSteps, current: 0, stopped: false };
+        queues.set(q.id, q);
+        return {
+          status: 200,
+          body: {
+            request_id: startRequest(
+              o,
+              [{ text: selectedSteps[0]!.text, pasted: Boolean(selectedSteps[0]!.pasted) }],
+              [],
+              [],
+              [],
+              false,
+              { queue: { q, index: 0 }, ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
+            ),
+          },
+        };
+      },
+      { stateOk: () => job.batchProposal === proposal },
     );
   }
 
