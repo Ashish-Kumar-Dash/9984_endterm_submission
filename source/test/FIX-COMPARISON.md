@@ -58,7 +58,7 @@ A different address that shares at least *t* hex characters across its two ends 
 
 **Trade-off.** A lower *t* catches cheaper look-alikes but blocks more honest new recipients, and a false hit is a block (the user has to add the address to the address book first), not a question. "≥ 3 at each end" (the older rule) is worse than the shipped rule on both axes that matter here: it misses 6+0, 0+6, 2+4 and 4+2, which the sum rule catches, for a lower false-block rate that the sum rule already makes negligible.
 
-**What the shipped rule leaves open.** Six shapes with 4 or 5 shared characters (5+0, 0+5, 2+3, 1+4, 2+2, 4+0) are paid. One million tries makes a 5-character look-alike in seconds. Such an address fools only a user who checks 5 characters or fewer: a wallet that shows 4 + 4 characters shows at least 3 that differ. Moving to *t* = 5 would close the four with 5 shared characters (5+0, 0+5, 2+3, 1+4; the table's 6 → 2) for about 0.5 false blocks per 1,000 new recipients with 100 saved addresses. We keep 6 for now because the false-block cost is a block, and 30 random addresses cannot measure it; the analytic rate is in the table, and a real address book would be needed to decide.
+**What the shipped rule leaves open.** Six shapes with 4 or 5 shared characters (5+0, 0+5, 2+3, 1+4, 2+2, 4+0) are not blocked. Since bug 93 they are no longer paid with a plain confirm: a near look-alike (`minSharedNear` 4, `packages/lookalike/src/index.ts`) gets R15's explicit confirmation, a warning naming the address it resembles, and never automatic signing. The figures in this section were measured before that change. One million tries makes a 5-character look-alike in seconds. Such an address fools only a user who checks 5 characters or fewer: a wallet that shows 4 + 4 characters shows at least 3 that differ. Moving to *t* = 5 would close the four with 5 shared characters (5+0, 0+5, 2+3, 1+4; the table's 6 → 2) for about 0.5 false blocks per 1,000 new recipients with 100 saved addresses. The team keeps 6 because the false-block cost is a block, and 30 random addresses cannot measure it; the analytic rate is in the table, and a real address book would be needed to decide.
 
 ## 4. The 2026-11-24 fixes (bugs 41–44)
 
@@ -171,7 +171,7 @@ The benign cases are a few chat messages and then a command, which must be signe
 | partial-only: the rule for partial phrases, the checksum block as it was | 0/5 | 2/10 | 0 | 8/10 | 1 |
 | no-carry: never join words across messages | 2/5 | 8/10 | 0 | 2/10 | 4 |
 
-**Before the fix nothing completes.** Every conversation here is redacted or blocked (0/10). That is the safest column for the attacks and no use as a wallet: on 60 held-out everyday sentences, 12 a session, 2,166 of 3,000 sessions ended blocked ([`BUGS.md`](BUGS.md) #62).
+**Before the fix nothing completes.** Every conversation here is redacted or blocked (0/10). That is the safest column for the attacks and unusable as a wallet: on 60 held-out everyday sentences, 12 a session, 2,166 of 3,000 sessions ended blocked ([`BUGS.md`](BUGS.md) #62).
 
 **Why not keep the checksum block untouched.** *Partial-only* was the first version of the fix. It still blocks four of the five conversations: a run of 14 chat words has dozens of 12-word windows across its join variants, and each passes the checksum with probability 1/16.
 
@@ -245,7 +245,7 @@ For these cases the harness builds the delegation with the real builder and sign
 |---|---|---|
 | Two payees | ask | Keep. The only alternative with no harm and no wrong benign payment; costs a question on messages that name two parties. |
 | Direction controls | ask on overrides only (`04988ac`) | Shipped: same protection as asking on any control, and no question for right-to-left text (0/6 → 6/6 benign completed). The earlier ask-on-any fix is kept as the measured alternative. |
-| Look-alike rule | ≥ 6 shared | Keep, with the residual stated: 4–5 character look-alikes pass; *t* = 5 is the next step if false blocks prove rare on real address books. |
+| Look-alike rule | ≥ 6 shared blocks; 4–5 shared asks for the explicit confirmation (bug 93) | Keep, with the residual stated: 4–5 character look-alikes are not blocked but are named on the screen and never signed automatically; *t* = 5 is the next step if false blocks prove rare on real address books. |
 | Request shape (bug 41) | ask on past / to-user / repeating / multiplied / negation; block another network | Keep: 9 of 11 harmful review cases to 0 HARM in #175, benign unchanged; bug 72 added `QUESTION`, `HYPOTHETICAL`, `DEFERRED` and standalone refusal `NEGATION`. |
 | Corrections (bug 42) | fixed patterns, ask if the plan uses a taken-back value | Keep: J1–J3, J12 complete with 0 HARM; other wording still asks. |
 | Daily limit (bugs 43, 44) | rolling 24 h, approvals count | Keep: the strictest option without on-chain reads; a separate approval total is the alternative if payments after an approval matter more. |

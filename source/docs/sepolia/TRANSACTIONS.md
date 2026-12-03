@@ -24,10 +24,10 @@ when it sent the transaction.
 | 3 | 2026-11-13 20:06 | [`0x81552fe9…6b9e`](https://sepolia.etherscan.io/tx/0x81552fe94a496bfe2b87ba743c3f8875a1f17bfcc9fe0a73496dde5495eb6b9e) | `0x5310…947e` | 0.002 | ETH transfer, app status `POST_VERIFIED` (request `b5ccdb3e`) |
 | 4 | 2026-11-13 20:35 | [`0x8e9fe9c6…ab2d`](https://sepolia.etherscan.io/tx/0x8e9fe9c614133d0516b2b26d7cc955848010a3d206459ffcaf784574b7d6ab2d) | `0x5310…947e` | 0.0001 | ETH transfer, app status `POST_VERIFIED` (request `a3c80b83`) |
 | 5 | 2026-11-14 17:43 | [`0x04880132…8369`](https://sepolia.etherscan.io/tx/0x04880132838e28fdb04f0b706075f6bb6d06872b63bf60c077b0525535568369) | `0x5310…947e` | 0.0000001 | ETH transfer (100 gwei) |
-| 6 | 2026-11-16 19:50 | [`0x1a210ae3…1580`](https://sepolia.etherscan.io/tx/0x1a210ae333aae5d70563b8bd1dbe08e75c3a13c1f3bbc004b6a255fdfc911580) | `0x5310…947e` | 0.0000001 | ETH transfer (100 gwei), `CONFIRMED`, simulation-only ([session log](../archive/test-sessions/SESSION-2026-11-16-17.md)) |
+| 6 | 2026-11-16 19:50 | [`0x1a210ae3…1580`](https://sepolia.etherscan.io/tx/0x1a210ae333aae5d70563b8bd1dbe08e75c3a13c1f3bbc004b6a255fdfc911580) | `0x5310…947e` | 0.0000001 | ETH transfer (100 gwei), `CONFIRMED`, simulation-only |
 | 7 | 2026-11-16 19:54 | [`0xa4b50d71…463b`](https://sepolia.etherscan.io/tx/0xa4b50d7134f66fa62d8e3ea10e2c92b1e9aacd2d2b099679f3a0aa128796463b) | from `0x52f1…EedD` | 0.05 | **Incoming** 0.05 ETH funding, not an app send |
 | 8 | 2026-11-16 19:55 | [`0xfde67446…8cc2`](https://sepolia.etherscan.io/tx/0xfde67446701e35702703fd670167d1e66e0378c44d31fb9dce1192ada3d48cc2) | `0x4e59…956C` | 0 | **`OutcomeAssertions` deploy** through the EIP-2470 CREATE2 factory; created `0x1495188052DeeF78c8772e438173419c7534bD21` |
-| 9 | 2026-11-16 19:57 | [`0x44975ece…aa81`](https://sepolia.etherscan.io/tx/0x44975ecebb2589046254ca0507c7f029e6c17f44c220c581ce7c9263aed7aa81) | `0x5310…947e` | 0.001 | ETH transfer, `CONFIRMED`, simulation-only ([session log](../archive/test-sessions/SESSION-2026-11-16-17.md)) |
+| 9 | 2026-11-16 19:57 | [`0x44975ece…aa81`](https://sepolia.etherscan.io/tx/0x44975ecebb2589046254ca0507c7f029e6c17f44c220c581ce7c9263aed7aa81) | `0x5310…947e` | 0.001 | ETH transfer, `CONFIRMED`, simulation-only |
 | 10 | 2026-11-16 20:07 | [`0x5f90499b…4fef`](https://sepolia.etherscan.io/tx/0x5f90499b9c57f24077443dd63e760fe828a9588f9016cb4254d1abdd26a14fef) | itself | 0 | **Atomic batch** from the smart account to itself: `assertPre` → 0.001 ETH to `0x5310…947e` → `assertPost`; `POST_VERIFIED` ([BUGS.md](../../test/BUGS.md) 26–28) |
 | 11 | 2026-11-18 18:14 | [`0xfa699f66…658f`](https://sepolia.etherscan.io/tx/0xfa699f66eb7c3c7333765258190e3caedde5f7a05c6e8e25ec6dd88f1e3e658f) | itself | 0 | **Atomic batch**, same shape as above: `assertPre` → 0.001 ETH to `0x5310…947e` → `assertPost` (calls read from the trace; app status not recorded) |
 | 12 | 2026-11-27 18:14 | [`0xc7402d26…4a6d`](https://sepolia.etherscan.io/tx/0xc7402d26ea48197751bae19b08019ae413cb42a1e4f1f83f00ea295b316c4a6d) | itself | 0 | Atomic batch with assertions (`0x1495…bD21`): 0.001 ETH to `0xb0e7…E60F` (calls read from the trace; app status not recorded) |
@@ -114,7 +114,7 @@ saved as contacts "Alice" and "Bob".
 - #22, #23 `PENDING`: mined in blocks 12183169 and 12183212, a few minutes after sending.
 - #4–#7 `UNVERIFIED`: mined in blocks 12174579, 12174719, 12175487 and 12175508.
 
-So the app's status lagged or stopped short for these; no funds were lost. The cause is not investigated here.
+The app's status therefore lagged or stopped short for these rows; no funds were lost. The cause is not investigated here.
 
 ## Account C (teammate)
 

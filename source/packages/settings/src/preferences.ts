@@ -1,5 +1,5 @@
 /**
- * The user's preferences (owner: H2): sentences such as "never pay Shivam 2 any ETH" or "alice gets no ETH, ever",
+ * The user's preferences (owner: H2): sentences such as "never pay Morgan 2 any ETH" or "alice gets no ETH, ever",
  * turned into rules the policy engine enforces (R18).
  *
  * How a sentence becomes a rule:
@@ -80,19 +80,19 @@ export interface Extracted {
 const ADDRESS_IN_TEXT = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Lower case, look-alike forms folded, everything but letters and digits removed: "Shivam 2" and "shivam2" agree. */
+/** Lower case, look-alike forms folded, everything but letters and digits removed: "Morgan 2" and "morgan2" agree. */
 export const squash = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /**
- * Addresses and amounts written in the sentence. A contact's name is taken out first, so the 2 in "Shivam 2" is never
+ * Addresses and amounts written in the sentence. A contact's name is taken out first, so the 2 in "Morgan 2" is never
  * read as an amount; so are addresses, so their digits are not either. Amounts must be written in digits ("0.5", "100").
  */
 export function extractValues(sentence: string, contacts: readonly PreferenceContact[]): Extracted {
   const addresses = [...new Set([...sentence.matchAll(ADDRESS_IN_TEXT)].map((m) => m[0]).filter((a) => isAddress(a, { strict: false })).map((a) => getAddress(a)))];
   let rest = sentence.replace(ADDRESS_IN_TEXT, ' ');
-  // Longest names first, so "Shivam 22" is removed before "Shivam 2" could match inside it.
+  // Longest names first, so "Morgan 22" is removed before "Morgan 2" could match inside it.
   for (const c of [...contacts].sort((a, b) => b.label.length - a.label.length)) {
-    // _ reads as a space, as in the sanitiser: "Shivam 2" names Shivam_2.
+    // _ reads as a space, as in the sanitiser: "Morgan 2" names Morgan_2.
     const words = c.label.trim().split(/[\s_]+/).map(escapeRe).join('[\\s_]*');
     if (words) rest = rest.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
   }
@@ -133,7 +133,7 @@ Each rule has:
 - effect: BLOCK when the user never wants such a payment (never, don't, no, stop, block, must not, gets nothing, not allowed).
   CONFIRM_TWICE when the user wants to be asked again, warned, or to double-check before paying.
 - counterparty: who receives the money. ANYONE when the sentence does not limit it to a person or address. Otherwise
-  the option whose contact name or address the sentence means, even if it is spelt differently ("shivam2", "Alice's").
+  the option whose contact name or address the sentence means, even if it is spelt differently ("morgan2", "Alice's").
 - asset: the token the sentence names. "ether", "eth" and "ethereum" mean ETH. ANY when no token is named.
 - above: NONE when the rule applies to any amount ("any", "at all", "anything", "ever"). Otherwise the amount option the
   sentence uses as a threshold ("more than", "over", "above", "bigger than").
@@ -189,7 +189,7 @@ function namesAsset(sentence: string, symbol: string): boolean {
   return names.some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(n)}(?![\\p{L}\\p{N}])`, 'iu').test(sentence));
 }
 
-/** Does the sentence name this contact? Spacing, case and a possessive don't matter ("shivam2", "Alice's"). */
+/** Does the sentence name this contact? Spacing, case and a possessive don't matter ("morgan2", "Alice's"). */
 export function namesContact(sentence: string, label: string): boolean {
   const s = squash(sentence);
   const l = squash(label);
