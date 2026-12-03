@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync,
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { LLAMA_CPP_LINUX_X64, binDir } from './catalog.ts';
+import { WSL_WIN_DOCKER_EXE, isWsl } from './detect.ts';
 import { clearProgressLine, renderProgress, startSpinner, statusLine } from './ui.ts';
 
 function runInherit(cmd: string, args: string[], cwd?: string): Promise<number> {
@@ -232,6 +233,15 @@ export async function installDocker(): Promise<boolean> {
       '--accept-package-agreements', '--accept-source-agreements',
     ]);
     return code === 0;
+  }
+  if (isWsl()) {
+    if (existsSync(WSL_WIN_DOCKER_EXE)) {
+      const distro = process.env.WSL_DISTRO_NAME ?? 'this distro';
+      statusLine('info', `Docker Desktop is already installed on Windows. Start Docker Desktop and enable WSL Integration for ${distro} (Settings -> Resources -> WSL Integration).`);
+      return false;
+    }
+    statusLine('info', 'On WSL, install Docker Desktop on Windows and enable WSL Integration, or install Docker Engine inside WSL.');
+    return false;
   }
   if (process.platform === 'darwin') {
     return (await runInherit('brew', ['install', '--cask', 'docker'])) === 0;
