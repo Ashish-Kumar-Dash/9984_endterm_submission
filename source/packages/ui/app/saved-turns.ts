@@ -1,5 +1,5 @@
 /** The parts of App's Turn this file reads (App.tsx is JSX, which the root typecheck does not compile). */
-type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean; retryable?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
+type Savable = { id: string; segments: unknown[]; documents?: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean; retryable?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
 
 /** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
 const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
@@ -42,7 +42,7 @@ export function toSaved<T extends Savable>(turns: readonly T[], keepText = false
     return {
       ...(rest as T),
       segments: keepThis ? t.segments : [],
-      ...(keepThis ? {} : { hashAnswer: undefined }),
+      ...(keepThis ? {} : { documents: undefined, hashAnswer: undefined }),
       running: false,
       error: ended ? t.error : t.staleWallet ? INTERRUPTED : t.error ?? INTERRUPTED,
       // Retry needs this server's job too (a restart, or an earlier session, has none): never offered on a restored turn.

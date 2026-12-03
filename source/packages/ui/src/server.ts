@@ -42,7 +42,7 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
-import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -69,7 +69,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { describeBlockedPort, ensurePortFree } from './free-port.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -227,35 +228,60 @@ const broadcastGate = new BroadcastGate({
   redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
 });
 
-let gateway: StartedEgressGateway | null = await bootEgressGateway({
-  isAnvil,
-  rawEgressPort: process.env.ACL_EGRESS_PORT,
-  anvilPort,
-  uiOrigin: UI_ORIGIN,
-  walletOrigins: walletOrigins.origins,
-  launchToken: GATEWAY_TOKEN,
-  internalSecret: GATEWAY_INTERNAL_SECRET,
-  // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-  secretsToBlock: [],
-  dlpKnownAddresses: () => ownAccounts.list(),
-  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
-  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
-  onEgressRecord: recordEgress,
-  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
-  ownNodeUrl,
-  rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
-  accountProofs: accountProofsOnBoot,
-  backendConfig: {
-    // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
-    // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
-    tor: {
-      enabled: initialTorEnabled,
-      proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
-      strictFailClosed: true,
+function isAddrInUseError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'EADDRINUSE' || /EADDRINUSE/i.test(msg);
+}
+
+async function withPortFailsafe<T>(port: number, label: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isAddrInUseError(err)) throw err;
+    const freed = await ensurePortFree(port);
+    if (!freed.freed) {
+      // Not one of ours (the user's own node or dev server): leave it running and fail as before.
+      if (freed.blockedBy.length > 0) console.warn(`[ui-server] ${label}: ${describeBlockedPort(port, freed.blockedBy)}`);
+      throw err;
+    }
+    console.warn(`[ui-server] Port ${port} (${label}) was held by a leftover process of this app; stopped it and retrying`);
+    return await fn();
+  }
+}
+
+const targetEgressPort = parseEgressPort(process.env.ACL_EGRESS_PORT, { isAnvil, anvilPort });
+let gateway: StartedEgressGateway | null = await withPortFailsafe(targetEgressPort, 'Egress Gateway', () =>
+  bootEgressGateway({
+    isAnvil,
+    rawEgressPort: process.env.ACL_EGRESS_PORT,
+    anvilPort,
+    uiOrigin: UI_ORIGIN,
+    walletOrigins: walletOrigins.origins,
+    launchToken: GATEWAY_TOKEN,
+    internalSecret: GATEWAY_INTERNAL_SECRET,
+    // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+    secretsToBlock: [],
+    dlpKnownAddresses: () => ownAccounts.list(),
+    // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+    decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
+    onEgressRecord: recordEgress,
+    onExtensionRpc: (method, params) => walletRoute.observe(method, params),
+    ownNodeUrl,
+    rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+    accountProofs: accountProofsOnBoot,
+    backendConfig: {
+      // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
+      // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
+      tor: {
+        enabled: initialTorEnabled,
+        proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
+        strictFailClosed: true,
+      },
+      jitter: { enabled: initialJitterEnabled || initialTorEnabled },
     },
-    jitter: { enabled: initialJitterEnabled || initialTorEnabled },
-  },
-});
+  }),
+);
 if (!gateway) process.exit(1);
 const EGRESS_PORT = gateway.listenPort;
 
@@ -296,10 +322,20 @@ const BOOK = contactBook.entries;
  * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
  * `--stub`, which runs no model.
  */
-const llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
+const llmConfig = (() => {
+  if (useStubs) return undefined;
+  try {
+    return llmConfigFromEnv(process.env, profileId ? { profileId } : {});
+  } catch (e) {
+    console.error(`[ui-server] model startup check failed: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
+const llm = llmConfig ? { planner: new HardenedLLMClient(llmConfig), reader: new HardenedLLMClient(llmConfig) } : undefined;
 if (llm) {
   const p = llm.planner.getProvider();
-  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+  const h = llm.planner.getModelHash();
+  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${llm.planner.getProfileId()}${h ? `, sha256 ${h}` : ''}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
 } else {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }
@@ -428,7 +464,7 @@ const userSettings = new SettingsApi({
  * engine enforces (R18). The compile step has its own client, so it shares no record/replay state with [3] or [4];
  * with no model, existing rules still apply and only adding a new one waits.
  */
-const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, profileId ? { profileId } : {}));
+const prefsModel = llmConfig ? new HardenedLLMClient(llmConfig) : undefined;
 const preferences = new PreferencesApi({
   path: preferencesPath(),
   tokens: () => tokenChoices(network),
@@ -615,7 +651,7 @@ function orchestratorFor(from: string): Orchestrator {
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
     ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
-    ...(profileId ? { profile: profileId } : {}),
+    ...(llm?.planner.getProfile() ? { profile: llm.planner.getProfile() } : profileId ? { profile: profileId } : {}),
   });
   // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
   const documents = createDocumentStage({
@@ -1212,7 +1248,7 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 }
 
 const Submit = z.strictObject({
-  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
+  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
   /** Browser IANA timezone used by the deterministic reminder schedule parser. */
@@ -2020,7 +2056,8 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/submit') {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
-    if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
+    const hasDocs = (input?.documents?.length ?? 0) > 0;
+    if (!input || (!text.trim() && !hasDocs) || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
     const o = orchestrator;
     if (!o) return conflict;
@@ -2555,7 +2592,9 @@ console.log(`[ui-server] vault: ${VAULT}`);
 // Under the supervisor the token survives a network switch, so the open page keeps working.
 const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
 const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
-const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
+const apiListener = await withPortFailsafe(API_PORT, 'UI API', () =>
+  startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit }),
+);
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
@@ -2633,7 +2672,9 @@ const bridgeSink: ProposalSink = {
 
 let proposalBridge: ProposalBridgeServer | null = null;
 try {
-  proposalBridge = await startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) });
+  proposalBridge = await withPortFailsafe(MCP_BRIDGE_PORT, 'MCP proposal bridge', () =>
+    startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) }),
+  );
   console.log(`[ui-server] MCP proposal bridge on ${proposalBridge.url} (ACL_GATEWAY_SINK_URL=${proposalBridge.url} ACL_GATEWAY_SINK_TOKEN=${proposalBridge.token})`);
 } catch (err: any) {
   console.warn(`[ui-server] Could not start MCP proposal bridge on port ${MCP_BRIDGE_PORT}:`, err.message);
