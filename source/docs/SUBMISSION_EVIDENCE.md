@@ -7,8 +7,8 @@ tree that follows `42e97cc`.
 Where the tests failed, and what each fix costs: [`test/BUGS.md`](../test/BUGS.md) (bugs 1 to 113),
 [`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md) (each fix against its alternatives on the same cases) and
 [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) (why the scripted ablation said 0 while the live approval
-campaign found harm). `pnpm repro` re-runs the ablation, both exhaustive sweeps and the open bugs (45, 58, 108, with
-fixed inputs and seeds) in one command and writes a table of harmful runs, false blocks and cost per design
+campaign found harm). `pnpm repro` re-runs the ablation, both exhaustive sweeps and bugs 45, 58 (open in part) and
+111 (fixed, a regression check), with fixed inputs and seeds, in one command and writes a table of harmful runs, false blocks and cost per design
 ([`reproducing.md`](reproducing.md)).
 
 ## 1. Core Headline Tasks (4 Flows)
