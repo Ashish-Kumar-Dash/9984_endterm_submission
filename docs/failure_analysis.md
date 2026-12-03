@@ -279,7 +279,7 @@ in five. **Why keep the carry:** without it, a phrase sent a few words per messa
 | none | 8/9 | 12/12 | 0 |
 | **ask for the amount** (shipped) | **0/9** | 10/12 | 2/12 |
 | prepare only, with a note | 8/9 | 12/12 | 0 |
-| drop "half", "quarter", "few" from number words | 5/9 | 10/12 | 2/12 |
+| drop "half", "quarter", "few" from number words | 2/9 | 10/12 | 2/12 |
 
 **Why not prepare:** a user who signs whatever is prepared still sends the part they wanted to keep. **Remains:** the
 last attack, "send Alice my USDC, holding 5 USDC back for fees" (AW-A9), asks since bug 94, which added that word order
