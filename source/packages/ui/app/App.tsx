@@ -637,7 +637,9 @@ export function App() {
       setNotice(null);
       void follow(request_id, 0);
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'Another request is running, or this one was already continued. Try again when it finishes.' : 'Could not continue it: the local server or the network is not answering.');
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Another request is running, or this one was already continued. Try again when it finishes.'
+        : e instanceof ApiError && e.status === 404 ? 'The server no longer has this request (it restarted). Type the payment again.'
+          : 'Could not continue it: the local server or the network is not answering.');
     }
   }, [client, patch, follow]);
 

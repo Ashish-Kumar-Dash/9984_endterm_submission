@@ -52,6 +52,7 @@ import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
 import { admissionGate } from './admission.ts';
+import { continuable, runStep, signUnlessStopped, stopJob, type StoppableJob } from './stop-request.ts';
 import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
@@ -748,7 +749,8 @@ await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
 
-interface Job {
+/** `StoppableJob`: Stop and Continue (stop-request.ts). */
+interface Job extends StoppableJob {
   /** The orchestrator the request started on, for resume. */
   o: Orchestrator;
   /** Shared request id across clarification turns so HandleTable preserves state. */
@@ -797,13 +799,6 @@ interface Job {
   reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
-  /** Stop is allowed now: a chat request still being worked out, before [S] starts signing an automatic payment. */
-  stoppable?: boolean;
-  /** The user pressed Stop: what the step returns is dropped, so nothing from it is shown, confirmed or signed. */
-  stopped?: boolean;
-  /** Runs this request again from the start (Continue after Stop). Not for a reply to a question, a list or a reminder. */
-  restart?: () => string;
-  continued?: boolean;
 }
 type Segment = { text: string; pasted: boolean };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
@@ -860,32 +855,24 @@ let turn = 0;
 /** Runs one step at a time, so a second click cannot race the first one through the state machine. */
 function runInBackground(job: Job, request_id: string, kind: string, step: () => Promise<Submission>): void {
   busy = true;
-  job.running = true;
-  void inRequest(request_id, kind, step)
-    .then((s) => {
-      if (job.stopped) return;
+  void runStep(job, () => inRequest(request_id, kind, step), {
+    ok: (s) => {
       job.submission = s;
       const st = s.flow.state;
       if (job.reminderId && (st === 'FAILED' || st === 'DENIED' || st === 'BLOCKED_SECRET')) {
         vault.reminders.revertTriggered(job.reminderId);
       }
-    })
-    .catch((e: unknown) => {
-      if (job.stopped) return;
+    },
+    fail: (e) => {
       if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
       const known = { knownAddresses: ownAccounts.list() };
       console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
       job.error = 'This request stopped with an internal error.';
       job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
-    })
-    .finally(() => {
-      job.stoppable = false;
-      // A stopped step let go of the lock when the user stopped it; another request may hold it by now.
-      if (job.stopped) return;
-      busy = false;
-      job.running = false;
-    });
+    },
+    release: () => { busy = false; },
+  });
 }
 
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
@@ -906,7 +893,7 @@ const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
 function view(job: Job) {
   if (job.stopped) {
     return {
-      state: 'EXPLAINED',
+      state: 'STOPPED',
       blocked: null,
       intent: null,
       prepared_because: null,
@@ -921,7 +908,7 @@ function view(job: Job) {
       fx_question: null,
       pending_clarification: null,
       queue: null,
-      stopped: { continuable: Boolean(job.restart) && !job.continued },
+      stopped: { continuable: continuable(job) },
     };
   }
   if (job.reminderBlocked) {
@@ -1121,13 +1108,8 @@ function startRequest(
       ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
-    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Stop works up to
-    // here, checked and closed in the same tick: once [S] starts, the payment cannot be called back.
-    if (s.flow.state === 'AUTO_REDEEM') {
-      if (job.stopped) return s;
-      job.stoppable = false;
-      return runAutomatic(o, s);
-    }
+    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Not once stopped.
+    if (s.flow.state === 'AUTO_REDEEM') return signUnlessStopped(job, s, (x) => runAutomatic(o, x));
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
     if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
@@ -2510,10 +2492,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
-    if (!job.running || !job.stoppable) return conflict;
-    job.stopped = true;
-    job.stoppable = false;
-    job.running = false;
+    if (!stopJob(job)) return conflict;
     busy = false;
     if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
     if (job.queue) {
@@ -2530,12 +2509,11 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
-    const restart = job.restart;
-    if (!job.stopped || !restart || job.o !== orchestrator) return conflict;
+    if (!continuable(job) || job.o !== orchestrator) return conflict;
     return withAdmission(() => {
       job.continued = true;
-      return { status: 200, body: { request_id: restart() } };
-    }, { stateOk: () => !job.continued });
+      return { status: 200, body: { request_id: job.restart!() } };
+    }, { stateOk: () => continuable(job) });
   }
 
   // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so
