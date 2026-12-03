@@ -72,6 +72,23 @@ describe('inserting', () => {
     const d = type(withPaste(), 14, '(');
     expect(sent(d)[1]).toEqual({ text: `(${ADDR}`, pasted: true });
   });
+
+  it('punctuation pasted at the end of a typed word stays pasted on its own; the typed word stays typed', () => {
+    const d = insert(type(EMPTY, 0, 'pay Bob'), 7, 7, ',', 'pasted');
+    expect(effectiveMask(d)).toBe(`${'t'.repeat(7)}p`);
+    expect(sent(d)).toEqual([{ text: 'pay Bob', pasted: false }, { text: ',', pasted: true }]);
+  });
+
+  it('punctuation pasted inside a typed word still makes the whole word pasted ("1" "." "5" reads 1.5)', () => {
+    let d = insert(type(EMPTY, 0, 'send 1'), 6, 6, '.', 'pasted');
+    d = type(d, 7, '5');
+    expect(effectiveMask(d).slice(5)).toBe('ppp');
+  });
+
+  it('a pasted word that ends in punctuation is pasted whole, and a pasted word with no stem too', () => {
+    expect(effectiveMask(insert(type(EMPTY, 0, 'to '), 3, 3, `${ADDR}.`, 'pasted')).slice(3)).toBe('p'.repeat(43));
+    expect(effectiveMask(insert(type(EMPTY, 0, 'hi '), 3, 3, '?!', 'pasted')).slice(3)).toBe('pp');
+  });
 });
 
 describe('editing never launders a paste', () => {
