@@ -4,6 +4,7 @@ import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
 import { dockerEnv } from './detect.ts';
 import { buildUiDist, ensureOllamaServing } from './installers.ts';
+import { ensurePortFree, killProcessTree } from './port-guard.ts';
 import { startSpinner, statusLine } from './ui.ts';
 
 const MIME: Readonly<Record<string, string>> = {
@@ -65,10 +66,19 @@ export async function startStaticUiServer(distDir: string, apiPort = 8787, uiPor
     createReadStream(filePath).pipe(res);
   });
 
-  await new Promise<void>((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
-    server.listen(uiPort, '127.0.0.1', resolveListen);
-  });
+  const listen = () =>
+    new Promise<void>((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(uiPort, '127.0.0.1', resolveListen);
+    });
+
+  try {
+    await listen();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EADDRINUSE') throw err;
+    await ensurePortFree(uiPort);
+    await listen();
+  }
   return server;
 }
 
@@ -116,6 +126,18 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
 
   const apiPort = Number(process.env.ACL_API_PORT ?? 8787);
   const uiPort = 5173;
+  const egressPort = Number(process.env.ACL_EGRESS_PORT ?? (opts.network === 'anvil' ? 8546 : 8545));
+  const mcpBridgePort = Number(process.env.ACL_MCP_BRIDGE_PORT ?? 8788);
+  const portsToFree = [...new Set([uiPort, apiPort, egressPort, mcpBridgePort])].filter(
+    (p) => Number.isInteger(p) && p >= 1024 && p <= 65535,
+  );
+  for (const port of portsToFree) {
+    const res = await ensurePortFree(port);
+    if (res.killedPids.length > 0) {
+      statusLine('warn', `Freed port ${port} (stopped PID ${res.killedPids.join(', ')})`);
+    }
+  }
+
   const children: ChildProcess[] = [];
   let uiServer: Server | null = null;
   let stopping = false;
@@ -124,7 +146,11 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
     if (stopping) return;
     stopping = true;
     for (const c of children) {
-      try { c.kill('SIGTERM'); } catch { /* ignore */ }
+      if (c.pid) {
+        killProcessTree(c.pid);
+      } else {
+        try { c.kill('SIGTERM'); } catch { /* ignore */ }
+      }
     }
     try { uiServer?.close(); } catch { /* ignore */ }
   };
