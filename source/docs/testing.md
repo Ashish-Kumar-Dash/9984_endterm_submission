@@ -232,6 +232,8 @@ Two findings from writing those properties, not changed here:
   `pasted_inline`. A prompt-injection path; not fixed here.
 - **Split key, digit-only start**: a private key whose first 16 or more hex digits are all 0-9 never starts the
   cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
+- **Reminder time "0:30 pm"** (`schedule.ts`): read as 00:30. Line 247 skips it as invalid, then the 24-hour matcher
+  reads "0:30". It should ask instead. Minor.
 - **Split key, word before each piece** (`it.fails`, same file): when every piece follows a word (`next <piece>`), the
   chain never forms, nothing is blocked, and 48 of 64 digits stay in the history.
 
