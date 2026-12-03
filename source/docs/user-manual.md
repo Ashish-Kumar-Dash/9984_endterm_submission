@@ -32,6 +32,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 - Type for example: send 0.001 ETH to Alice, or send 0.001 ETH to 0x… with the full address.
 - Pressing Tab in an empty message box fills in "send 0.001 ETH to ".
+- Up and Down bring back earlier messages, as in a terminal (Up on the first line, Down on the last). A recalled message comes back as pasted text, so it is treated as untrusted; Down past the newest brings back what you were typing. Messages hidden for a secret are never recalled, and with transcripts off only this page's messages are.
 - The app checks the request and shows the confirmation screen (Review before signing). Check the recipient and the amount, then press Sign, or Reject.
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
