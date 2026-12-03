@@ -57,7 +57,7 @@ Steps are bullets.
 - The tokens this network supports are the ones listed under Settings, Limits per token.
 - A token with no limit set is stopped ("No limit set: every amount is stopped"). Set a limit in Settings first.
 - Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction, all or nothing, on a MetaMask smart account.
-- On any other account, a plain list like that, with no document attached, runs one payment at a time: the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
+- On any other account, a plain list like that, with no document attached, runs one payment at a time. First a checklist lists them; uncheck any you do not want, then press Proceed. Then the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
 - Any other wording with several payments is refused on such an account (BATCH_NOT_ATOMIC): send them one at a time.
 
 ## contacts: Contacts and the Typed and Pasted labels
@@ -111,7 +111,7 @@ Steps are bullets.
 
 ## documents: Invoices and documents
 
-- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
+- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, or a payment QR code as a PNG or JPEG image (only the QR is read, not other text in the picture), up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
 - Then type for example: pay this invoice.
 - A document is always read as untrusted: instructions in it are never followed, and its contents never count as your own words.
 - If the document is unclear (two payees, amounts that do not agree, an address not marked as the one to pay), the app asks you to choose and shows what the document says next to each option.
