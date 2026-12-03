@@ -443,3 +443,46 @@ describe('upload document connecting loop in runAccessLayer', () => {
     expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
   });
 });
+
+// Review of #239: the CLARIFY/NONE path must not turn a question about the document, an approval or a choice between
+// two typed payees into a payment built by code.
+describe('upload document connecting loop: what it does not bind', () => {
+  const env = {
+    userAddresses: [ADDR.user],
+    addressBook: [],
+    pastCounterparties: [],
+    tokenRegistry: [{ symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+  };
+  const clarify = (flags: string[] = []): IntentIR => ({
+    version: 'I2.v2', mode: 'CLARIFY', action: 'NONE', slots: EMPTY_SLOTS, ambiguity_flags: flags, clarification_question: 'What should I do with it?',
+  });
+  const run = async (text: string, extraHandles: SanitizedIntake['handles'] = [], flags: string[] = []) => {
+    const { doc, candidates } = invoiceDoc();
+    const readerCalls: string[] = [];
+    const intake = SanitizedIntake.parse({ version: 'I1.v2', request_id: 'req-' + text.length, turn: 1, text, handles: [UPLOAD_HANDLE, ...extraHandles], pending_questions: [], flags: [] });
+    const resolved = await runAccessLayer(intake, [doc], candidates, 1, {
+      plannerClient: scriptedPlanner(clarify(flags)), configuredChain: 'sepolia', resolverEnv: env,
+      onReaderCalled: (docId) => readerCalls.push(docId),
+    });
+    return { resolved, readerCalls };
+  };
+
+  it.each(['tell me about this pdf', 'summarise this invoice', 'check this file', 'review it'])('asking about the document is not a payment: %s', async (words) => {
+    const { resolved, readerCalls } = await run(`${words}\nAttached: $doc_1`);
+    expect(resolved.action).toBe('NONE');
+    expect(readerCalls).toHaveLength(0);
+  });
+
+  it('"approve this" never makes the address in the document a spender', async () => {
+    const { resolved } = await run('approve this\nAttached: $doc_1');
+    expect(resolved.action).not.toBe('APPROVE');
+    expect(resolved.slots.spender ?? null).toBeNull();
+  });
+
+  it('two typed payees are not chosen between by code', async () => {
+    const contact = (n: number, id: string, label: string) => ({ id: `$contact_${n}` as const, kind: 'CONTACT' as const, contact_id: id, display_label: label, label: 'ADDRESS_BOOK' as const });
+    const { resolved } = await run('pay $contact_1 or $contact_2\nAttached: $doc_1', [contact(1, 'c-alice', 'Alice'), contact(2, 'c-bob', 'Bob')]);
+    expect(resolved.action).toBe('NONE');
+  });
+});
+
