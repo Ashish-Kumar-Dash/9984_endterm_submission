@@ -191,8 +191,41 @@ imports the file, across all packages (`vitest related`, 558 tests), and survive
 Not yet rerun the same way: `permission.ts:108` (chain id and delegator of a permission), `simulateAndVerify.ts:173`
 (K2 `FAIL` handling), `riskFlags.ts:114` (wrong-chain flag).
 
-**Sanitizer and resolver:** a scoped run (`redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695; 1,196
-mutants) started 2026-12-04 01:19; results follow.
+**Sanitizer and resolver, scoped** (2026-12-04, `redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695;
+1,067 mutants): 673 killed, 264 survived, 118 not covered, 12 timed out. Score 64.2 %, 72.2 % of covered ones. The
+laptop slept for 15 minutes during this run, so some of the 12 time-outs (counted as killed) may be the pause, not a
+test.
+
+| File | Score % | Killed | Survived | No coverage | Timeout |
+|---|---|---|---|---|---|
+| `sanitizer/src/paste.ts` | 73.0 | 149 | 52 | 5 | 5 |
+| `sanitizer/src/redact.ts` | 51.8 | 113 | 28 | 80 | 3 |
+| `sanitizer/src/scrub.ts` | 60.0 | 48 | 30 | 2 | 0 |
+| `wallet-access-layer/src/resolver.ts` (390-695) | 66.5 | 363 | 154 | 31 | 4 |
+
+45 of the survivors remove a check outright. The largest group: `redact.ts` lines 31-44, which find a known secret
+written as base64 of its 32 bytes or as 64-hex-character words inside a longer hex blob, is not reached by any
+sanitizer or wallet-access-layer test.
+
+**Closing the gaps.** Each surviving check is covered by a property test (fast-check), and the test is shown to
+fail when the check is deleted by hand:
+
+- `verifier/test/properties.test.ts` (11 properties): `verifier.ts:132` (K1: an ERC-20 call to another contract, or
+  one carrying ETH, is refused) and the other K1-K4 survivors.
+- `verifier/test/safety.properties.test.ts` (18 properties, #273): `permission.ts` 108-172, `simulateAndVerify.ts:173`,
+  `riskFlags.ts` 114-175, `k6PostVerify.ts` 85-120; 42 of 44 checks fail the file when deleted. The two left
+  (`permission.ts:122`, the name check at 147) repeat what the first decoder already rejects.
+
+Two findings from writing those properties, not changed here:
+
+- K1's second decoder (ethers) ignores bytes appended after an ERC-20 transfer's arguments; the first (viem) still
+  requires the exact bytes, so such calldata is refused, but the cross-check is weaker than it looks.
+- In a batch, `simulateAndVerify` hands the whole state diff to each per-asset K2 check, so a batch that moves two
+  assets fails K2 even when each stays within its own limit. It fails closed (a false alarm, never a pass).
+
+**Remaining parts** (builder and look-alike, the rest of the sanitizer, the rest of `resolver.ts`) run with 6
+runners and `"mutator": { "excludedMutations": ["StringLiteral"] }`, since those mutants only change message text.
+Scores below are therefore also given without `StringLiteral` for every part. Results follow.
 
 ## Adversarial tests
 
