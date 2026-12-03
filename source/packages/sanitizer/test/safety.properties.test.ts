@@ -4,6 +4,8 @@
 //              always found; holdsKeyMaterial refuses everything containsSecret blocks
 //   scrub.ts   no piece of an earlier turn survives a scrub, however the pieces overlap; clear and take forget pieces
 //   paste.ts   chat-template tokens and hex blobs are paste signals; a pasted line is the user's own words only when clean
+//   unicode.ts the hex view reads look-alike digits as ASCII, keeps every other character, and maps back exactly
+//   flags.ts   a mixed-script token is flagged exactly where it can change a value
 import fc from 'fast-check';
 import { privateKeyToAddress } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
@@ -11,6 +13,8 @@ import { containsSecret, holdsKeyMaterial, redactSecrets, secretKinds } from '..
 import { CROSS_TURN_REDACTION, CrossTurnPieces, scrubText } from '../src/scrub.ts';
 import { PASTE_THRESHOLDS, isCleanSingleLinePaste, pasteSignals } from '../src/paste.ts';
 import { SecretRegistry } from '../src/secrets/other.ts';
+import { asciiHexView, hexReadingView } from '../src/unicode.ts';
+import { valueFlags } from '../src/flags.ts';
 import { mnemonic12 } from './helpers.ts';
 
 const RUNS = { numRuns: 40 };
@@ -185,5 +189,59 @@ describe('paste: what a person never types is never the user\'s own words', () =
               : a;
       expect(isCleanSingleLinePaste(text)).toBe(twist === 'none');
     }), { numRuns: 100 });
+  });
+});
+
+describe('hexReadingView: what a hex reader sees, mapped back to the text', () => {
+  const HEX = '0123456789abcdefABCDEFxX';
+  const fullwidth = (c: string) => String.fromCharCode(c.charCodeAt(0) + 0xfee0);
+  const mathBold = (d: string) => String.fromCodePoint(0x1d7ce + Number(d)); // MATHEMATICAL BOLD DIGIT
+  // [text piece, what the view must hold for it]
+  const piece: fc.Arbitrary<[string, string]> = fc.oneof(
+    fc.constantFrom(...HEX, ...' .,:-_/ghxyzGHQ').map((c): [string, string] => [c, c]),
+    fc.constantFrom(...HEX).map((c): [string, string] => [fullwidth(c), c]),
+    fc.constantFrom(...'0123456789').map((d): [string, string] => [mathBold(d), d]),
+    fc.constantFrom<[string, string]>(['\u00e9', 'e'], ['\u0430', 'a'], ['\u0435', 'e'], ['\u0441', 'c']), // accented / Cyrillic look-alikes
+    fc.constantFrom<[string, string]>(['\u0436', '\u0436'], ['\u4e2d', '\u4e2d'], ['\u{1F600}', '\u{1F600}'], ['\u00df', '\u00df']), // read as themselves
+    fc.constantFrom<[string, string]>(['\u0301', ''], ['\ufffd', '']), // a lone combining mark, a replacement character
+  );
+
+  it('reads look-alike hex as ASCII, keeps every other character, and maps each view character to its source', () => {
+    fc.assert(fc.property(fc.array(piece, { maxLength: 30 }), (pieces) => {
+      const text = pieces.map(([t]) => t).join('');
+      const { view, map } = hexReadingView(text);
+      expect(view).toBe(pieces.map(([, v]) => v).join(''));
+      expect(map.length).toBe(view.length + 1);
+      expect(map.at(-1)).toBe(text.length);
+      let at = 0;
+      let vi = 0;
+      for (const [t, v] of pieces) {
+        for (let k = 0; k < v.length; k++) expect(map[vi + k]).toBe(at + (v.length === t.length ? k : 0));
+        at += t.length;
+        vi += v.length;
+      }
+    }), { numRuns: 200 });
+  });
+
+  it('asciiHexView turns fullwidth hex into ASCII and leaves everything else', () => {
+    fc.assert(fc.property(fc.array(fc.constantFrom(...HEX), { maxLength: 40 }), fc.constantFrom('', 'ж', 'é', ' '), (cs, other) => {
+      expect(asciiHexView(`${cs.map(fullwidth).join('')}${other}`)).toBe(`${cs.join('')}${other}`);
+    }), RUNS);
+  });
+});
+
+describe('valueFlags: MIXED_SCRIPT where a look-alike can change a value', () => {
+  const latin = fc.array(fc.constantFrom(...'bdfgklmnrstuvw'), { minLength: 1, maxLength: 5 }).map((c) => c.join(''));
+  const cyr = fc.constantFrom('\u0430', '\u0435', '\u043e', '\u0441', '\u0440'); // Cyrillic a e o c p
+  type Ctx = 'plain' | 'dot' | 'digit' | 'at' | 'capital' | 'after amount' | 'after to' | 'after send';
+  const ctx = fc.constantFrom<Ctx>('plain', 'dot', 'digit', 'at', 'capital', 'after amount', 'after to', 'after send');
+
+  it('flags a mixed Latin/Cyrillic word that names a value, and not one in ordinary prose', () => {
+    fc.assert(fc.property(latin, cyr, latin, ctx, fc.constantFrom('the', 'a', 'nice', 'my'), (a, c, b, where, filler) => {
+      const word = `${a}${c}${b}`;
+      const token = where === 'dot' ? `${word}.eth` : where === 'digit' ? `${word}7` : where === 'at' ? `@${word}` : where === 'capital' ? `${a[0]!.toUpperCase()}${a.slice(1)}${c}${b}` : word;
+      const prev = where === 'after amount' ? '5' : where === 'after to' ? 'to' : where === 'after send' ? 'send' : filler;
+      expect(valueFlags(`ok ${prev} ${token} thanks`).has('MIXED_SCRIPT'), where).toBe(where !== 'plain');
+    }), { numRuns: 150 });
   });
 });
