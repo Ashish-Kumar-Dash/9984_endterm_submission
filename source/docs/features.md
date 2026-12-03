@@ -290,6 +290,12 @@ The 3,110-attack injection campaign is committed and summarised in
   the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
   chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
+- **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
+  marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
+  server builds it from the running config each time Settings opens (`/api/independence` in `ui/src/server.ts`,
+  `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
+  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor, the wallet and its route (MetaMask's own RPC, or only this computer's
+  gateway), and how many session permissions are live (the revoke kit is asked for only then).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a

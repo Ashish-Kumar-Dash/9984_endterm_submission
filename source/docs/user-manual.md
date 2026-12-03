@@ -145,6 +145,13 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
 - Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
 
+## independence: The independence check
+
+- Settings, Independence check, at the top, lists the four parts this app needs: Language model, Chain access (RPC), Wallet and Exit kit.
+- Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
+- Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
+- While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
+
 ## history: History, Session and the trace
 
 - To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: it may well have gone through, so open the transaction link before retrying. The arrow opens the block explorer.
