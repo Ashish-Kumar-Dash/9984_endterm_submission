@@ -3,6 +3,8 @@
  * one line per provider, so a dozen reads to the same node read as one line. Pure, for the tests.
  */
 
+import { isLocalTestChain } from './privacy-receipt.ts';
+
 type Item = Record<string, unknown>;
 
 const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
@@ -52,7 +54,8 @@ export function disclosedLines(items: readonly unknown[]): string[] {
     if (!raw || typeof raw !== 'object') continue;
     const item = raw as Item;
     if (Array.isArray(item.public_fields)) {
-      lines.push(`Public on chain: ${list(item.public_fields).join(', ')}${str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : ''}`);
+      const tx = str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : '';
+      lines.push(isLocalTestChain(item) ? `Mined on the local test chain, not public${tx}` : `Public on chain: ${list(item.public_fields).join(', ')}${tx}`);
       continue;
     }
     if (str(item.purpose) === 'broadcast' && !str(item.where)) {

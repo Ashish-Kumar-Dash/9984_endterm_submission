@@ -93,7 +93,13 @@ function whyOf(kind: string, reads: ReadonlySet<string>, methods: ReadonlySet<st
 interface Group { item: Item; methods: Set<string>; reads: Set<string>; padded: number }
 
 /** Anvil's chain id: a transaction mined there stays on this computer. */
-const LOCAL_TEST_CHAIN_ID = 31337;
+export const LOCAL_TEST_CHAIN_ID = 31337;
+
+/**
+ * Whether an `on_chain` event's transaction was mined on the local test chain, so nothing became public. An event
+ * without `chain_id` (an older log) is not, so the receipt and the Audit panel can only overstate what left.
+ */
+export const isLocalTestChain = (item: { chain_id?: unknown }): boolean => item.chain_id === LOCAL_TEST_CHAIN_ID;
 
 /**
  * The public fields of a mined transaction. The confirmation screen's phrases ("your address", "the recipient": the
@@ -127,7 +133,7 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
     if (Array.isArray(item.public_fields)) {
       // Mined on the local test chain (Anvil): nothing became public. An event without chain_id (an older log) is
       // counted as public, so the receipt can only overstate what left, never understate it.
-      if (item.chain_id === LOCAL_TEST_CHAIN_ID) {
+      if (isLocalTestChain(item)) {
         local.add('the transaction, on the local test chain (not public)');
         continue;
       }
@@ -206,6 +212,8 @@ export function torLine(r: Receipt): string {
 export function receiptSummary(r: Receipt): string {
   if (r.nothingLeft) return 'Privacy receipt: nothing left this machine';
   const n = r.parties.filter((p) => !p.stopped).length;
-  const tor = r.tor === 'on' ? 'Tor on' : r.tor === 'partly' ? 'Tor for some' : 'Tor off';
+  // 'unused': this app sent nothing out itself (only the public chain or MetaMask's own RPC is listed), as the open
+  // receipt's Tor line says; "Tor off" would claim traffic went out without it.
+  const tor = r.tor === 'on' ? 'Tor on' : r.tor === 'partly' ? 'Tor for some' : r.tor === 'unused' ? 'Tor not used' : 'Tor off';
   return `Privacy receipt: ${n} outside ${n === 1 ? 'party' : 'parties'} · ${tor}`;
 }

@@ -98,8 +98,12 @@ describe('privacy receipt', () => {
   it('a public chain lists the fields as phrases, and the Tor line does not claim nothing left', () => {
     const r = privacyReceipt([ev({ tx_hash: '0xabc', block: 1, public_fields: ['your address', 'the recipient'], chain_id: 11155111 }, 'on_chain')]);
     expect(r.parties[0]!.saw).toEqual(['your address', 'the recipient']);
-    expect(receiptSummary(r)).toBe('Privacy receipt: 1 outside party · Tor off');
+    // Review R2: the folded summary and the open receipt's Tor line say the same thing.
+    expect(receiptSummary(r)).toBe('Privacy receipt: 1 outside party · Tor not used');
     expect(torLine(r)).toBe('not used, this app sent nothing out itself');
+    const metamaskOnAnvil = privacyReceipt([ev({ purpose: 'broadcast', by: 'wallet', tx_hash: '0xabc' }), ev({ tx_hash: '0xabc', block: 1, public_fields: ['your address'], chain_id: 31337 }, 'on_chain')]);
+    expect(metamaskOnAnvil.parties.map((p) => p.who)).toEqual(['the RPC your wallet (MetaMask) is set to']);
+    expect(receiptSummary(metamaskOnAnvil)).toBe('Privacy receipt: 1 outside party · Tor not used');
     const generic = privacyReceipt([ev({ tx_hash: '0xabc', block: 1, public_fields: ['from', 'to', 'value', 'gas', 'time'] }, 'on_chain')]);
     expect(generic.parties[0]!.saw).toEqual(['your address', 'the recipient', 'the amount', 'the fee you paid', 'when it was sent']);
     expect(JSON.stringify(generic)).not.toContain("transaction's");
