@@ -1,6 +1,7 @@
 /**
- * The open bugs in test/BUGS.md, replayed offline with fixed inputs and seeds (`pnpm repro`). Each probe says whether
- * the bug still shows. A bug that no longer shows is reported as NOT REPRODUCED, so BUGS.md can be updated.
+ * Bugs in test/BUGS.md, replayed offline with fixed inputs and seeds (`pnpm repro`). Each probe says whether the bug
+ * still shows. An open bug that no longer shows is reported as NOT REPRODUCED, so BUGS.md can be updated; a fixed bug is
+ * a regression check, FIXED while it stays gone and REGRESSED if it comes back.
  *
  * The probes call the real sanitiser the same way the tests that found the bugs do, with the same inputs and the same
  * fast-check seed, so a run here and a run of the test agree.
@@ -9,7 +10,7 @@ import { Sanitizer } from '@acl/sanitizer';
 import fc from 'fast-check';
 import { privateKeyToAddress } from 'viem/accounts';
 
-export type BugStatus = 'STILL OPEN' | 'NOT REPRODUCED';
+export type BugStatus = 'STILL OPEN' | 'NOT REPRODUCED' | 'FIXED' | 'REGRESSED';
 
 export interface BugRow {
   bug: string;
@@ -35,9 +36,9 @@ const makeSanitizer = () => new Sanitizer({
 });
 const sanitize = (s: Sanitizer, text: string, turn = 1) => s.sanitize({ request_id: `repro-${++n}`, turn, text }).intake;
 
-/** Bug 108: a 0x transaction hash redacted as a base58 key. */
-export const BUG_108_SEED = 1270267317;
-export const BUG_108_TEXT = 'explain tx hash 0x1111111111111111111131111111111111711111110000000000000000000000';
+/** Bug 111 (fixed): a 0x transaction hash redacted as a base58 key. */
+export const BUG_111_SEED = 1270267317;
+export const BUG_111_TEXT = 'explain tx hash 0x1111111111111111111131111111111111711111110000000000000000000000';
 const TX_CUES = ['explain tx hash', 'what did transaction hash', 'show txid', 'transaction id'] as const;
 
 /** The property from `sanitizer/test/properties.test.ts` ("never blocks a transaction-hash request with a strong cue"). */
@@ -54,19 +55,19 @@ export function txHashProperty(seed: number, numRuns = 200) {
   );
 }
 
-function bug108(): BugRow {
-  const direct = sanitize(makeSanitizer(), BUG_108_TEXT);
+function bug111(): BugRow {
+  const direct = sanitize(makeSanitizer(), BUG_111_TEXT);
   const directBad = direct.handles.every((h) => h.kind !== 'TX_HASH');
-  const prop = txHashProperty(BUG_108_SEED);
-  const open = directBad || prop.failed;
+  const prop = txHashProperty(BUG_111_SEED);
+  const back = directBad || prop.failed;
   const where = prop.failed ? `property fails at run ${prop.numRuns}` : `property passes ${prop.numRuns} runs`;
   return {
-    bug: '108',
+    bug: '111',
     title: 'A 0x transaction hash redacted as a base58 key',
-    check: `sanitise "${BUG_108_TEXT.slice(0, 32)}…"; the tx-hash property with its seed`,
-    seed: BUG_108_SEED,
-    status: open ? 'STILL OPEN' : 'NOT REPRODUCED',
-    result: `${directBad ? `sanitised to "${direct.text}", no TX_HASH handle` : 'hash kept as a TX_HASH handle'}; ${where}`,
+    check: `sanitise "${BUG_111_TEXT.slice(0, 32)}…"; the tx-hash property with its seed`,
+    seed: BUG_111_SEED,
+    status: back ? 'REGRESSED' : 'FIXED',
+    result: `${back ? '' : 'no longer reproduces: '}${directBad ? `sanitised to "${direct.text}", no TX_HASH handle` : 'hash kept as a TX_HASH handle'}; ${where}`,
   };
 }
 
@@ -122,5 +123,5 @@ function bug45(): BugRow {
 }
 
 export function runBugProbes(): BugRow[] {
-  return [bug45(), bug58(), bug108()];
+  return [bug45(), bug58(), bug111()];
 }
