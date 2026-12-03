@@ -222,6 +222,16 @@ Two findings from writing those properties, not changed here:
   requires the exact bytes, so such calldata is refused, but the cross-check is weaker than it looks.
 - In a batch, `simulateAndVerify` hands the whole state diff to each per-asset K2 check, so a batch that moves two
   assets fails K2 even when each stays within its own limit. It fails closed (a false alarm, never a pass).
+- **Sanitizer, pasted email not quarantined** (`it.fails` in `sanitizer/test/intake.properties.test.ts`, #273): a
+  pasted email that holds a value the secret stage redacts (e.g. a 32-byte hash, which becomes `[PENDING_HEX32_1]`)
+  is not quarantined when its `From:` line follows typed words. The redaction moves the text, the pasted segment can
+  no longer be located, and the paste splitter then sees a single header line, so `PASTE_QUARANTINED` is never set
+  (counterexample: flags `[HEX32_PENDING]` only). The email text then goes on as the user's own words, a
+  prompt-injection path at the sanitizer; whether a later stage still catches it is not tested.
+- **Split key, digit-only start**: a private key whose first 16 or more hex digits are all 0-9 never starts the
+  cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
+- **Split key, word before each piece** (`it.fails`, same file): when every piece follows a word (`next <piece>`), the
+  chain never forms, nothing is blocked, and 48 of 64 digits stay in the history.
 
 **Remaining parts** (builder and look-alike, the rest of the sanitizer, the rest of `resolver.ts`) run with 6
 runners and `"mutator": { "excludedMutations": ["StringLiteral"] }`, since those mutants only change message text.
