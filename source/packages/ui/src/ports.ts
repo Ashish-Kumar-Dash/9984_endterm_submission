@@ -87,12 +87,12 @@ const BUILTIN_PUBLIC_HOSTS: ReadonlySet<string> = new Set(
   ].map((u) => new URL(u).hostname.toLowerCase())
 );
 
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
 }
 
 /** This machine or the user's own network: plain http there does not cross the internet. */
-function isPrivateHost(host: string): boolean {
+export function isPrivateHost(host: string): boolean {
   if (isLoopbackHost(host)) return true;
   if (/^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(host)) return true;
   return /\.(local|lan|internal|home\.arpa)$/.test(host);

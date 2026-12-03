@@ -68,7 +68,7 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, isLoopbackHost, isPrivateHost, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -1548,10 +1548,19 @@ async function handler(path: string, body: string): Promise<Reply> {
     const st = backendManager?.getStatus();
     const tor = backendManager ? await backendManager.probeTorStatus() : 'off';
     const live = account ? vault.permissions.list(network.chainId, account, nowSec()).filter((r) => r.status === 'ACTIVE').length : 0;
+    // SEPOLIA_RPC_URL can name a hosted service (Infura, Alchemy): only a host on this machine or the LAN is the user's own.
+    const nodeHost = (() => {
+      try {
+        return ownNodeUrl ? new URL(ownNodeUrl).hostname.toLowerCase() : null;
+      } catch {
+        return null;
+      }
+    })();
+    const ownNode = nodeHost === null ? null : { host: nodeHost, where: isLoopbackHost(nodeHost) ? ('LOCAL' as const) : isPrivateHost(nodeHost) ? ('PRIVATE' as const) : ('REMOTE' as const) };
     const rows = independenceCheck({
       model: provider ? { provider: provider.kind, leavesDevice: provider.leavesDevice } : null,
-      chain: { local: isAnvil, mode: st?.mode ?? null, tor, accountProofs: st?.accountProofs ?? false },
-      wallet: { kind: wallet, route: userSettings.walletRoute(), gatewayUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl },
+      chain: { local: isAnvil, mode: st?.mode ?? null, tor, accountProofs: st?.accountProofs ?? false, ownNode },
+      wallet: { kind: wallet, route: userSettings.walletRoute(), gatewayUrl: network.rpcUrl },
       livePermissions: live,
     });
     return { status: 200, body: { rows } };
