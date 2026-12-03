@@ -231,6 +231,10 @@ The 3,110-attack injection campaign is committed and summarised in
 
 - **Chat** that records which characters you typed and which you pasted, through every edit, undo and IME composition;
   pasted values stay untrusted.
+- **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
+  characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
+  answered from the typed words alone; the quoted lines never reach the model (`ui/app/quote.ts`,
+  `orchestrator/src/pipeline.ts` `withoutQuotes`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
 - **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
