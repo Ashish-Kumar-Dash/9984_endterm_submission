@@ -155,6 +155,7 @@ export const BUILTIN_PROFILES: Record<string, ModelProfile> = {
     id: 'qwen3-4b-2507',
     name: 'Qwen3-4B-Instruct-2507 (Q4_K_M)',
     gguf_path: 'models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
+    model_hash: '85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9',
     ctx: 2048,
     threads: 6,
     batch: 512,
