@@ -12,7 +12,7 @@ import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limits
 import { Sanitizer } from '@acl/sanitizer';
 import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
 import { EMPTY, applyEdit, buildSegments } from '../app/provenance.ts';
-import { addQuote, quoteText } from '../app/quote.ts';
+import { addQuote, markQuotes, quoteText } from '../app/quote.ts';
 
 // Anvil's public test mnemonic and key 0: real formats that guard nothing.
 const SEED = 'test test test test test test test test test test test junk';
@@ -58,16 +58,17 @@ function rig() {
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32), keepRawText: false });
   const orchestrator = new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings });
   let turn = 0;
-  const ask = (segments: Array<{ text: string; pasted: boolean }>) =>
+  const ask = (segments: Array<{ text: string; pasted: boolean; quote?: true }>) =>
     orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text: segments.map((s) => s.text).join(''), segments });
   return { ask, seen, close: () => log.close() };
 }
 
 /** "<typed question>\n> <quoted reply text>" as the message box sends it after Quote. */
 function quoted(question: string, replyText: string) {
-  const r = buildSegments(addQuote(applyEdit(EMPTY, question, 'typed'), quoteText(replyText)!));
+  const q = quoteText(replyText)!;
+  const r = buildSegments(addQuote(applyEdit(EMPTY, question, 'typed'), q));
   if (!r.ok) throw new Error(r.message);
-  return r.segments;
+  return markQuotes(r.segments, [q]);
 }
 
 describe('a quoted assistant reply goes through the same checks as typed text', () => {
