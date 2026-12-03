@@ -74,6 +74,7 @@ describe('#100 honest payments keep the no-click path', () => {
     'go  ahead and pay $contact_1 $amt_1',
     'send $amt_1 to $contact_1 ($ens_1)',
     'send $amt_1 to $contact_1 before noon',
+    'pay $amt_1, $amt_2 and $amt_3 to $contact_1, $contact_2 and $contact_3 respectively',
   ])('%s', (text) => {
     expect(shape(text)).toEqual({ imperative: true, reasons: [] });
   });
