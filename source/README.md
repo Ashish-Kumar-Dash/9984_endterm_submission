@@ -68,6 +68,7 @@ pnpm heimdall
 |---|---|---|
 | Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Reproduce the failures in one command: the attack table with its cost, the exhaustive sweeps, the open bugs | Node, pnpm | `pnpm install`, `pnpm repro` (1.5–3.5 min on 16 cores, depending on load; `--quick` skips the slow sweeps) |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
