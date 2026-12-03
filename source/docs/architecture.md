@@ -194,7 +194,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |

@@ -15,7 +15,7 @@ import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits 
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, wordsCheck, type ResolverFlag } from '@acl/wallet-access-layer';
-import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
+import { formatEther, formatUnits, getAddress, isAddress, isAddressEqual, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
@@ -422,6 +422,8 @@ export class Orchestrator {
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
   private readonly within = new Map<string, boolean | null>();
+  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 108). */
+  private readonly grantRecipient = new Set<string>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
   /** Per request: did pasted text stay in the user's words (I1 `pasted_inline`)? R9 never signs those automatically. */
@@ -485,6 +487,8 @@ export class Orchestrator {
       // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
       // R12: no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false,
+      // R9 (bug 108): only from an address compare against the matched grant's own recipient, never from a label.
+      ...(this.permissions && within === true && this.grantRecipient.has(request_id) ? { recipient_is_grant_recipient: true } : {}),
       calldata_has_note_or_pii: built ? calldataCarriesText(built.payload, disclosurePhrases(built.intake)) : false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: (a) => seenSpenders.has(a.toLowerCase()),
@@ -776,6 +780,7 @@ export class Orchestrator {
         this.shown.delete(request_id);
         this.hiddenOnly.delete(request_id);
         this.within.delete(request_id);
+        this.grantRecipient.delete(request_id);
         this.imperative.delete(request_id);
         this.pastedText.delete(request_id);
       }
@@ -799,6 +804,11 @@ export class Orchestrator {
     const activeList = this.activePermissions();
     const { within, matched } = await matchingDelegationScope(resolved, activeList, this.permissions);
     this.within.set(request_id, within);
+    // The grant's recipient is what the user confirmed on the grant's own screen. A grant with no recipient never matches.
+    const bound = matched?.scope.recipient ?? null;
+    const to = resolved.slots.recipient?.value;
+    if (bound !== null && to && isAddress(to) && isAddressEqual(getAddress(to), bound)) this.grantRecipient.add(request_id);
+    else this.grantRecipient.delete(request_id);
     let verdict: PolicyVerdict;
     try {
       // A batch is checked as a whole and item by item (toPolicyInputs); a single action is one input.
