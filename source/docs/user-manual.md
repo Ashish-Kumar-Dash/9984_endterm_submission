@@ -46,12 +46,12 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - On any other account, a plain list like that, with no document attached, runs one payment at a time: the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
 - Any other wording with several payments is refused on such an account (BATCH_NOT_ATOMIC): send them one at a time.
 
-## contacts: Contacts and the Saved by you and Pasted labels
+## contacts: Contacts and the Typed and Pasted labels
 
 - Open the panel with the button at the top left (Contacts, history and documents) and choose the Contacts tab.
 - Under Add a contact, type a Name and the Address, then press Save. Then you can write "send 5 USDC to Alice".
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
-- A contact you save is labelled Saved by you, whether you typed the address or pasted it. If you paste or drop it, the form says "Pasted: check it" and the preview asks you to compare it with the person before you save: once saved, payments to it are treated like any contact of yours, and can be signed automatically inside a session permission. A contact saved from a paste before 2026-12-03 keeps the label Pasted, and payments to it ask you to check it again; delete it and save it again to clear that.
+- A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
 - Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.

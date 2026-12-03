@@ -113,23 +113,10 @@ describe('contacts in the running pipeline', () => {
     }
   });
 
-  it('saves a contact whose address was pasted into /save as ADDRESS_BOOK, all the way to policy', async () => {
+  it('carries a pasted contact as ADDRESS_BOOK_FROM_EXTERNAL all the way to policy', async () => {
     const { book, ask, close } = rig();
     try {
       save(book, [{ text: '/save Carol', pasted: false }, { text: ' ', pasted: false }, { text: CAROL, pasted: true }]);
-      const s = await ask('send 1 USDC to Carol');
-      expect(s.intake.handles.find((h) => h.kind === 'CONTACT')).toMatchObject({ label: 'ADDRESS_BOOK' });
-      expect(s.resolved?.slots.recipient).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK' });
-      expect(s.verdict?.warnings ?? []).not.toContain('ADDRESS_BOOK_FROM_EXTERNAL');
-    } finally {
-      close();
-    }
-  });
-
-  it('carries a contact saved as pasted before 2026-12-03 as ADDRESS_BOOK_FROM_EXTERNAL all the way to policy', async () => {
-    const carol = { contact_id: 'c-carol', label: 'Carol', address: CAROL, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL', added_at: '2026-01-01T00:00:00.000Z' };
-    const { ask, close } = rig({ version: 'CB.v1', chains: { '31337': [carol] } });
-    try {
       const s = await ask('send 1 USDC to Carol');
       expect(s.intake.handles.find((h) => h.kind === 'CONTACT')).toMatchObject({ label: 'ADDRESS_BOOK_FROM_EXTERNAL' });
       expect(s.resolved?.slots.recipient).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' });
