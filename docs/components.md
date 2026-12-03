@@ -137,7 +137,7 @@ that tries every planner output and reader labelling on 38 cases finds 0 harmful
 
 **What leaves this computer, and why.** See [`source/docs/PRIVACY.md`, Who sees what, by party](../source/docs/PRIVACY.md#who-sees-what-by-party).
 In short: RPC providers see the addresses you read (padded with decoys) and your broadcast, because the chain has to;
-the public chain sees sender, recipient, amount and gas, and never a note. The Audit tab lists every RPC call per
+the public chain sees sender, recipient, amount and gas, and never a note. The Audit tab lists every RPC call and each model request per
 request (provider, role, method, whether decoys or Tor were used), without its parameters. Under each finished reply,
 a **privacy receipt** says the same per party: who it was, what it saw (in kind: "your address", "the ENS name you
 looked up", never the value), why the app asked, and whether Tor carried it; a request that reached no one says
