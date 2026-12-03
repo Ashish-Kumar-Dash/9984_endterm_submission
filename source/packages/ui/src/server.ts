@@ -797,6 +797,13 @@ interface Job {
   reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
+  /** Stop is allowed now: a chat request still being worked out, before [S] starts signing an automatic payment. */
+  stoppable?: boolean;
+  /** The user pressed Stop: what the step returns is dropped, so nothing from it is shown, confirmed or signed. */
+  stopped?: boolean;
+  /** Runs this request again from the start (Continue after Stop). Not for a reply to a question, a list or a reminder. */
+  restart?: () => string;
+  continued?: boolean;
 }
 type Segment = { text: string; pasted: boolean };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
@@ -856,6 +863,7 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
   job.running = true;
   void inRequest(request_id, kind, step)
     .then((s) => {
+      if (job.stopped) return;
       job.submission = s;
       const st = s.flow.state;
       if (job.reminderId && (st === 'FAILED' || st === 'DENIED' || st === 'BLOCKED_SECRET')) {
@@ -863,6 +871,7 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
       }
     })
     .catch((e: unknown) => {
+      if (job.stopped) return;
       if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
       const known = { knownAddresses: ownAccounts.list() };
@@ -870,7 +879,13 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
       job.error = 'This request stopped with an internal error.';
       job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
     })
-    .finally(() => { busy = false; job.running = false; });
+    .finally(() => {
+      job.stoppable = false;
+      // A stopped step let go of the lock when the user stopped it; another request may hold it by now.
+      if (job.stopped) return;
+      busy = false;
+      job.running = false;
+    });
 }
 
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
@@ -889,6 +904,26 @@ const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
 
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
+  if (job.stopped) {
+    return {
+      state: 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      stopped: { continuable: Boolean(job.restart) && !job.continued },
+    };
+  }
   if (job.reminderBlocked) {
     return {
       state: 'BLOCKED_SECRET',
@@ -1072,6 +1107,10 @@ function startRequest(
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
+  job.stoppable = true;
+  if (!continueJob && !queue && !reminderId && !opts?.keepPending) {
+    job.restart = () => startRequest(o, segments, documents, attachments, confirmed, confirmFxConversion, opts);
+  }
   runInBackground(job, logicalRequestId, 'submit', async () => {
     void refreshChainTime();
     const s = await o.submit({
@@ -1082,8 +1121,13 @@ function startRequest(
       ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
-    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
-    if (s.flow.state === 'AUTO_REDEEM') return runAutomatic(o, s);
+    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Stop works up to
+    // here, checked and closed in the same tick: once [S] starts, the payment cannot be called back.
+    if (s.flow.state === 'AUTO_REDEEM') {
+      if (job.stopped) return s;
+      job.stoppable = false;
+      return runAutomatic(o, s);
+    }
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
     if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
@@ -2304,7 +2348,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, stoppable: Boolean(job.running && job.stoppable), error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
   // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
@@ -2454,6 +2498,44 @@ async function handler(path: string, body: string): Promise<Reply> {
               : { ...outcome, tx_hash: outcome.tx_hash as Hex },
     );
     return { status: 200, body: { ok: true } };
+  }
+
+  // Stop (the square button, or Esc) while a chat request is still being worked out, e.g. after spotting a typo in the
+  // amount. The step cannot be cut off part-way: it finishes in the background and what it returns is dropped. The lock
+  // is freed now, so the corrected request starts at once.
+  // ponytail: the model call is not aborted, so the next request waits for it at the model; pass an AbortSignal through
+  // the planner if that wait matters.
+  if (path === '/api/stop') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (!job.running || !job.stoppable) return conflict;
+    job.stopped = true;
+    job.stoppable = false;
+    job.running = false;
+    busy = false;
+    if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
+    if (job.queue) {
+      job.queue.q.stopped = true;
+      queues.delete(job.queue.q.id);
+    }
+    log.append({ request_id: job.logicalRequestId, event: 'request.stopped', data: {} });
+    return { status: 200, body: { ok: true } };
+  }
+
+  // Continue after Stop: the same message runs again from the start, through every check, as a new request.
+  if (path === '/api/continue') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const restart = job.restart;
+    if (!job.stopped || !restart || job.o !== orchestrator) return conflict;
+    return withAdmission(() => {
+      job.continued = true;
+      return { status: 200, body: { request_id: restart() } };
+    }, { stateOk: () => !job.continued });
   }
 
   // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so
