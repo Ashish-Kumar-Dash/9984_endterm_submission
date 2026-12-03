@@ -357,7 +357,7 @@ export function App() {
     }
   }, [client, follow, patch]);
 
-  // "Initiate payment" on a yes to "can you send…?" (BUGS #107): the server runs the same words again as a fresh request.
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the server runs the same words again as a fresh request.
   const initiate = useCallback(async (turn: Turn) => {
     if (!client) return false;
     try {

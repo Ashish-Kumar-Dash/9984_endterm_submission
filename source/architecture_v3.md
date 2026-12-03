@@ -627,7 +627,7 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      anything is built; the resolver sets `request_shape.ability_ready` when it is the only thing stopping the request,
      and the app answers yes or no from it, the policy verdict and one balance read (`ui/src/readiness.ts`). Its
      "Initiate payment" button resubmits the words with `initiated`, which removes `ABILITY_QUESTION` and turns R9's
-     automatic signing off, so it ends on the confirm screen (BUGS #107); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
+     automatic signing off, so it ends on the confirm screen (BUGS #110); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
      its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
      `UNUSED_NUMBER`; these prepare. `AMOUNT_WORDS` (a word that changes the amount: "`$amt` cents of USDC", "`$amt`
      thousand", "plus tip", "worth of") asks. A command is something the words show: when no other reason fired and no

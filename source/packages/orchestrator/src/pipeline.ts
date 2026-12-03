@@ -422,7 +422,7 @@ export class Orchestrator {
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
   private readonly within = new Map<string, boolean | null>();
-  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 105). */
+  /** Requests whose recipient is exactly the recipient the matched live grant names (R9, bug 108). */
   private readonly grantRecipient = new Set<string>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
@@ -487,7 +487,7 @@ export class Orchestrator {
       // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
       // R12: no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false,
-      // R9 (bug 105): only from an address compare against the matched grant's own recipient, never from a label.
+      // R9 (bug 108): only from an address compare against the matched grant's own recipient, never from a label.
       ...(this.permissions && within === true && this.grantRecipient.has(request_id) ? { recipient_is_grant_recipient: true } : {}),
       calldata_has_note_or_pii: built ? calldataCarriesText(built.payload, disclosurePhrases(built.intake)) : false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
@@ -611,7 +611,7 @@ export class Orchestrator {
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
-    // "Initiate payment" (BUGS #107) always ends on the confirmation screen, never signed by the session key.
+    // "Initiate payment" (BUGS #110) always ends on the confirmation screen, never signed by the session key.
     if (input.skip_auto_redeem || input.initiated) this.imperative.set(request_id, false);
     else if (shape) this.imperative.set(request_id, shape.imperative);
     if (intake.pasted_inline) this.pastedText.add(request_id);
