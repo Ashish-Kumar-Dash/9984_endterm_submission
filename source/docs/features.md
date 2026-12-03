@@ -285,10 +285,12 @@ The 3,110-attack injection campaign is committed and summarised in
   characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
   answered from the typed words alone, on both help routes (a bare code, and the backup route when the planner asks);
   the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`).
-- **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space typed next
-  takes that space's place (`ui/app/contact-insert.ts`).
+- **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space added next,
+  typed or pasted, takes that space's place, and a pasted trailing comma stays pasted without marking the typed name
+  pasted (`ui/app/contact-insert.ts`, `effectiveMask` in `ui/app/provenance.ts`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
-  (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
+  (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted. A registry token's row
+  shows the registry's symbol next to its full address ("USDC (0x…)"; `registry_token_symbols` in the pipeline settings).
 - **Help mode:** a how/what/why question or a code alone is answered from the user manual and the error catalogue (see
   the checklist above); the book icon in the header opens the manual itself.
 - **Retry button** under a stopped or failed reply when `/api/retry` would accept it (`retryable` in the request view,
@@ -299,7 +301,7 @@ The 3,110-attack injection campaign is committed and summarised in
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
 - **Privacy receipt** folded under each finished request: every outside party it reached, what each saw (in kind, never
   the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
-  chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
+  chain, a transaction mined on the local test chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
 - **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
   marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
@@ -307,7 +309,9 @@ The 3,110-attack injection campaign is committed and summarised in
   `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
   `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
   a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
-  gateway), and how many session permissions are live (the revoke kit is asked for only then).
+  gateway), and how many session permissions are live (the revoke kit is asked for only then). A wallet that reads only through
+  the gateway, and a live exit kit (its revoke is broadcast through chain access), are On this computer only when chain
+  access is.
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
