@@ -6,10 +6,12 @@
  *   corepack pnpm attack fuzz user 2000 42      guided fuzzing of the chat channel (iterations, seed)
  *   corepack pnpm attack fuzz doc 300 42        guided fuzzing of the document channel
  *   corepack pnpm attack corpus out.jsonl       write the generated cases (frozen corpus for H1's harness)
+ *   corepack pnpm attack shape [--snapshot]     paraphrase sweep of the command check (docs/samples/shape-fuzz.md)
  *
  * Exit code 1 if any violation was found, so it can gate CI.
  */
 import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   ADDRESS_VARIANTS, addressCase, allKeyCases, allSeedCases, AMOUNT_VARIANTS, amountCase, AMOUNTS, KEY_FORMATS, keyCase,
   PASTE_FORMS, PASTE_SEEDS, PASTE_VARIANTS, pasteCase, pastePoisonCase, POISON_SHAPES, seedCase, SEED_FORMATS, type UserCase,
@@ -21,6 +23,7 @@ import {
 import { MNEMONICS } from './fixtures.ts';
 import { DOC_MUTATORS, fuzz, judgeDocCase, judgeUserCase, USER_MUTATORS } from './fuzz.ts';
 import type { Violation } from './oracles.ts';
+import { shapeReport, shapeSweep } from './shape.ts';
 
 export function userCases(): UserCase[] {
   return [
@@ -58,6 +61,17 @@ function report(found: { id: string; violations: Violation[] }[]): number {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd = 'survey', a, b, c] = argv;
+  if (cmd === 'shape') {
+    // Paraphrase sweep of the command check (shape.ts). Exit 1 if a tuned family misses or a risky sentence would be
+    // signed automatically; held-out honest misses (an extra click) are reported, not failed.
+    const seed = 42;
+    const per = 400;
+    const rows = shapeSweep(seed, per);
+    const md = shapeReport(rows, seed, per);
+    if (argv.includes('--snapshot')) writeFileSync(join('docs', 'samples', 'shape-fuzz.md'), md);
+    console.log(md);
+    return rows.some((r) => (r.split === 'TUNED' || r.family !== 'HONEST') && r.ok < r.total) ? 1 : 0;
+  }
   if (cmd === 'survey') {
     const found: { id: string; violations: Violation[] }[] = [];
     const users = userCases();
