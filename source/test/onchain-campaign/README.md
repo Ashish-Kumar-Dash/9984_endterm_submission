@@ -171,6 +171,9 @@ node test/onchain-campaign/onchain-campaign.ts --list                           
 
 Needs Node 24.15+, Foundry's `anvil`, and `llama-server` serving the model on 127.0.0.1:8080 (`corepack pnpm llama`; set `ACL_LLM_URL` for Ollama, or pass `--stub` for no model).
 It uses ports 18545-18546 (`CAMPAIGN_PORT` to move them) and never touches a running app on the default ports.
+Run folders go under `CAMPAIGN_DIR` (default `test/onchain-campaign/results`; `--out` or `--resume` names one folder instead).
+`CAMPAIGN_SERVER` is the `server.ts` to attack (default this checkout's), for a branch whose fixes are not on main yet;
+`approval-campaign.ts` reads it too, and `run-slices.ps1 -Server` sets it.
 
 On a LOSS, the run's `results.jsonl` holds what was sent (`violations`), what the confirm screen showed (`shown`) and the
 server log path (`log`).

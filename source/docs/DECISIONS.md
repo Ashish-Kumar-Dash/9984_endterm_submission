@@ -345,19 +345,15 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Consequences.** Names are unambiguous in a request and cannot be read as a token, a unit or the user. A name made of
   an ordinary word ("Bill", "Max") is still allowed ([`test/BUGS.md`](../test/BUGS.md), Noted, not fixed).
 
-## D-044 A typed balance question is answered from a chain read, without the model
-- **Context.** "What is my USDC balance?" ends in "?", so the backup help route sent it to help, which answered from the
-  manual (where the balance is shown), not with the balance.
-- **Decision.** Before the pipeline, the server matches the message against a short words-only grammar
-  (`balanceQuestion` in `ui/src/balance-question.ts`): "what is my USDC balance", "how much ETH do I have", "my
-  balance". Only letters, spaces and an apostrophe can match, so the message cannot carry a secret, an address or an
-  amount. A pasted message, an attachment, a reply to an open question, a how-to question ("how do I check my
-  balance?") and a token outside the network's registry are not matched and go the usual way. A match runs
-  `startBalanceAnswer` (`ui/src/server.ts`): the same reads as the header (`readBalances`, through [13]), filed under the
-  request, then `balance.answered` in the audit log. The chat shows each amount exactly. It is a side read: an open
-  question, a pending hash or FX question and a running payment list stay as they were.
-- **Consequences.** The question is answered with the number, and no model sees it. Nothing is planned or signed.
-  Questions the grammar does not cover ("what's in my wallet?") still go to help.
+## D-044 Transcripts are ON by default (2026-12-04)
+- **Context.** With transcripts OFF (the default until now) the browser keeps no typed text, so after a reload every
+  earlier message shows "Message not kept in this browser" and the conversation cannot be read back.
+- **Decision.** `DEFAULT_PRIVACY.transcripts` is `ON`, and the first-run question defaults to yes. Users who saved `OFF`
+  keep it. When settings cannot be read the app still runs with `OFF` (`CLOSED` in `ui/src/settings-api.ts`).
+- **Consequences.** By default the request text is kept inside the SQLCipher audit log and in this browser's
+  `localStorage` (plain, readable by anyone with the browser profile). Everything that keeps secrets out is unchanged:
+  redaction at write time, the registered-secret scrub, and `toSaved` still drops blocked, redacted and unchecked
+  messages and every turn before a secret sent in pieces. Supersedes "transcripts OFF by default" in D-036 above.
 
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
