@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { pad, toHex, type Hex } from 'viem';
 import { DELEGATION_FRAMEWORK, decodePermissionContext } from '@acl/builder';
-import { isDisabledOnChain } from '../src/permissions.ts';
+import { isDisabledOnChain, waitUntilDisabled } from '../src/permissions.ts';
 
 const C = DELEGATION_FRAMEWORK.contracts;
 const { granted } = JSON.parse(readFileSync(new URL('../../builder/fixtures/metamask-erc7715-grant-sepolia.json', import.meta.url), 'utf8'));
@@ -31,5 +31,24 @@ describe('isDisabledOnChain', () => {
   it('an unreadable chain is an error, never "still live"', async () => {
     await expect(isDisabledOnChain(d!, chain(null, 0))).rejects.toThrow();
     await expect(isDisabledOnChain(d!, chain(0, null))).rejects.toThrow();
+  });
+});
+
+// BUGS #106: on Sepolia the revoke was mined and disabled, but the read right after it came from a provider a block
+// behind (or the cross-check failed), so K6 said the revoke had not happened and the permission stayed listed.
+describe('waitUntilDisabled', () => {
+  const answers = (...seq: Array<number | null>) => {
+    let i = 0;
+    return async (to: string): Promise<Hex | null> => {
+      if (to.toLowerCase() === C.NonceEnforcer.toLowerCase()) return word(0);
+      const a = seq[Math.min(i++, seq.length - 1)]!;
+      return a === null ? null : word(a);
+    };
+  };
+  it('reads again until the chain shows the revoke', async () => {
+    expect(await waitUntilDisabled(d!, answers(null, 0, 1), { tries: 5, waitMs: 1 })).toBe(true);
+  });
+  it('gives up after its tries when the delegation stays live', async () => {
+    expect(await waitUntilDisabled(d!, answers(0), { tries: 3, waitMs: 1 })).toBe(false);
   });
 });
