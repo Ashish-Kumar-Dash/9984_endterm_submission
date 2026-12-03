@@ -166,6 +166,8 @@ export interface View {
   reminder_pay_question?: ReminderPayQuestionView | null;
   reminder_saved?: { reminder_id: string; summary: string; due_display: string } | null;
   reminder_cancelled?: boolean;
+  /** The user stopped this request while it was being worked out; `continuable`: Continue can run it again. */
+  stopped?: { continuable: boolean } | null;
   /** Offered when a normal send mentions a future time (DEFERRED). */
   defer_reminder?: { due_at: string; due_display: string } | null;
 }
@@ -315,6 +317,8 @@ export type AuditVerify = { ok: true; rows: number; head: string } | { ok: false
 export interface Poll {
   events: TraceEvent[];
   running: boolean;
+  /** Stop still works: the request is being worked out and nothing has started signing. */
+  stoppable?: boolean;
   error: string | null;
   /** The exception behind `error`, shown under "More info". */
   error_detail: string | null;
@@ -440,6 +444,10 @@ export function api(token: string) {
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     /** Ends a request still waiting for MetaMask after the page that asked it was reloaded (nothing can answer it now). */
     stopWaiting: (request_id: string) => post<{ ok: true }>('stop-waiting', { request_id }),
+    /** Stops a request still being worked out (409 once it has started signing or has finished). */
+    stop: (request_id: string) => post<{ ok: true }>('stop', { request_id }),
+    /** Runs a stopped request again from the start, as a new request (its id is returned). */
+    continueStopped: (request_id: string) => post<{ request_id: string }>('continue', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
