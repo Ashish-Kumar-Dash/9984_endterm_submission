@@ -9,6 +9,7 @@ Steps are bullets.
 - Type what you want your wallet to do in the message box at the bottom and press Enter (or the arrow button).
 - You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, or explain a transaction or a signature.
 - You can also ask how to do something ("how do I add a contact?"), what a code means ("R5"), or why your last request was stopped ("why?").
+- Ask "what is my USDC balance?" or "how much ETH do I have?" and the app reads the balance from the chain and shows the exact amount. No model sees that question.
 - Nothing is signed until you press Sign on the confirmation screen, or until a session permission you granted allows it.
 - Type /help to list the chat commands: /save, /contacts, /forget and /help.
 
@@ -66,7 +67,7 @@ Steps are bullets.
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
 - A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
-- Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
+- Click a contact to write its name into the message, with a space after it; punctuation or a space typed straight after takes that space's place. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
 ## contact-names: Contact names
@@ -157,6 +158,13 @@ Steps are bullets.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
 - Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
+
+## independence: The independence check
+
+- Settings, Independence check, at the top, lists the four parts this app needs: Language model, Chain access (RPC), Wallet and Exit kit.
+- Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
+- Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
+- While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
 
 ## history: History, Session and the trace
 
