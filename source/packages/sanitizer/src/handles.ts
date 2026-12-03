@@ -167,7 +167,7 @@ function gluedUnit(rest: string): boolean {
 }
 
 function unitAfter(rest: string): { unit: string; length: number; suggested?: string[] } | null {
-  if (rest.startsWith('%')) return { unit: '%', length: 1 };
+  if (rest.startsWith('%') && !/^%\p{N}/u.test(rest)) return { unit: '%', length: 1 };
   const m = /^(\s*)([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return null;
   const word = m[2]!;
@@ -541,10 +541,13 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       end += magMatch[0].length;
     }
 
-    // Dollar sign right after number if no prefix (e.g. 50$ or 50$ eth)
+    // Dollar sign right after number if no prefix (e.g. 50$ or 50$ eth).
+    // Never consume trailing whitespace (unitAfter consumes spaces before a unit) and never
+    // steal a "$" that starts a following number (e.g. "0.05 $ 1,5" or "50$1"), which would
+    // otherwise glue the minted $amt_n handle to the following digit ("$amt_11").
     let dollarSuffix = false;
     if (!prefix && !magnitudeMultiplier) {
-      const dollarAfter = /^(\s*)\$(\s*)/.exec(text.slice(end));
+      const dollarAfter = /^\s*\$(?!\s*\.?\p{N})/u.exec(text.slice(end));
       if (dollarAfter) {
         dollarSuffix = true;
         end += dollarAfter[0].length;

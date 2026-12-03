@@ -1461,6 +1461,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         rpc_mode: st?.mode ?? null,
         // Where MetaMask's reads and broadcast may go (Settings): GATEWAY_ONLY makes signing wait for a passed probe.
         wallet_route: userSettings.walletRoute(),
+        // The page keeps the conversation's text in this browser only when transcripts are ON (saved-turns.ts).
+        transcripts: userSettings.privacy().transcripts,
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
         account_proofs: st?.accountProofs ?? false,

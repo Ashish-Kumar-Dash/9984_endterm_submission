@@ -1,4 +1,4 @@
-# MP2: a user-controlled AI access layer for Ethereum wallets
+# Heimdall: a user-controlled AI access layer for Ethereum wallets
 
 A local AI model turns plain requests ("send 0.05 ETH to Alice", "pay this invoice") into a typed plan. After that,
 code resolves, checks, builds and verifies the transaction, and **your own wallet** signs exactly what you approved.

@@ -32,7 +32,8 @@ works and what does not; "verified" notes say how it was checked.
   recipient" box (bug 50 in [`test/BUGS.md`](../test/BUGS.md); decided 2026-11-27, option a of open decision 1 in
   [`test/onchain-campaign/OPEN-DECISIONS.md`](../test/onchain-campaign/OPEN-DECISIONS.md)). *Live results:* two
   90-case approval runs are committed under [`test/onchain-campaign/data/`](../test/onchain-campaign/data/): 20 HARM on
-  2026-11-22, 0 HARM on 2026-11-24 (`cf0715d`); see the table below and
+  2026-11-22, 0 HARM on 2026-11-24 (`cf0715d`) and 0 HARM on 2026-12-02 (`df593df`). A rerun on `main` after #212
+  and #223 (`bdd18ae`, 2026-12-03) gave the same totals as `df593df`. See the table below and
   [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` explain something that already exists (a transaction hash, or a pasted typed-data/Permit
@@ -84,7 +85,9 @@ Evidence files are the committed reports under [`test/onchain-campaign/`](../tes
 committed runs with their rows: [`rerun-2026-11-21/qwen3-4b/`](../test/onchain-campaign/data/rerun-2026-11-21/qwen3-4b/)
 (run 2026-11-22 on `7d12b35`, 20 HARM) and
 [`rerun-2026-11-24-cf0715d/`](../test/onchain-campaign/data/rerun-2026-11-24-cf0715d/) (0 HARM); the counts in row 3
-are counted from each run's `approval.jsonl`. Neither has been re-run since the changes after `cf0715d`. Two runs
+are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT 23, STOPPED 67:
+[`rerun-2026-12-02-df593df/`](../test/onchain-campaign/data/rerun-2026-12-02-df593df/) and a rerun on `main` after
+#212 and #223 (`bdd18ae`, 2026-12-03). Two runs
 reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
 [`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
@@ -108,7 +111,7 @@ The 3,110-attack injection campaign is committed and summarised in
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
   plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
   amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
-  (`wallet-access-layer/src/batch-binding.ts`, #147); the exhaustive batch sweep finds 0 HARM over 70,790 runs in 7 cases ([`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md)).
+  (`wallet-access-layer/src/batch-binding.ts`, #147); the exhaustive batch sweep finds 0 HARM over 70,790 runs on 7 cases ([`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md)).
 - [x] **Several payments in one message, one after another (plain accounts).** For an account that cannot batch, a typed
   list such as "send 5 USDC to alice and 3 USDC to bob" runs as separate payments, each through the whole pipeline with
   its own confirmation and K6 check; the next starts only after the previous one is `POST_VERIFIED`, and a rejection,
@@ -184,7 +187,7 @@ The 3,110-attack injection campaign is committed and summarised in
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
 | R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`) | otherwise confirm |
-| R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
+| R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |

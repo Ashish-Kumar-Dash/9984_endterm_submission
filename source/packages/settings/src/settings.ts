@@ -106,7 +106,7 @@ export function policySettings(settings: UserSettings, spentToday: (token: strin
   const session = s.permission !== 'CONFIRM_ALL';
   const limits = s.limits.map((l): TokenLimits => {
     const remaining = BigInt(l.daily) - spentToday(l.token);
-    const base = { token: l.token, per_tx: l.per_tx, daily_remaining: (remaining > 0n ? remaining : 0n).toString(), hard_cap: l.hard_cap, approve_max: l.approve_max };
+    const base = { token: l.token, per_tx: l.per_tx, daily_remaining: (remaining > 0n ? remaining : 0n).toString(), daily: l.daily, hard_cap: l.hard_cap, approve_max: l.approve_max };
     // CONFIRM_ABOVE_LIMIT with no threshold for a token: nothing in that token is auto-signed.
     if (s.permission === 'CONFIRM_ABOVE_LIMIT') return { ...base, auto_sign_max: l.auto_sign_max ?? '0' };
     return base;
