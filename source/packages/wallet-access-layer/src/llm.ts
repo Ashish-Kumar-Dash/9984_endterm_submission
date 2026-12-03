@@ -513,6 +513,10 @@ export function llmConfigFromEnv(
     });
     resolvedProfile = resolved.profile;
     resolvedHash = resolved.profile.model_hash;
+    if (resolved.referenceMismatch) {
+      console.warn(`[model] ${resolvedProfile.gguf_path} is not the reference build of ${resolvedProfile.id} (sha256 ${resolved.referenceMismatch.actual}, reference ${resolved.referenceMismatch.reference}). It is used as is; set ACL_LLAMA_MODEL_SHA256 to pin the file you trust.`);
+    }
+    if (resolved.fileMissing) console.warn(`[model] ACL_LLAMA_MODEL (${env.ACL_LLAMA_MODEL}) is not on this machine; the model hash is not checked here.`);
   } else {
     resolvedProfile = loadModelProfile(profileTarget);
     resolvedHash = overrides.modelHash?.trim() ? normalizeSha256(overrides.modelHash) : resolvedProfile.model_hash;
