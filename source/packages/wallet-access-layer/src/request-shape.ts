@@ -292,7 +292,7 @@ const CLOSE_WORDS = new Set(['back', 'each', 'apiece', 'both']);
  * ("$amt_1 pepe") only prepares, and R12 checks the token itself.
  */
 const TOKEN_NAME = /^(?:eth|ether|usdc|usdt|dai|weth|wbtc|link|uni|matic|pol|op|arb|wei|gwei|tokens?|coins?)$/;
-const ACKS = String.raw`(?:please|pls|plz|thanks|thank\s+you|thx|ty|tysm|cheers|now|right\s+now|asap|immediately|today|right\s+away|quickly|quick|again|too|also|as\s+well|tia|thanks\s+in\s+advance|ok|okay|alright|cool|great|perfect|yes|yep|sure|done|go|for\s+real|thank\s+u)`;
+const ACKS = String.raw`(?:please|pls|plz|thanks|thank\s+you|thx|ty|tysm|cheers|now|right\s+now|asap|immediately|today|right\s+away|quickly|quick|again|too|also|as\s+well|tia|thanks\s+in\s+advance|respectively|in\s+that\s+order|ok|okay|alright|cool|great|perfect|yes|yep|sure|done|go|for\s+real|thank\s+u)`;
 const ACK_RUN = new RegExp(String.raw`^(?:${ACKS}\b[\s!.]*)+`);
 const KNOWN_CHAINS = CHAIN_NAMES.map(([n]) => n).join('|');
 const TAIL_PART = new RegExp([
