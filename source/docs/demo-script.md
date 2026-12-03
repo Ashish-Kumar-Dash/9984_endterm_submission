@@ -134,8 +134,10 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
 - **Input 2 (Option A, Anvil):** Open the receipt under step 4's `DENIED` reply.
   - **Expected Screen:** `Privacy receipt: nothing left this machine`. Opened: `Nothing left this machine for this
     request.`, what stayed on this computer (the model, and the local chain if it was read) and `Tor: not needed, nothing went to an
-    outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A transaction mined on Anvil stays
-    here too: it is listed as `the transaction, on the local test chain (not public)`.
+    outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A transaction mined on Anvil that this
+    app signed (the Anvil test account) stays here too: it is listed as `the transaction, on the local test chain (not
+    public)`. Signed in MetaMask, MetaMask sends it through its own RPC, so the receipt lists that RPC as one outside
+    party, with `Tor not used`.
 
 ### 11. Balance Question and Independence Check
 - **Input 1:** `what is my USDC balance?`
