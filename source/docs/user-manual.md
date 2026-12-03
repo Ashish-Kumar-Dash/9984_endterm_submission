@@ -13,7 +13,8 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 ## start-app: Starting the app and the model
 
-- Start the local model with `pnpm llama` and wait for `server is listening`.
+- **Guided launch (recommended):** run `pnpm heimdall` inside `source/`. It checks your machine, helps install any missing runtime or model, configures your network (Sepolia or Anvil), and starts the model, gateway, and UI together from one terminal.
+- **Manual launch:** start the local model with `pnpm llama` and wait for `server is listening`.
 - On Sepolia, start the server with `pnpm app:server`. On a local Anvil chain, run `pnpm anvil`, then `pnpm anvil:setup`, then `pnpm app:anvil`.
 - Start the page with `pnpm app:ui`, then open the link the server prints. It looks like `http://127.0.0.1:5173/#token=…` and carries a fresh launch token, so open that exact link.
 - The model name shows in the header. If it says Stubbed, some parts run without the model.
