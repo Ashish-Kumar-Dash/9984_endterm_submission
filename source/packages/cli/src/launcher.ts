@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
-import { dockerEnv } from './detect.ts';
+import { dockerEnv, isWsl } from './detect.ts';
 import { buildUiDist, ensureOllamaServing } from './installers.ts';
 import { startSpinner, statusLine } from './ui.ts';
 
@@ -93,6 +93,13 @@ export function openUrlInBrowser(url: string): void {
       spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else if (isWsl()) {
+      const hasWslView = spawnSync('which', ['wslview'], { stdio: 'ignore' }).status === 0;
+      if (hasWslView) {
+        spawn('wslview', [url], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      }
     } else {
       spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
