@@ -26,13 +26,15 @@ export const Tier1HeliosConfigSchema = z.object({
     'https://rpc.sepolia.ethpandaops.io',
     'https://1rpc.io/sepolia',
   ]),
-  // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap, which publicnode's beacon API answers 404
-  // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it. Fallback consensus endpoints are supported to avoid SPoF.
-  consensusRpcUrl: z.string().url().default('https://lodestar-sepolia.chainsafe.io'),
+  // Helios 0.12 moves its head only from /light_client/finality_update and answers "out of sync" once the head is
+  // 60 s old. Nimbus refreshes that update every slot; Lodestar only once per epoch (head up to ~6.4 min stale), so it
+  // is the fallback (test/helios-lag/RESULTS.md, 2026-12-02). Nimbus is plain http: it can delay updates but not forge
+  // them (Helios checks their signatures), and the --checkpoint root is fetched over https only (spawnHelios).
+  // publicnode's beacon API answers 404 to the light-client bootstrap and beaconcha.in has no beacon API, so neither is listed.
+  consensusRpcUrl: z.string().url().default('http://unstable.sepolia.beacon-api.nimbus.team'),
   consensusRpcUrls: z.array(z.string().url()).min(1).default([
+    'http://unstable.sepolia.beacon-api.nimbus.team',
     'https://lodestar-sepolia.chainsafe.io',
-    'https://sepolia.beaconcha.in',
-    'https://ethereum-sepolia-beacon-api.publicnode.com',
   ]),
   weakSubjectivityCheckpoint: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional(),
   checkpointTimestamp: z.number().optional(), // Unix seconds or ms

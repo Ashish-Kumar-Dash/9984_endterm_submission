@@ -12,8 +12,15 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
     ['transfer 4 DAI to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed, and then 1 DAI to bob', ['transfer 4 DAI to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', 'transfer 1 DAI to bob']],
     // The one token the message names carries to a part without one.
     ['pay 10 USDC to alice and 5 to bob', ['pay 10 USDC to alice', 'pay 5 USDC to bob']],
+    // Parallel lists, when the user says "respectively":
+    ['pay 0.0001 , 0.0002 and 0.0003 to alice , bob and s2 respectively.', ['pay 0.0001 to alice', 'pay 0.0002 to bob', 'pay 0.0003 to s2']],
+    ['pay 0.0001, 0.0002 and 0.0003 ETH to alice, bob and s2 respectively', ['pay 0.0001 ETH to alice', 'pay 0.0002 ETH to bob', 'pay 0.0003 ETH to s2']],
   ])('%s', (input, out) => {
     expect(texts(input)).toEqual(out);
+  });
+
+  it('two lists without "respectively" are not paired: they could mean both amounts to each payee', () => {
+    expect(splitTransfers('pay 0.0001 and 0.0002 ETH to alice and bob')).toBeNull();
   });
 
   it('never makes up a token: none named, or two different ones, leaves the part without one (that payment asks)', () => {

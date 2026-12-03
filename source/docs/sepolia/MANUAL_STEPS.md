@@ -323,12 +323,13 @@ flowchart TD
   echo "Verified Checkpoint: $CHECKPOINT_ROOT"
 
   # 2. Configure .env.sepolia (nothing in sepolia-layer loads this file; export the same variables in your shell) with consensus and execution endpoints
-  echo "SEPOLIA_CONSENSUS_RPC_URL=https://ethereum-sepolia-beacon-api.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
+  # Nimbus: publicnode's beacon API answers 404 to Helios's light-client bootstrap, and Lodestar's head lags up to an epoch
+  echo "SEPOLIA_CONSENSUS_RPC_URL=http://unstable.sepolia.beacon-api.nimbus.team" >> experiments/sepolia-layer/.env.sepolia
   echo "SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
   echo "SEPOLIA_CHECKPOINT=$CHECKPOINT_ROOT" >> experiments/sepolia-layer/.env.sepolia
 
   # 3. Start Helios on internal port 8546:
-  #    helios --network sepolia --consensus-rpc https://ethereum-sepolia-beacon-api.publicnode.com --execution-rpc https://ethereum-sepolia-rpc.publicnode.com --checkpoint $CHECKPOINT_ROOT --rpc-port 8546
+  #    helios ethereum --network sepolia --consensus-rpc http://unstable.sepolia.beacon-api.nimbus.team --execution-rpc https://ethereum-sepolia-rpc.publicnode.com --checkpoint $CHECKPOINT_ROOT --rpc-port 8546
 
   # 4. In MetaMask -> Settings -> Networks -> Sepolia Testnet:
   #    Update New RPC URL to: http://127.0.0.1:8545

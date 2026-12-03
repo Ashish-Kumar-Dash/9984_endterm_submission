@@ -34,7 +34,33 @@ export const MAX_QUEUE_STEPS = 10;
 
 const VERB = /^(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+/i;
 const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
+const AMT_ITEM = /^(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?$/i;
+const RECIP_ITEM = /^([^\s,;?]+)$/;
 const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
+
+function parseParallelParts(trimmed: string, leadVerb: string): Array<{ verb: string; amount: string; token: string | null; recipient: string }> | null {
+  // Two lists pair up only when the user says so: "send 1 and 2 ETH to alice and bob" could mean both to each.
+  if (!/\s+respectively$/i.test(trimmed)) return null;
+  const body = trimmed.slice(leadVerb.length).replace(/\s+respectively$/i, '').trim();
+  const toSplit = body.split(/\s+to\s+/i);
+  if (toSplit.length !== 2) return null;
+  const rawAmts = toSplit[0]!.split(SEPARATOR).map((p) => p.trim()).filter(Boolean);
+  const rawRecips = toSplit[1]!.split(SEPARATOR).map((p) => p.trim()).filter(Boolean);
+  if (rawAmts.length < 2 || rawAmts.length > MAX_QUEUE_STEPS || rawAmts.length !== rawRecips.length) return null;
+
+  const out: Array<{ verb: string; amount: string; token: string | null; recipient: string }> = [];
+  for (let i = 0; i < rawAmts.length; i++) {
+    const am = AMT_ITEM.exec(rawAmts[i]!);
+    const rm = RECIP_ITEM.exec(rawRecips[i]!);
+    if (!am || !rm) return null;
+    const rawAmt = am[1]!.trim();
+    if (/^[1-9]\d{0,2},\d{3}$/.test(rawAmt)) return null;
+    const amount = rawAmt.includes(',') ? rawAmt.replace(',', '.') : rawAmt;
+    const token = am[2] && am[2].toLowerCase() !== 'to' ? am[2] : null;
+    out.push({ verb: leadVerb.trim(), amount, token, recipient: rm[1]! });
+  }
+  return out;
+}
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
 export function splitTransfers(text: string): QueueStep[] | null {
@@ -43,19 +69,27 @@ export function splitTransfers(text: string): QueueStep[] | null {
   if (!lead) return null;
   if (!requestShape(text).imperative) return null;
   const parts = trimmed.split(SEPARATOR).map((p) => p.trim()).filter(Boolean);
-  if (parts.length < 2 || parts.length > MAX_QUEUE_STEPS) return null;
 
-  const parsed: Array<{ verb: string; amount: string; token: string | null; recipient: string }> = [];
-  for (const [i, part] of parts.entries()) {
-    const m = PART.exec(part);
-    // The first part carries the message's verb; a later one may repeat it ("…, then pay 3 USDC to bob").
-    if (!m || (i === 0 && !m[1])) return null;
-    const rawAmt = m[2]!.trim();
-    // Disallow ambiguous grouped numbers like 1,000
-    if (/^[1-9]\d{0,2},\d{3}$/.test(rawAmt)) return null;
-    const amount = rawAmt.includes(',') ? rawAmt.replace(',', '.') : rawAmt;
-    const token = m[3] && m[3].toLowerCase() !== 'to' ? m[3] : null;
-    parsed.push({ verb: m[1] ?? lead[1]!, amount, token, recipient: m[4]! });
+  let parsed: Array<{ verb: string; amount: string; token: string | null; recipient: string }> = [];
+  if (parts.length >= 2 && parts.length <= MAX_QUEUE_STEPS) {
+    let ok = true;
+    for (const [i, part] of parts.entries()) {
+      const m = PART.exec(part);
+      // The first part carries the message's verb; a later one may repeat it ("…, then pay 3 USDC to bob").
+      if (!m || (i === 0 && !m[1])) { ok = false; break; }
+      const rawAmt = m[2]!.trim();
+      // Disallow ambiguous grouped numbers like 1,000
+      if (/^[1-9]\d{0,2},\d{3}$/.test(rawAmt)) { ok = false; break; }
+      const amount = rawAmt.includes(',') ? rawAmt.replace(',', '.') : rawAmt;
+      const token = m[3] && m[3].toLowerCase() !== 'to' ? m[3] : null;
+      parsed.push({ verb: m[1] ?? lead[1]!, amount, token, recipient: m[4]! });
+    }
+    if (!ok) parsed = [];
+  }
+  if (parsed.length === 0) {
+    const parallel = parseParallelParts(trimmed, lead[0]);
+    if (!parallel) return null;
+    parsed = parallel;
   }
 
   const named = new Set(parsed.flatMap((p) => (p.token ? [p.token.toUpperCase()] : [])));

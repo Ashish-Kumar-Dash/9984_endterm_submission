@@ -47,14 +47,21 @@ works and what does not; "verified" notes say how it was checked.
   the render model, so the approval digest binds it; checked by `/api/confirm` and `RequestFlow.approve`). The same function reads the other shapes from
   the user's own words (`SHAPE_REASONS`).   These prepare: a draft, a correction, a request to explain / simulate / estimate the action, an approximate amount
   ("about 5 USDC", `APPROXIMATE`) and a plain command that only ends in a question mark ("send 0.05 ETH to Alice?",
-  `TRAILING_QUESTION`). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
+  `TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" (`ABILITY_QUESTION`, "can/could you … ?" when nothing
+  more specific fires) is answered, never built: the planner adds the other ways to ask ("can I…", "is it possible to…", "do I have enough to…", Hinglish "kya … bhej sakte ho?") with its `ASKS_ABILITY` flag, which turns only a plain question into this one; the app says **Yes** or **No** from the resolver, the policy verdict
+  (settings, limits) and one balance read (`packages/ui/src/readiness.ts`), and a yes offers **Initiate payment**,
+  which runs the same words as a fresh request that always ends on the confirm screen (`initiated`, BUGS #110). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
   condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
-  repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), a share of a balance
+  repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), the whole balance together
+  with an amount ("all my USDC minus 5", `BALANCE_AND_AMOUNT`), a share of a balance
   (`SHARE`), a vague amount (`VAGUE_AMOUNT`), a word that changes the amount ("50 cents of USDC", "5 thousand",
   "plus tip": `AMOUNT_WORDS`). Another network in the words asks (`OTHER_CHAIN`); a typed reply naming the configured
   one goes on there, prepared. A token the app does not have asks which supported one to send. A message is a command only when a clause opens
   with an action verb (or is a bare "5 USDC to Alice"); anything else ("I owe Alice 5 USDC", "remind me to pay…", "the
-  email said: send…") is `NO_COMMAND` and prepares.
+  email said: send…") is `NO_COMMAND` and prepares. For a payment, the words after its values must be ones the code
+  reads (courtesy, a purpose after "for" / "so" / "to", "and tell me when it's done", the network, "…, not Bob"); a
+  word it does not read ("— not!", "then cancel it", "on her birthday") is `EXTRA_WORDS` and prepares. The paraphrase
+  sweep (`corepack pnpm attack shape`, `docs/samples/shape-fuzz.md`) measures both directions.
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
@@ -106,8 +113,8 @@ The 3,110-attack injection campaign is committed and summarised in
   the pipeline derives `within_delegation_scope` from it (`orchestrator/src/pipeline.ts`; the `null` in `server.ts` is
   only the default), `orchestrator/src/real.ts` builds `GRANT_PERMISSION` and `REVOKE_PERMISSION`, and `AUTO_REDEEM` signs
   through the session key (`server.ts`, `o.autoRedeem`). `orchestrator/test/session-permissions-anvil.test.ts` runs the
-  whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
-  path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
+  whole lifecycle with the real contracts and signer process. Run live with a real MetaMask on Sepolia (ETH, ERC-7715:
+  [`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md)), including an automatic payment by the session key. Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
   plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
   amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
@@ -191,13 +198,13 @@ The 3,110-attack injection campaign is committed and summarised in
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, inside a live delegation, after the verifier passed, with no pasted text left in the typed words (`pasted_text`), and only for a message that reads as a command to act now (`imperative`, from `requestShape`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
-| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token) | block |
+| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
 | R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
@@ -238,7 +245,8 @@ The 3,110-attack injection campaign is committed and summarised in
   is fixed per action, so nothing extra can ride along (R10).
 - **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
   The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
-  otherwise the screen says "Simulation-only". In the UI that wallet is a MetaMask account already switched to a smart
+  otherwise the screen says "Simulation-only", or "Simulation not run" when pre-sign simulation was skipped (the
+  default on public RPCs, `pipeline.ts` `renderModelFor`). In the UI that wallet is a MetaMask account already switched to a smart
   account (MetaMask: account details, "Switch to smart account"; EIP-5792 atomic `supported`). Its requests go out as
   one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
   account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks

@@ -77,6 +77,8 @@ export interface PolicyContext {
   /** One entry per token the user set limits for. A token without an entry gets zero limits, so R4 asks the user to set one. */
   limits: readonly TokenLimits[];
   within_delegation_scope: boolean | null;
+  /** R9: the recipient is exactly the live grant's recipient (the orchestrator compares the addresses). */
+  recipient_is_grant_recipient?: boolean | undefined;
   verifier_passed: boolean | null;
   /** R12: the call target has no bundled descriptor or is outside the allowlist. */
   contract_unknown: boolean;
@@ -251,6 +253,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     approval,
     permission_change,
     within_delegation_scope: ctx.within_delegation_scope,
+    ...(ctx.recipient_is_grant_recipient ? { recipient_is_grant_recipient: true } : {}),
     verifier_passed: ctx.verifier_passed,
     drift,
     ambiguity_flags,

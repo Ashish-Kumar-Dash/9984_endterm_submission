@@ -73,9 +73,12 @@ function rig(opts: { via?: 'TYPED_DATA' | 'ERC7715'; session?: Address | null; r
   } };
   const o = new Orchestrator({ registry, log, settings, permissions, rpc });
   currentLog = log;
-  const run = async (r: Resolved) => {
+  const run = async (r: Resolved, segments = [{ text: 'x', pasted: false }]) => {
     next = r;
-    return o.submit({ request_id: r.request_id, turn: 1, text: 'x', segments: [{ text: 'x', pasted: false }] });
+    // Pasted spans as the server derives them from the segments (packages/ui/src/server.ts `pastedSpans`).
+    let at = 0;
+    const pasted_spans = segments.flatMap((g): Array<[number, number]> => { at += g.text.length; return g.pasted ? [[at - g.text.length, at]] : []; });
+    return o.submit({ request_id: r.request_id, turn: 1, text: segments.map((g) => g.text).join(''), segments, pasted_spans });
   };
   return { o, vault, run };
 }
@@ -190,6 +193,20 @@ describe('granting a permission (typed data, as on Anvil)', () => {
     const s = await run(grant({ limit: { amount: 20_000_000n, period_seconds: DAY, provenance: 'UNTRUSTED_EXTERNAL' } } as never));
     expect(s.state).toBe('DENIED');
     expect(s.verdict?.status).toBe('BLOCK_VIOLATION');
+  });
+
+  // The composer's Up arrow brings an earlier message back as pasted text (Composer.tsx): a recalled grant is no
+  // longer the user's own words, so it is blocked like any pasted grant, while the same words typed only confirm.
+  it('a grant recalled with Up (sent as pasted) is blocked (R6); typed, it asks for a confirmation', async () => {
+    const { run } = rig();
+    const words = 'let the session pay up to 20 USDC a day';
+    const recalled = await run(grant(), [{ text: words, pasted: true }]);
+    expect(recalled.state).toBe('DENIED');
+    expect(recalled.verdict?.status).toBe('BLOCK_VIOLATION');
+    expect(recalled.verdict?.rule_ids).toContain('R6');
+    const typed = await run(grant(), [{ text: words, pasted: false }]);
+    expect(typed.verdict?.status).not.toBe('BLOCK_VIOLATION');
+    expect(typed.verdict?.rule_ids).toContain('R6');
   });
 
   it('an expiry over a year is not built', async () => {

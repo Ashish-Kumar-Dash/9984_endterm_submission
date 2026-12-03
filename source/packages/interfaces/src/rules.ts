@@ -36,7 +36,8 @@ export const RULE_OUTCOMES: Record<RuleId, readonly PolicyStatus[]> = {
   R12: ['BLOCK_VIOLATION'],
   R13: ['HALT_CLARIFY'],
   R14: ['BLOCK_VIOLATION'],
-  R15: ['BLOCK_VIOLATION'],
+  // The near look-alike tier asks for the explicit confirmation; a full look-alike blocks (bug 103).
+  R15: ['REQUIRE_EXPLICIT_TAINT_CONFIRM', 'BLOCK_VIOLATION'],
   R16: ['BLOCK_VIOLATION'],
   R17: ['BLOCK_VIOLATION'],
   /** The user's preferences: "ask twice" is the explicit confirmation (it also rules out signing automatically). */

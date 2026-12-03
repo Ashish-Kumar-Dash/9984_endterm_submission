@@ -13,11 +13,10 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 
-const CONSENSUS_ENDPOINTS = [
-  'https://lodestar-sepolia.chainsafe.io',
-  'https://sepolia.beaconcha.in',
-  'https://ethereum-sepolia-beacon-api.publicnode.com',
-];
+// The checkpoint root comes over https only; Helios then syncs from Nimbus, which refreshes the light-client head every
+// slot (Lodestar only once per epoch, too slow for Helios's 60 s limit). As the app does (egress/src/types.ts).
+const CONSENSUS_ENDPOINTS = ['https://lodestar-sepolia.chainsafe.io'];
+const HELIOS_CONSENSUS_RPC = 'http://unstable.sepolia.beacon-api.nimbus.team';
 
 const EXECUTION_ENDPOINTS = [
   'https://ethereum-sepolia-rpc.publicnode.com',
@@ -67,7 +66,7 @@ async function main() {
   }
 
   console.log(`\nActive consensus checkpoint verified: ${finalizedRoot}`);
-  console.log(`Consensus source: ${activeConsensusUrl}`);
+  console.log(`Checkpoint source: ${activeConsensusUrl}; Helios syncs from ${HELIOS_CONSENSUS_RPC}`);
 
   // Step 2: Probe Execution RPCs for eth_getProof
   console.log('\n--- Step 2: Execution RPC eth_getProof Support ---');
@@ -135,7 +134,7 @@ async function main() {
         '--execution-rpc',
         activeExecutionUrl,
         '--consensus-rpc',
-        activeConsensusUrl,
+        HELIOS_CONSENSUS_RPC,
         '--checkpoint',
         finalizedRoot,
       ],

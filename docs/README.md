@@ -58,12 +58,22 @@ pnpm run doctor
 
 | Goal                                                | Needs                             | Commands                                                                                                                   |
 | --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Guided one-command setup & launch (recommended)     | Node, pnpm                        | `pnpm install`, `pnpm heimdall`                                                                                            |
 | Run the tests and the attack table                  | Node, pnpm                        | `pnpm install`, `pnpm test`, `pnpm ablation`                                                                               |
 | Reproduce the failures in one command               | Node, pnpm                        | `pnpm install`, `pnpm repro` (attack table with its cost, exhaustive sweeps, open bugs)                                    |
 | Click through the app with no model                 | + Foundry                         | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
-| The app with the real model on a local chain        | + llama.cpp and the GGUF          | §2, then §4                                                                                                                |
-| The app on Sepolia                                  | + MetaMask with Sepolia ETH       | §2, then §3                                                                                                                |
+| The app with the real model on a local chain        | + llama.cpp and the GGUF          | §2, then §4 (or `pnpm heimdall`)                                                                                           |
+| The app on Sepolia                                  | + MetaMask with Sepolia ETH       | §2, then §3 (or `pnpm heimdall`)                                                                                           |
 | Everything in one container, nothing else installed | Docker (linux/amd64) and the GGUF | §5                                                                                                                         |
+
+**Fastest way to run (`pnpm heimdall`):**
+
+```bash
+pnpm install
+pnpm heimdall
+```
+
+Heimdall is an interactive terminal launcher that checks your machine, walks you through choosing GPU/CPU/Docker/Stub mode and installing any missing tools (`llama.cpp`, Ollama, Foundry, or the GGUF model), writes your config, and starts the model, gateway, and web UI together from one terminal. On later runs it opens a menu to launch immediately, run diagnostics (`Doctor`), or change settings. Use §2–§4 below if you prefer to configure `.env` and run each process manually.
 
 ---
 

@@ -88,7 +88,7 @@ export function stageOf(e: EventLike): StageKey | null {
   return BY_EVENT[e.event] ?? 'understand';
 }
 
-const STOPPED_STATES = new Set(['BLOCKED_SECRET', 'DENIED', 'FAILED']);
+const STOPPED_STATES = new Set(['BLOCKED_SECRET', 'DENIED', 'FAILED', 'STOPPED']);
 
 interface PipelineAnalysis {
   cursor: number;

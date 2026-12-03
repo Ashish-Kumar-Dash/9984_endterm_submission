@@ -30,12 +30,15 @@ export const DELEGATION_FRAMEWORK = {
     ValueLteEnforcer: getAddress('0x92Bf12322527cAA612fd31a0e810472BBB106A8F'),
     LimitedCallsEnforcer: getAddress('0x04658B29F6b82ed55274221a06Fc97D318E25416'),
     RedeemerEnforcer: getAddress('0xE144b0b2618071B4E56f746313528a669c7E65c5'),
+    // MetaMask adds it to every ERC-7715 grant (seen on Sepolia, 2026-12-02): the delegation is valid only while the
+    // user's nonce at this enforcer equals the terms, so raising it revokes all of the user's grants at once.
+    NonceEnforcer: getAddress('0xDE4F2FAC4b3D87A1d9953Ca5FC09FCa7F366254f'),
   },
 } as const;
 const C = DELEGATION_FRAMEWORK.contracts;
 
 /** Caveats that can only narrow a delegation. A wallet may add them; they are listed, never relied on. */
-const NARROWING_ONLY = ['ValueLteEnforcer', 'LimitedCallsEnforcer', 'RedeemerEnforcer'] as const;
+const NARROWING_ONLY = ['ValueLteEnforcer', 'LimitedCallsEnforcer', 'RedeemerEnforcer', 'NonceEnforcer'] as const;
 
 export const ROOT_AUTHORITY: Hex = `0x${'ff'.repeat(32)}`;
 /** ERC-7579 single call, default exec type (revert on failure): the only mode the period enforcers accept. */

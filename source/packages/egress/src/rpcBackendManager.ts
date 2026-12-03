@@ -781,11 +781,17 @@ export class RpcBackendManager {
     // A pinned checkpoint is only usable while it is inside the weak-subjectivity period, so an unpinned config
     // asks the beacon node for the current finalized root instead of shipping a root that goes stale on a shelf
     // (§5.14). If the beacon node cannot be reached, Helios starts without --checkpoint and applies its own default.
+    // The root is the trust anchor (every later update is checked against it), so it is only fetched over https: a
+    // plain-http consensus endpoint (Nimbus, types.ts) gets its root from the first https one instead.
+    const checkpointFrom = [consensusRpc, this.config.tier1Helios.consensusRpcUrl, ...(this.config.tier1Helios.consensusRpcUrls ?? [])]
+      .find((u) => u.startsWith('https://'));
     const checkpoint =
       this.config.tier1Helios.weakSubjectivityCheckpoint ??
-      (await fetchFinalizedBeaconCheckpoint(consensusRpc, (url) =>
-        this.centralEgress.dispatch(url, { method: 'GET', timeoutMs: 4000 })
-      ));
+      (checkpointFrom
+        ? await fetchFinalizedBeaconCheckpoint(checkpointFrom, (url) =>
+            this.centralEgress.dispatch(url, { method: 'GET', timeoutMs: 4000 })
+          )
+        : null);
     if (checkpoint) {
       args.push('--checkpoint', checkpoint);
     }

@@ -184,3 +184,75 @@ describe('batch binding: an attached document must be paid', () => {
     expect(batchBindingProblem('send $amt_1 to $contact_1 $doc_1', [...H, doc('$doc_1', 'PASTED')], [pay('$contact_1', '$amt_1')])).toBeNull();
   });
 });
+
+describe('batch binding: parallel lists (respectively)', () => {
+  const H = [
+    amt('$amt_1', '0.0001', 'ETH'),
+    amt('$amt_2', '0.0002', 'ETH'),
+    amt('$amt_3', '0.0003', 'ETH'),
+    contact('$contact_1', 'alice', 'Alice'),
+    contact('$contact_2', 'bob', 'Bob'),
+    contact('$contact_3', 's2', 's2'),
+  ];
+
+  it('pairs N amounts to N payees 1-to-1 in order (amounts-first and payees-first)', () => {
+    const amtFirst = 'pay $amt_1 , $amt_2 and $amt_3 to $contact_1 , $contact_2 and $contact_3 respectively.';
+    const payeeFirst = 'pay $contact_1, $contact_2 and $contact_3 $amt_1, $amt_2 and $amt_3 respectively';
+    const expected = new Map([
+      ['0.0001|ETH|$contact_1', 1],
+      ['0.0002|ETH|$contact_2', 1],
+      ['0.0003|ETH|$contact_3', 1],
+    ]);
+    expect(textPairs(amtFirst, H)).toEqual(expected);
+    expect(textPairs(payeeFirst, H)).toEqual(expected);
+    expect(batchBindingProblem(amtFirst, H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2'), pay('$contact_3', '$amt_3')])).toBeNull();
+    expect(batchBindingProblem(payeeFirst, H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2'), pay('$contact_3', '$amt_3')])).toBeNull();
+  });
+
+  it('does not pair two lists the words do not put in order', () => {
+    const plain = 'pay $amt_1 and $amt_2 to $contact_1 and $contact_2';
+    // Without the words, the one-to-one pairs are not made (main's adjacency rule then makes the resolver ask).
+    expect(textPairs(plain, H).get('0.0002|ETH|$contact_2')).toBeUndefined();
+    expect(textPairs(plain + ' in that order', H).get('0.0002|ETH|$contact_2')).toBe(1);
+    expect(textPairs(plain + ' respectively', H).get('0.0002|ETH|$contact_2')).toBe(1);
+  });
+
+  it('refuses swapped or partial pairings in a parallel list', () => {
+    const amtFirst = 'pay $amt_1 , $amt_2 and $amt_3 to $contact_1 , $contact_2 and $contact_3 respectively.';
+    expect(batchBindingProblem(amtFirst, H, [pay('$contact_2', '$amt_1'), pay('$contact_1', '$amt_2'), pay('$contact_3', '$amt_3')])).toMatch(/does not go with/);
+    expect(batchBindingProblem(amtFirst, H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2')])).toMatch(/leaves out 1/);
+  });
+
+  it('aligns TRANSFER_ERC20 to TRANSFER_NATIVE when user clarifies token as eth', () => {
+    const unitlessAmt = { id: '$amt_1', kind: 'AMOUNT', raw: '0.0001', decimal: '0.0001', label: 'USER' } as Handle;
+    const alice = contact('$contact_1', 'alice', 'Alice');
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'clarify-eth',
+      turn: 2,
+      text: 'pay $amt_1 to $contact_1\neth',
+      handles: [unitlessAmt, alice],
+      pending_questions: [],
+      flags: [],
+      answer: { handles: [], flags: [] },
+    });
+    const ht = new HandleTable('clarify-eth');
+    ht.ingestIntake(intake);
+    const intent = IntentIR.parse({
+      version: 'I2.v2',
+      mode: 'EXECUTE',
+      action: 'TRANSFER_ERC20',
+      slots: { recipient: h('$contact_1'), amount: h('$amt_1'), asset: { kind: 'symbol', value: 'ETH' } },
+      ambiguity_flags: [],
+      clarification_question: null,
+    });
+    const resolved = new DeterministicResolver({
+      addressBook: [{ contact_id: 'alice', label: 'Alice', address: ALICE }],
+      configuredChain: 'sepolia',
+      pastCounterparties: [ALICE],
+    }).resolve(intent, intake, ht);
+    expect(resolved.status).toBe('RESOLVED');
+    expect(resolved.action).toBe('TRANSFER_NATIVE');
+    expect(resolved.conflict_fields ?? []).not.toContain('token_action');
+  });
+});

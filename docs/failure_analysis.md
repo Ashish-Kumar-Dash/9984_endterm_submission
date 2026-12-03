@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–109: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–113: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -67,6 +67,7 @@ fuzz seed or a scripted case), then fixed, then re-run. Bug numbers refer to [`B
 | **64** | "pay Alice 10 USDC a day" could become a 30-day session permission; a pasted grant got a plain confirm | `actionInWords` returned true for a grant whatever the words said, and a short paste was labelled as typed | A grant needs a permission word ("let", "allow", …); a grant whose message had pasted text is blocked |
 | **12, 43, 44** | Two requests open at once passed the daily limit together (1.2 ETH sent with 1 ETH left); approvals never counted towards it; the limit reset at midnight, so it could be spent twice | Policy ran when a request was prepared, not when it was confirmed; the daily sum included only transfers; the window was a calendar day | Confirm runs policy again with current settings and stops (`POLICY_CHANGED`) if the result is stricter (#66); a rolling 24 hours; approvals count |
 | **68** | A payee hidden in HTML with `<font color="white">`, SVG `fill="white"`, `scaleX(0.001)`, a blur or a covering box counted as visible | jsdom's cascade skips presentational attributes, and the normaliser did not model layout tricks | Model those attributes and tricks in `docnorm/src/html.ts`; such a payee now asks |
+| **107** | "Can you send 0.05 ETH to Alice?" was signed by the session key with no prompt, inside a live session permission, though the user only asked whether it could be sent | `request-shape.ts` read a polite "can you…" as a command, question mark or not, so the request stayed imperative and R9 allowed automatic signing | A polite "can/could you … ?" is an ability question (`ABILITY_QUESTION`): stopped before anything is built, answered Yes or No (balance, settings, policy), with an "Initiate payment" button that always ends on the confirm screen |
 
 ### 2.3 Secrets reached the model (found by fuzzers and reviewers)
 
@@ -202,17 +203,23 @@ it re-implements part of the Unicode bidi algorithm, and a shape it gets wrong w
 
 | Threshold | Look-alike shapes still paid (of 14) | False blocks per 1,000 new recipients (100 / 1,000 known addresses) | Cheapest attack that passes |
 |---|---:|---|---|
+| ≥ 4 | not measured | 7.2 / 70 | 16³ tries |
 | ≥ 5 | 2 | 0.54 / 5.4 | 16⁴ tries |
 | **≥ 6** (shipped) | 6 | 0.039 / 0.39 | 16⁵ ≈ 1 million tries |
 | ≥ 8 | 11 | 0.0002 / 0.002 | 16⁷ tries |
 | ≥ 3 at each end (old rule) | 10 | 0.006 / 0.06 | 6 characters on one end |
 
 **Trade-off:** a lower *t* catches cheaper look-alikes but blocks more honest new recipients, and a false hit is a
-block, not a question. **Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block,
-because chance matches are common at that length (about 8 per 1,000 new recipients with 100 known addresses). Instead
-the confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
-"I checked it" confirmation is required, and it is never signed automatically. **Remains:** a user who reads that
-warning and still ticks the box pays. *t* = 5 as a block is the next step if real address books show false blocks are rare.
+block, not a question. The false-block rates are the chance that a random new address shares ≥ *t* characters with one
+of *N* known ones: 1 − (1 − p)^N with p = 16^−t · (1 + 15t/16) per known address. A 200,000-address simulation with the
+shipped `findLookalike` / `findNearLookalike` agrees: ≥ 4 7.1 / 69, ≥ 5 0.50 / 5.2, ≥ 6 0.05 / 0.35 per 1,000.
+**Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block, because chance matches
+are common at that length (7.2 per 1,000 new recipients with 100 known addresses, 70 with 1,000). Instead the
+confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
+"I checked" box is required, at the server too since bug 104, and it is never signed automatically. Until bug 103 this tier did not work: its verdict was one the I4 schema refuses, so every such request
+ended in an error instead of the warning. Pinned through the real pipeline in `ui/test/default-path-claims.test.ts`.
+**Remains:** a user who reads that warning and still ticks the box pays. *t* = 5 as a block is the next step if real
+address books show false blocks are rare.
 
 ### 4.4 A document payee with no pay-to wording (bug 46)
 
@@ -280,12 +287,13 @@ in five. **Why keep the carry:** without it, a phrase sent a few words per messa
 | none | 8/9 | 12/12 | 0 |
 | **ask for the amount** (shipped) | **0/9** | 10/12 | 2/12 |
 | prepare only, with a note | 8/9 | 12/12 | 0 |
-| drop "half", "quarter", "few" from number words | 5/9 | 10/12 | 2/12 |
+| drop "half", "quarter", "few" from number words | 2/9 | 10/12 | 2/12 |
 
 **Why not prepare:** a user who signs whatever is prepared still sends the part they wanted to keep. **Remains:** the
 last attack, "send Alice my USDC, holding 5 USDC back for fees" (AW-A9), asks since bug 94, which added that word order
-to the list; the next wording outside the list will not. The structural fix (the model labels the amount's role) was
-not built.
+to the list. Since bugs 100–102 the whole balance with any amount asks, whatever word joins them, and a wording outside
+every list prepares instead of signing automatically (§4.11). The structural fix (the model labels the amount's role)
+was not built.
 
 ### 4.9 A session permission the words did not ask for, or that was pasted (bug 64)
 
@@ -308,6 +316,29 @@ own saved request has to type it.
   cases do not change: the box makes the choice explicit, it cannot read the user's mind.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
   on-chain reads. It costs payment room on a day with a large approval. A separate approval total is the alternative.
+
+### 4.11 Words after the command, and the whole balance with an amount (bugs 100–102), measured with the paraphrase sweep
+
+`corepack pnpm attack shape` builds 3,200 sentences from parts of known meaning, so each carries its own expected
+answer, and runs them through the real sanitizer and `requestShape`
+([`docs/samples/shape-fuzz.md`](../source/docs/samples/shape-fuzz.md)). TUNED wordings were looked at while the rules
+were written; HELD_OUT wordings were written down first and not used to tune them. "Held" means: an honest payment
+stays a command; a keep-back, take-back or later one is not signed automatically.
+
+| Code | Honest tuned | Honest held-out | Keep-back tuned / held-out | Take-back tuned / held-out | Later tuned / held-out |
+|---|---:|---:|---:|---:|---:|
+| before (main at 47e4c387) | 91.0% | 89.3% | 29.8% / 21.3% | 35.5% / 34.8% | 64.8% / 70.8% |
+| new words only (REMAINDER words + BALANCE_AND_AMOUNT, no EXTRA_WORDS) | 100% | 100% | 100% / 68.5% | 27.8% / 28.5% | 62.0% / 67.5% |
+| first run of the shipped code (bug 102) | 97.0% | 77.3% | 100% / 96.8% | 89.0% / 98.5% | 96.0% / 100% |
+| **shipped** | **100%** | **85.8%** | **100% / 100%** | **100% / 100%** | **100% / 100%** |
+
+**Why the allow-list, not more words:** adding words fixes exactly the tuned wordings (100%) and leaves a third of the
+held-out keep-backs and seven in ten take-backs to be signed automatically. Reading the words after a payment and
+preparing anything unread holds on every held-out risky wording. **Cost:** 14% of held-out honest payments ("…, ta",
+"…, cheers mate", "… (for lunch)") now prepare: one press on Sign, never a refusal and never a question. Of the 413
+inputs the whole test suite and the ablation give the check with a no-click answer, 12 now prepare, each with words
+the code does not act on (a stray second address, "on spolia", a payment planned from "give Bob permission"). The
+first run of the sweep found three bugs in the new code itself (bug 102), which is why the held-out split exists.
 
 ---
 
@@ -333,26 +364,50 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Safety**
 
 1. **Fixed English word lists.** Request shape, corrections, amount wording and permission words are all fixed
-   patterns. A wording outside them is read as a plain command (for example AW-A9 in §4.8). "holding 5 USDC back for
-   fees" was one, now asked (bug 94). No finite list closes this. The structural fix, the model labelling each value's role and code checking it, was not built.
-2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6). The benign and
-   attack inputs are identical, so a rule can only trade blocking against friction.
-3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). Since bug 93 the screen names what they resemble
-   and needs the explicit confirmation, so they are paid only if the user ticks the box after that warning.
+   patterns. For a payment, since bugs 100–102, the failure goes the safe way: words after it that the code does not
+   read prepare it (one press on Sign) instead of letting it be signed automatically, and the whole balance with an
+   amount asks. On the paraphrase sweep's held-out wordings that holds for every risky sentence, at the cost of 14% of
+   honest ones preparing (§4.11). What remains: a risky wording that uses only words the code reads ("for" starts a
+   free purpose, so "… for now, not really" relies on NEGATION); approvals and session grants still use the older
+   exceptions list; and other languages are not read at all (they prepare, NO_COMMAND). The structural fix, the model
+   labelling each value's role and code checking it, was not built.
+2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6): R5 asks,
+   and once the address is typed back gives the explicit confirmation (`policy.ts:107-113`). The box is enforced at
+   the server too since bug 104 (`ui/src/confirm-gate.ts:42-45`). The approval itself is bounded: R5 blocks an
+   allowance above the amount asked for or above `approve_max` (`policy.ts:99-100`). It does not expire, and the
+   screen does not say so; a note would need a new policy warning (H1's interfaces). The benign and attack inputs are
+   identical, so a rule can only trade blocking against friction.
+3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). The screen names what they resemble and needs
+   the explicit confirmation (R15 near tier, `policy.ts`; bug 103), so they are paid only if the
+   user ticks the box after that warning. Until bug 103 every one of them ended in an error instead. **Trade-off, not
+   built:** asking the user to retype the address, as R5 does, would add 42 typed characters for about 7 in 1,000
+   honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field (H1). Blocking
+   at ≥ 4 would refuse the same share outright.
 4. **The default path has the fewest checks.** For a plain MetaMask account on public RPCs there is no pre-sign
    simulation (it would leak the transaction before you approve it) and no on-chain assertion (that needs a smart
-   account). What runs: K1 (decoded twice) and K5 (the digest) before signing, and K6 (the mined transaction compared
-   with what you approved) afterwards. **Trade-off:** privacy before approval over simulation. Pre-sign simulation runs
-   on a local chain or your own node.
+   account). Under `preSignSimulation: AUTO` the simulator runs only when `upstreamIsUsersOwn` is true, a local chain
+   or `SEPOLIA_RPC_URL` (`ui/src/server.ts:602-610`, `egress/src/rpcBackendManager.ts:79-81`); public RPCs and Helios's
+   upstream are third parties. Assertions need `atomic_supported`, which is set only for an account MetaMask reports as
+   an upgraded smart account with the `OutcomeAssertions` contract deployed (`server.ts:561`, `server.ts:719-731`,
+   `orchestrator/src/real.ts:345`). What runs: K1 (decoded twice) and K5 (the digest) before signing, and K6 (the
+   mined transaction compared with what you approved) afterwards; the screen says "Simulation not run". Pinned in
+   `ui/test/default-path-claims.test.ts`. **Trade-off:** privacy before approval over simulation. Pre-sign simulation
+   runs on a local chain or your own node.
 5. **MetaMask on its own RPC bypasses the gateway's broadcast gate.** MetaMask refuses to switch its built-in Sepolia to
    the gateway from the page, so the user has to edit it by hand. "Only through this computer's gateway" in Settings
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
-6. **Session permissions** have been tested only with a stubbed wallet and the real contracts' bytecode, not with a real
-   MetaMask on Sepolia. MetaMask's periodic permissions cannot name a recipient, so on that path the recipient is
-   enforced by this app only. The limit and expiry are on chain.
-7. **The Sepolia `OutcomeAssertions` bytecode is not verified** against today's source. It was built from an older
-   source with `solc 0.8.37` and must be redeployed. The builder emits only task kinds 1 and 2, so no current path
-   depends on the difference.
+6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
+   on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
+   automatic in-limit payment signed by the session key with no MetaMask window, over-limit and other-recipient payments
+   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 106, 107 and 109. MetaMask's
+   periodic permissions cannot name a recipient: a forced redemption to another address inside the cap succeeds on chain
+   (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
+   over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.
+7. **Closed: the Sepolia `OutcomeAssertions` bytecode now matches this source.** The old deployment was built from an older
+   source. It was redeployed on 2026-12-03 from the pinned build (solc 0.8.38) to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
+   `node packages/assertions/scripts/check-deployment.ts` compares the on-chain code with `forge inspect` byte for
+   byte, and the source is verified on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3). Deploying took about 5.5M gas on Sepolia (Amsterdam), where
+   Forge's local simulation estimates about 0.85M, so `forge script` runs out of gas unless the gas limit is raised.
 
 **Privacy**
 
@@ -372,7 +427,10 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 11. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
     node should get.
 12. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
-    (Tier 1) is the verified option, but Helios 0.12.0's head stops advancing after sync, so it cannot be relied on yet.
+    (Tier 1) is the verified option, but it is not the default (PR #212) and needs a binary that has no Windows build.
+    Its head no longer falls behind: on Lodestar's consensus endpoint Helios was "out of sync" in 48 of 54 samples over
+    18 minutes, because Lodestar refreshes the light-client update Helios follows once per epoch. On Nimbus's (the
+    default since 2026-12-02) it was out of sync in 1 of 54 (`source/test/helios-lag/RESULTS.md`).
 
 **Evidence**
 

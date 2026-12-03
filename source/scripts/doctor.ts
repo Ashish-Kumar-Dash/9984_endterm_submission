@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { llamaServerBinary } from '../packages/ui/src/model-compute.ts';
+import { isSha256Hex, verifyModelFileSync } from '../packages/wallet-access-layer/src/profile.ts';
 
 type Level = 'ok' | 'missing' | 'optional';
 interface Check { name: string; level: Level; detail: string }
@@ -66,6 +67,21 @@ async function checks(): Promise<Check[]> {
     add('Model file (ACL_LLAMA_MODEL)', model && existsSync(model) ? 'ok' : 'optional',
       !model ? 'set ACL_LLAMA_MODEL in .env to a Qwen3-4B-Instruct-2507 Q4_K_M .gguf (see README "What you need")'
         : existsSync(model) ? model : `file not found: ${model}`);
+    const pinnedHash = env.ACL_LLAMA_MODEL_SHA256?.trim();
+    if (pinnedHash) {
+      if (!isSha256Hex(pinnedHash)) {
+        add('Model SHA-256 (ACL_LLAMA_MODEL_SHA256)', 'missing', `invalid SHA-256 hex digest: ${pinnedHash}`);
+      } else if (!model || !existsSync(model)) {
+        add('Model SHA-256 (ACL_LLAMA_MODEL_SHA256)', 'missing', 'ACL_LLAMA_MODEL_SHA256 is set, but ACL_LLAMA_MODEL file is missing');
+      } else {
+        try {
+          const verified = verifyModelFileSync(model, pinnedHash);
+          add('Model SHA-256 (ACL_LLAMA_MODEL_SHA256)', 'ok', verified.sha256);
+        } catch (err) {
+          add('Model SHA-256 (ACL_LLAMA_MODEL_SHA256)', 'missing', err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
     const key = env.ACL_LLM_API_KEY;
     add('ACL_LLM_API_KEY', key && key !== 'change-me' ? 'ok' : 'optional', key && key !== 'change-me' ? 'set' : 'set it in .env to a long random string (llama-server refuses to start without one)');
     const url = env.ACL_LLM_URL ?? 'http://127.0.0.1:8080';

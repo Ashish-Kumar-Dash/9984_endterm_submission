@@ -9,7 +9,7 @@
  */
 import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { vaultPath } from '../src/vault-key.ts';
@@ -29,8 +29,24 @@ export function anvilBinary(): string {
 export const ANVIL_STATE = process.env.ACL_ANVIL_STATE || join(dirname(vaultPath()), 'anvil-state.json');
 export const ANVIL_ARGS = ['--hardfork', 'prague', '--port', '8545', '--state', ANVIL_STATE, '--state-interval', '1'];
 
+/** Removes an empty or truncated state file (e.g. from an abrupt kill on Windows) so Anvil can start cleanly. */
+export function ensureValidAnvilState(statePath: string = ANVIL_STATE): void {
+  if (!existsSync(statePath)) return;
+  try {
+    const raw = readFileSync(statePath, 'utf8').trim();
+    if (!raw) throw new Error('empty state file');
+    JSON.parse(raw);
+  } catch {
+    try {
+      unlinkSync(statePath);
+      console.warn(`[anvil] removed corrupted ${statePath}; starting fresh`);
+    } catch { /* best-effort */ }
+  }
+}
+
 // Imported by scripts/app.ts for anvilBinary; only start Anvil when run directly.
 if (import.meta.main) {
+  ensureValidAnvilState();
   const bin = anvilBinary();
   // A port given on the command line (pnpm anvil --port 28545) replaces the default: anvil refuses --port twice.
   const extra = process.argv.slice(2).filter((x) => x !== '--');

@@ -161,5 +161,7 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
   request, so say so on camera.
 - **Sepolia or MetaMask is unavailable:** record on Option A (Anvil). Everything except the MetaMask prompt is the
   same code path; on Anvil the test signer signs, and only in a test build.
-- **Session permissions** have not been run against a real MetaMask on Sepolia (README, known limits): show them on
-  Anvil or leave them out.
+- **Session permissions** have been run once against a real MetaMask on Sepolia, ETH only
+  ([`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md); runbook in
+  [`sepolia/SESSION_LIVE_TEST.md`](sepolia/SESSION_LIVE_TEST.md)). Type the grant (a pasted one is blocked by R6), and
+  fund the session key first.

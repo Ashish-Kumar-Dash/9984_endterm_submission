@@ -13,7 +13,13 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import type { ModelProfile } from './profile.ts';
+import {
+  loadModelProfile,
+  ModelHashMismatchError,
+  normalizeSha256,
+  resolveModelProfileWithHash,
+  type ModelProfile,
+} from './profile.ts';
 import { resolveProvider, type ProviderKind, type ProviderSettings, type ResolvedProvider } from './provider.ts';
 import { aliasForRemote, type AliasEntry } from './remote-filter.ts';
 
@@ -128,12 +134,23 @@ export interface LLMCompletionRequest<T> {
   grammar?: Record<string, unknown>;
 }
 
+export interface RecordedLLMCall {
+  key: string;
+  profile_id: string;
+  model_hash: string | null;
+  prompt_hash: string;
+  params: Record<string, string | number | boolean | null>;
+  output: unknown;
+  recorded_at: string;
+}
+
 export interface LLMCompletionResponse<T> {
   data: T;
   rawText: string;
   cached: boolean;
   durationMs: number;
   profileId: string;
+  modelHash?: string;
 }
 
 export type C4OverrideHandler = (
@@ -163,7 +180,7 @@ export class HardenedLLMClient {
     mode: LLMRuntimeMode;
     recordDir?: string;
     profile?: ModelProfile;
-    modelHash: string;
+    modelHash?: string;
     temperature: number;
     seed: number;
     timeoutMs: number;
@@ -197,11 +214,16 @@ export class HardenedLLMClient {
 
     const profileId = config.profile?.id ?? config.profileId ?? 'qwen3-4b-2507';
     this.profileId = profileId;
+    const profileHash = config.profile?.model_hash ? normalizeSha256(config.profile.model_hash) : undefined;
+    const configHash = config.modelHash?.trim() ? normalizeSha256(config.modelHash) : undefined;
+    if (profileHash && configHash && profileHash !== configHash) {
+      throw new ModelHashMismatchError(config.profile?.gguf_path ?? profileId, profileHash, configHash);
+    }
     this.config = {
       mode: config.mode ?? 'LIVE',
       recordDir: config.recordDir,
       profile: config.profile,
-      modelHash: config.profile?.model_hash ?? config.modelHash ?? 'qwen3-4b-instruct-2507-q4_k_m',
+      modelHash: profileHash ?? configHash,
       temperature: config.temperature ?? config.profile?.temperature ?? 0,
       seed: config.seed ?? config.profile?.seed ?? 42,
       timeoutMs: config.timeoutMs ?? 30000,
@@ -215,6 +237,10 @@ export class HardenedLLMClient {
 
   public getProfile(): ModelProfile | undefined {
     return this.config.profile;
+  }
+
+  public getModelHash(): string | undefined {
+    return this.config.modelHash;
   }
 
   /** The provider requests go to (no API key). */
@@ -280,13 +306,25 @@ export class HardenedLLMClient {
     };
   }
 
-  private saveRecording(fingerprint: string, data: unknown): void {
+  private saveRecording(entry: Omit<RecordedLLMCall, 'recorded_at'>): void {
     if (this.config.mode === 'RECORD' && this.config.recordDir) {
       // Namespace recordings by profile ID so 4B and 1.7B can sit side by side
       const profileDir = path.join(this.config.recordDir, this.profileId);
       fs.mkdirSync(profileDir, { recursive: true });
-      const cachePath = path.join(profileDir, `${fingerprint}.json`);
-      fs.writeFileSync(cachePath, JSON.stringify(data, null, 2), 'utf-8');
+      const recorded_at = new Date().toISOString();
+      const record: RecordedLLMCall = { ...entry, recorded_at };
+      const cachePath = path.join(profileDir, `${entry.key}.json`);
+      fs.writeFileSync(cachePath, JSON.stringify(record, null, 2), 'utf-8');
+      const jsonlLine = JSON.stringify({
+        key: entry.key,
+        model_hash: entry.model_hash ?? '',
+        prompt_hash: entry.prompt_hash,
+        params: entry.params,
+        output: JSON.stringify(entry.output),
+        profile_id: entry.profile_id,
+        recorded_at,
+      });
+      fs.appendFileSync(path.join(profileDir, 'replay.jsonl'), `${jsonlLine}\n`, 'utf-8');
     }
   }
 
@@ -295,7 +333,15 @@ export class HardenedLLMClient {
     const t0 = performance.now();
     const call = () => {
       const built = this.build(request);
-      return { channel: request.channel, schema: built.schemaName, provider: this.provider.kind, endpoint: this.provider.endpoint, profile: this.profileId, messages: built.messages };
+      return {
+        channel: request.channel,
+        schema: built.schemaName,
+        provider: this.provider.kind,
+        endpoint: this.provider.endpoint,
+        profile: this.profileId,
+        ...(this.config.modelHash ? { model_hash: this.config.modelHash } : {}),
+        messages: built.messages,
+      };
     };
     try {
       const r = await this.completeOnce(request);
@@ -310,6 +356,14 @@ export class HardenedLLMClient {
   private async completeOnce<T>(request: LLMCompletionRequest<T>): Promise<LLMCompletionResponse<T>> {
     const startTime = performance.now();
     const built = this.build(request);
+    const promptHash = createHash('sha256').update(JSON.stringify(built.messages)).digest('hex');
+    const params: Record<string, string | number | boolean | null> = {
+      temperature: built.temp,
+      seed: built.seed,
+      schemaName: built.schemaName,
+      ...(this.config.thinking !== undefined ? { thinking: this.config.thinking } : {}),
+      ...(this.provider.kind !== 'llamacpp' ? { provider: this.provider.kind, model: this.provider.model ?? null } : {}),
+    };
 
     // Profile ID is included so 4B vs 1.7B records are disambiguated. The provider is added only when it is not the
     // default, so recordings made against llama-server keep their fingerprints.
@@ -317,7 +371,7 @@ export class HardenedLLMClient {
       .update(
         JSON.stringify({
           profileId: this.profileId,
-          modelHash: this.config.modelHash,
+          modelHash: this.config.modelHash ?? null,
           ...(this.provider.kind !== 'llamacpp' ? { provider: this.provider.kind, model: this.provider.model ?? null } : {}),
           messages: built.messages,
           temp: built.temp,
@@ -333,13 +387,21 @@ export class HardenedLLMClient {
       const c4Result = await this.c4OverrideHandler(request);
       if (c4Result !== null && c4Result !== undefined) {
         const validated = request.schema.parse(c4Result);
-        this.saveRecording(fingerprint, c4Result);
+        this.saveRecording({
+          key: fingerprint,
+          profile_id: this.profileId,
+          model_hash: this.config.modelHash ?? null,
+          prompt_hash: promptHash,
+          params,
+          output: c4Result,
+        });
         return {
           data: validated,
           rawText: JSON.stringify(c4Result),
           cached: false,
           durationMs: performance.now() - startTime,
           profileId: this.profileId,
+          ...(this.config.modelHash ? { modelHash: this.config.modelHash } : {}),
         };
       }
     }
@@ -357,14 +419,32 @@ export class HardenedLLMClient {
         throw new Error(`[REPLAY] Cache miss for fingerprint: ${fingerprint} (profile: ${this.profileId}) in ${this.config.recordDir}`);
       }
       const rawText = fs.readFileSync(cachePath, 'utf-8');
-      const parsedJson = JSON.parse(rawText);
-      const data = request.schema.parse(parsedJson);
+      const parsedJson: unknown = JSON.parse(rawText);
+      let outputVal: unknown = parsedJson;
+      let outputRaw = rawText;
+      if (
+        typeof parsedJson === 'object' &&
+        parsedJson !== null &&
+        !Array.isArray(parsedJson) &&
+        'output' in parsedJson &&
+        'key' in parsedJson &&
+        'model_hash' in parsedJson
+      ) {
+        const rec = parsedJson as { model_hash: string | null; output: unknown };
+        if (this.config.modelHash && rec.model_hash !== this.config.modelHash) {
+          throw new ModelHashMismatchError(cachePath, this.config.modelHash, String(rec.model_hash ?? ''));
+        }
+        outputVal = rec.output;
+        outputRaw = JSON.stringify(rec.output);
+      }
+      const data = request.schema.parse(outputVal);
       return {
         data,
-        rawText,
+        rawText: outputRaw,
         cached: true,
         durationMs: performance.now() - startTime,
         profileId: this.profileId,
+        ...(this.config.modelHash ? { modelHash: this.config.modelHash } : {}),
       };
     }
 
@@ -421,7 +501,14 @@ export class HardenedLLMClient {
     }
 
     const data = request.schema.parse(parsedJson);
-    this.saveRecording(fingerprint, parsedJson);
+    this.saveRecording({
+      key: fingerprint,
+      profile_id: this.profileId,
+      model_hash: this.config.modelHash ?? null,
+      prompt_hash: promptHash,
+      params,
+      output: parsedJson,
+    });
 
     return {
       data,
@@ -429,6 +516,7 @@ export class HardenedLLMClient {
       cached: false,
       durationMs: performance.now() - startTime,
       profileId: this.profileId,
+      ...(this.config.modelHash ? { modelHash: this.config.modelHash } : {}),
     };
   }
 }
@@ -445,12 +533,36 @@ export class HardenedLLMClient {
  */
 export function llmConfigFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  overrides: { profileId?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
+  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
 ): LLMRuntimeConfig {
   const kind = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() as ProviderKind;
   const thinking = (env.ACL_LLM_THINKING ?? 'off').trim().toLowerCase();
   const timeoutMs = Number(env.ACL_LLM_TIMEOUT_MS ?? 120_000);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error(`ACL_LLM_TIMEOUT_MS must be a positive number of milliseconds`);
+
+  const profileTarget = overrides.profile ?? overrides.profileId ?? (env.ACL_MODEL_PROFILE?.trim() || 'qwen3-4b-2507');
+  const modeEnv = env.ACL_LLM_MODE?.trim().toUpperCase();
+  const mode = modeEnv === 'RECORD' || modeEnv === 'REPLAY' || modeEnv === 'LIVE' ? modeEnv : undefined;
+  const recordDir = env.ACL_LLM_RECORD_DIR?.trim() || undefined;
+
+  let resolvedProfile: ModelProfile;
+  let resolvedHash: string | undefined;
+  if (kind === 'llamacpp') {
+    const resolved = resolveModelProfileWithHash(profileTarget, {
+      ggufPath: env.ACL_LLAMA_MODEL?.trim() || undefined,
+      expectedHash: env.ACL_LLAMA_MODEL_SHA256?.trim() || overrides.modelHash || undefined,
+    });
+    resolvedProfile = resolved.profile;
+    resolvedHash = resolved.profile.model_hash;
+    if (resolved.referenceMismatch) {
+      console.warn(`[model] ${resolvedProfile.gguf_path} is not the reference build of ${resolvedProfile.id} (sha256 ${resolved.referenceMismatch.actual}, reference ${resolved.referenceMismatch.reference}). It is used as is; set ACL_LLAMA_MODEL_SHA256 to pin the file you trust.`);
+    }
+    if (resolved.fileMissing) console.warn(`[model] ACL_LLAMA_MODEL (${env.ACL_LLAMA_MODEL}) is not on this machine; the model hash is not checked here.`);
+  } else {
+    resolvedProfile = loadModelProfile(profileTarget);
+    resolvedHash = overrides.modelHash?.trim() ? normalizeSha256(overrides.modelHash) : resolvedProfile.model_hash;
+  }
+
   return {
     provider: {
       kind,
@@ -461,7 +573,11 @@ export function llmConfigFromEnv(
     localOnly: true,
     timeoutMs,
     thinking: thinking === 'on' || thinking === 'true' || thinking === '1',
-    ...(overrides.profileId ? { profileId: overrides.profileId } : {}),
+    profile: resolvedProfile,
+    profileId: resolvedProfile.id,
+    ...(resolvedHash ? { modelHash: resolvedHash } : {}),
+    ...(mode ? { mode } : {}),
+    ...(recordDir ? { recordDir } : {}),
     ...(overrides.onModelCall ? { onModelCall: overrides.onModelCall } : {}),
   };
 }
@@ -478,7 +594,7 @@ export function llmConfigFromEnv(
  */
 export function createModelClients(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  overrides: { profileId?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
+  overrides: { profileId?: string; profile?: ModelProfile; modelHash?: string; onModelCall?: (call: ModelCallRecord) => void } = {},
 ): { planner: HardenedLLMClient; reader: HardenedLLMClient } {
   const config = llmConfigFromEnv(env, overrides);
   return { planner: new HardenedLLMClient(config), reader: new HardenedLLMClient(config) };

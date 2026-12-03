@@ -6,6 +6,7 @@ import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderFi
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
+import { formatSize } from './documents-api.ts';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
 import { useStageProgression } from './useStageProgression.ts';
@@ -34,14 +35,17 @@ export interface ReminderActions {
   onCancelPay: (turn: Turn) => void;
 }
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions, onQuote }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions, onQuote }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  /** "Initiate payment" on a yes to "can you send…?". */
+  onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   onSuggest: (text: string) => void;
@@ -157,34 +161,62 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         ) : (
           <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3 [perspective:900px]">
             {/* The next payment of a list was started by the app, not typed: no message bubble in the user's name. */}
-            {!t.queueStep && <motion.div {...enter} style={{ ...enter.style, transformOrigin: '100% 0%' }} className="lift ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
-              {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
+            {!t.queueStep && (t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
+              <motion.div {...enter} style={{ ...enter.style, transformOrigin: '100% 0%' }} className="lift ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
-              ) : t.segments.length === 0 && !t.running ? (
-                <p className="text-ink-2 italic">Message not kept in this browser (transcripts are off in Settings, Privacy).</p>
-              ) : (
-                <>
-                  {/* Pasted runs are highlighted in place, as they were in the composer. */}
-                  <p className="break-words whitespace-pre-wrap">
-                    {t.segments.map((s, i) =>
-                      s.pasted ? (
-                        <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
-                      ) : (
-                        <span key={i}>{s.text}</span>
-                      ),
+              </motion.div>
+            ) : (
+              <motion.div {...enter} style={{ ...enter.style, transformOrigin: '100% 0%' }} className="ml-auto flex max-w-[85%] flex-col items-end gap-2">
+                {t.documents && t.documents.length > 0 && (
+                  <ul className="flex flex-wrap justify-end gap-2" aria-label="Attached documents">
+                    {t.documents.map((d) => {
+                      const badge = d.type === 'text' ? 'TXT' : d.type.toUpperCase();
+                      return (
+                        <li
+                          key={d.id}
+                          title={`${d.name} · ${badge} · ${formatSize(d.size)} · untrusted`}
+                          className="lift flex min-h-24 w-36 flex-col justify-between rounded-xl border border-line bg-panel p-3 shadow-card"
+                        >
+                          <p className="line-clamp-2 break-words text-xs font-medium text-ink">{d.name}</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex w-fit items-center rounded-md bg-raised px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-2">
+                              {badge}
+                            </span>
+                            <span className="text-[11px] text-ink-3">{formatSize(d.size)}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {t.segments.length > 0 ? (
+                  <div className="lift flex max-w-full flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+                    {/* Pasted runs are highlighted in place, as they were in the composer. */}
+                    <p className="break-words whitespace-pre-wrap">
+                      {t.segments.map((s, i) =>
+                        s.pasted ? (
+                          <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
+                        ) : (
+                          <span key={i}>{s.text}</span>
+                        ),
+                      )}
+                    </p>
+                    {t.segments.some((s) => s.pasted) && (
+                      <p className="flex items-center gap-1.5 text-[11px] text-ink-3"><ClipboardText size={13} aria-hidden /> Highlighted text was pasted and treated as untrusted</p>
                     )}
-                  </p>
-                  {t.segments.some((s) => s.pasted) && (
-                    <p className="flex items-center gap-1.5 text-[11px] text-ink-3"><ClipboardText size={13} aria-hidden /> Highlighted text was pasted and treated as untrusted</p>
-                  )}
-                </>
-              )}
-            </motion.div>}
+                  </div>
+                ) : (!t.documents || t.documents.length === 0) && !t.running ? (
+                  <div className="lift flex max-w-full flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+                    <p className="text-ink-2 italic">Message not kept in this browser (transcripts are off in Settings, Privacy).</p>
+                  </div>
+                ) : null}
+              </motion.div>
+            ))}
             {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
               <div data-quotable className="flex max-w-full flex-col gap-3">
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+                <Reply turn={t} session={session} onAct={onAct} onContinueStopped={onContinueStopped} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onInitiate={onInitiate} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
               </div>
               {!t.running && t.events.length > 0 && <PrivacyReceipt events={t.events} />}
             </motion.div>
@@ -357,12 +389,118 @@ function ClearChat({ onClear, disabled }: { onClear: () => void; disabled: boole
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
+function DocContactMatchDialog({
+  options,
+  disabled,
+  onConfirm,
+  onReject,
+}: {
+  options: NonNullable<View['pending_clarification']>['options'];
+  disabled: boolean;
+  onConfirm: (opt: NonNullable<View['pending_clarification']>['options'][number]) => void;
+  onReject: () => void;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  const [selectedId, setSelectedId] = useState(() => options[0]?.candidate_id ?? '');
+  const selected = options.find((o) => o.candidate_id === selectedId) ?? options[0];
+
+  if (!selected) return null;
+  if (dismissed) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setDismissed(false)}
+        className="inline-flex min-h-9 items-center rounded-lg border border-line bg-panel px-3 text-xs font-medium text-ink hover:border-ink-2 disabled:opacity-40"
+      >
+        Open address book match dialog
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="doc-contact-match-title"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-[2px]"
+    >
+      <div className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-panel p-5 shadow-card">
+        <div className="space-y-1.5">
+          <h2 id="doc-contact-match-title" className="text-base font-semibold text-ink">
+            Match with your address book?
+          </h2>
+          <p className="text-sm text-ink-2">
+            No wallet address (<span className="font-mono">0x…</span>) was found in the uploaded document. Confirm matching the name{options.length > 1 ? 's' : ''} below with your saved address book before proceeding.
+          </p>
+        </div>
+
+        {options.length === 1 ? (
+          <div className="rounded-xl border border-line bg-raised px-3.5 py-2.5 text-sm font-medium text-ink">
+            {selected.label}
+          </div>
+        ) : (
+          <ul className="max-h-56 space-y-1.5 overflow-y-auto" aria-label="Matched contacts">
+            {options.map((opt) => {
+              const active = opt.candidate_id === selected.candidate_id;
+              return (
+                <li key={opt.candidate_id}>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setSelectedId(opt.candidate_id)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors ${
+                      active ? 'border-accent bg-accent/10 font-medium text-ink' : 'border-line bg-raised text-ink-2 hover:border-ink-3 hover:text-ink'
+                    }`}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {active && <Check size={16} className="shrink-0 text-accent" aria-hidden />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setDismissed(true)}
+            className="mr-auto inline-flex min-h-10 items-center rounded-xl px-3 text-xs text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40"
+          >
+            Dismiss
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onReject}
+            className="inline-flex min-h-10 items-center rounded-xl border border-line px-4 text-sm font-medium text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40"
+          >
+            No
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onConfirm(selected)}
+            className="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40"
+          >
+            Yes, match &amp; proceed
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   busy: boolean;
@@ -400,6 +538,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+      if (v.readiness) return <ReadinessAnswer readiness={v.readiness} disabled={busy} onInitiate={onInitiate ? () => onInitiate(turn) : undefined} />;
       if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
       if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
       if (v.reminder_cancelled) return <Note tone="neutral">Reminder cancelled.</Note>;
@@ -417,9 +556,18 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       {
         const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
         const pc = v.pending_clarification;
+        const isDocContactMatch = Boolean(pc && pc.options.length > 0 && pc.options.every((o) => o.candidate_id.startsWith('doc-contact:')));
         return (
           <div className="space-y-3">
             <Note tone="warn">{question}</Note>
+            {isDocContactMatch && pc && !turn.clarificationAnswer && !turn.clarificationCancelled && (
+              <DocContactMatchDialog
+                options={pc.options}
+                disabled={busy}
+                onConfirm={(opt) => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
+                onReject={() => onCancelClarification?.(turn)}
+              />
+            )}
             <div className="flex flex-wrap gap-2">
               {pc?.options.map((opt) => (
                 <button
@@ -461,6 +609,8 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
+      // "Can you send…?" that the checks refuse: the answer is "No", with the reason.
+      if (v.readiness) return <ReadinessAnswer readiness={v.readiness} disabled={busy} more={more} />;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
       const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={more}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
@@ -483,6 +633,25 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
           </button>
         </div>
       );
+    case 'STOPPED':
+      if (v.stopped) {
+        return (
+          <div className="space-y-3">
+            <Note tone="neutral">Payment stopped. Nothing was signed or sent. Continue this one, or start a new payment?</Note>
+            <div className="flex flex-wrap gap-2">
+              {v.stopped.continuable && onContinueStopped && (
+                <button onClick={() => onContinueStopped(turn)} disabled={busy} className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
+                  Continue this payment
+                </button>
+              )}
+              <button onClick={() => document.getElementById('composer')?.focus()} className="inline-flex min-h-11 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90">
+                Start a new payment
+              </button>
+            </div>
+          </div>
+        );
+      }
+      return <Note tone="neutral">Stopped. Nothing was signed or sent.</Note>;
     case 'EXPLAINED': {
       if (v.balance_answer) {
         const { lines, note } = balanceReply(v.balance_answer);
@@ -592,7 +761,25 @@ function FxQuestion({ question, disabled, onAnswer }: { question: string; disabl
   );
 }
 
-const REMINDER_TOKENS = ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
+/** The yes-or-no answer to "can you send…?" (BUGS #110). Only a yes offers "Initiate payment", and only once. */
+function ReadinessAnswer({ readiness, disabled, onInitiate, more }: { readiness: NonNullable<View['readiness']>; disabled: boolean; onInitiate?: () => void; more?: ReactNode }) {
+  if (!readiness.ready) return <Note tone="warn" more={more}>{readiness.answer}</Note>;
+  return (
+    <Note tone="neutral" more={
+      readiness.initiated
+        ? <p className="mt-2 text-sm text-ink-2">Started below. Nothing is signed until you confirm it there.</p>
+        : onInitiate && (
+          <div className="mt-3">
+            <button type="button" disabled={disabled} onClick={onInitiate} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Initiate payment</button>
+          </div>
+        )
+    }>
+      {readiness.answer}
+    </Note>
+  );
+}
+
+const REMINDER_TOKENS =['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
 
 function ReminderProposalCard({
   proposal,
@@ -1143,7 +1330,7 @@ export function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedW
       {taint && (
         <label className="flex min-h-11 items-start gap-3 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
-          <span>Part of this came from pasted text or a document. I checked the recipient myself.</span>
+          <span>{rm.fields.some((f) => f.untrusted) ? 'Part of this came from pasted text or a document. I checked the recipient myself.' : 'I checked every character of the address myself.'}</span>
         </label>
       )}
 

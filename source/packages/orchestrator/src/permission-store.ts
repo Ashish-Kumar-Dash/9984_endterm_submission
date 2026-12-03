@@ -104,7 +104,8 @@ export class PermissionStore {
     return this.get(id, rec.scope.start)!;
   }
 
-  markRevoked(id: string, tx: Hex): void {
+  /** `tx` is null when the chain already had it disabled and the app sent nothing (BUGS #109). */
+  markRevoked(id: string, tx: Hex | null): void {
     this.db.prepare("UPDATE permissions SET status = 'REVOKED', revoked_at = ?, revoke_tx = ? WHERE id = ?").run(this.now().toISOString(), tx, id.toLowerCase());
   }
 }

@@ -179,8 +179,8 @@ set `ACL_EGRESS_PORT` rather than falling back to a public RPC).
 - **Account proofs on Tier 2 (default on Sepolia since PR #212):** The server boots on `tier2-proofs` (`accountProofsOnBoot` in `packages/ui/src/server.ts`) unless `SEPOLIA_RPC_URL`, `STRICT_HELIOS=1`, or `ACL_ACCOUNT_PROOFS=0` is set (note: `tier2PublicRpc.accountProofs` in `packages/egress/src/types.ts` defaults to `false`; the app enables it).
   - For balance, nonce, and code reads at `latest` or a block number, two same-role providers must agree on block number, `stateRoot`, and block hash (`agreedRoot` in `rpcBackendManager.ts`). The read provider returns `eth_getProof` (with decoys), verified in-process (`egress/src/merkleVerifier.ts`); `eth_getCode` is checked against the proof's `codeHash`. Mismatches fail closed (`HTTP 503`).
   - Trust label remains `CROSS_CHECKED`. `pending` reads, storage proofs, and other methods use ordinary cross-checking. `POST /api/egress/layer` (`tier1`, `tier2`, `tier2-proofs` via `selectLayer()`) switches for the current run only; Tier 1 is refused without Helios or when Tor is on.
-- **Verified chain state (Tier 1 / Helios):** Requires `STRICT_HELIOS=1` or `POST /api/egress/layer` (`tier1`) and `helios` on `PATH` or `~/.helios/bin/` (macOS/Linux only; no Windows build). Uses Lodestar's consensus endpoint (`lodestar-sepolia.chainsafe.io`).
-  - *Known issue (2026-11-18):* Helios 0.12.0 syncs in ~5 s then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be relied on until Helios is updated. `docker compose --profile helios` is not connected to the app.
+- **Verified chain state (Tier 1 / Helios):** Requires `STRICT_HELIOS=1` or `POST /api/egress/layer` (`tier1`) and `helios` on `PATH` or `~/.helios/bin/` (macOS/Linux only; no Windows build). Uses Nimbus's consensus endpoint (`unstable.sepolia.beacon-api.nimbus.team`), with Lodestar's (`lodestar-sepolia.chainsafe.io`) as fallback.
+  - *Fixed (2026-12-02, bug 105):* on Lodestar, Helios 0.12 fell out of sync ("out of sync: N seconds behind") because Helios moves its head only from the light-client finality update, which Lodestar refreshes once per epoch (6.4 min) and Nimbus every slot. Measured over 18 min: out of sync in 48/54 samples on Lodestar, 53/54 answered on Nimbus ([test/helios-lag/RESULTS.md](test/helios-lag/RESULTS.md)). Nimbus is plain http; Helios checks every update's signatures and the `--checkpoint` root is fetched over https only. A Helios that falls behind while serving moves that read to Tier 2 (`STRICT_HELIOS`: fails instead). `docker compose --profile helios` is not connected to the app.
 - **MetaMask on the gateway:** MetaMask uses its own RPC provider for built-in Sepolia and rejects programmatic RPC edits on it. For the demo, manually edit MetaMask's Sepolia network to use `http://127.0.0.1:8545` and disable **MetaMetrics**, **Smart Transactions**, and **Token Auto-Detection** so wallet traffic is checked and recorded.
 - **Strict gateway enforcement (optional, off by default):** In Settings → _MetaMask's traffic_ → _Only through this computer's gateway_, `/api/confirm` probes MetaMask with a balance read for a random address and returns `428 WALLET_NOT_ON_GATEWAY` until a check < 2 min old passes through the gateway.
   - Code: `packages/ui/src/wallet-route.ts`, `packages/ui/src/server.ts` (`/api/wallet-probe`, `/api/wallet-route`, `/api/confirm`), and `walletRoute` in `packages/settings/src/settings.ts`.
@@ -468,13 +468,11 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
    `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
    checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
-2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
-   `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
-   beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
-   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. Building today's
-   source with `0.8.37` gives 3,426 bytes against the 3,416 on chain, so the deployed code is the older source and no
-   compiler choice verifies it: it has to be redeployed (owner's key; then update `outcomeAssertionsAddress`). The
-   builder only emits task kinds 1 and 2, so no current path depends on the difference.
+2. **Closed (2026-12-03): the Sepolia `OutcomeAssertions` code is this source's build.** The old address
+   `0x1495188052DeeF78c8772e438173419c7534bD21` held an older source. It was redeployed by CREATE2 to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
+   Check it with `node packages/assertions/scripts/check-deployment.ts` (byte-for-byte `MATCH`); source on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3).
+   Deploying needs about 5.5M gas on Sepolia; `forge script` simulates about 0.85M and runs out of gas, so send it
+   with `cast send … --gas-limit 7000000`.
 3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
@@ -489,8 +487,8 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
 4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (since 2026-11-29; before, it counted as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
-5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
-   stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
+5. **Session permissions on Sepolia were run once with a real MetaMask, ETH only**
+   ([`docs/sepolia/SESSION_LIVE_RESULTS.md`](docs/sepolia/SESSION_LIVE_RESULTS.md); USDC is covered on Anvil). It needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so. The
    session signer [S] trusts the app's policy snapshot, so what bounds a redemption is the delegation's on-chain
@@ -513,7 +511,10 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    ("if Alice replies…", "unless gas is high") and a later time ("tomorrow", "in 2 hours", "after lunch") ask a
    question instead of preparing, because a prepared request was one press from signing the payment the user had not
    asked for. A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still prepares
-   (`TRAILING_QUESTION`). Wordings that ask for something other than one payment now ask a question instead:
+   (`TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" is a question about whether it can be sent: the app
+   answers **Yes** or **No** (balance, settings, the policy's checks) and builds nothing; a yes offers **Initiate
+   payment**, which prepares it for the confirm screen (never signed automatically). Before 2026-12-03 it was read as a
+   command and a live session permission signed it with no prompt ([`test/BUGS.md`](test/BUGS.md) #110). Wordings that ask for something other than one payment now ask a question instead:
    a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
    should send me…", "Alice sent me…"), a repeating payment ("every week"), a multiplied amount ("2 USDC for each of
    the 5 coffees", "3 x 4 USDC", "twice", "double 5 USDC"), an amount to keep rather than send ("everything except 5

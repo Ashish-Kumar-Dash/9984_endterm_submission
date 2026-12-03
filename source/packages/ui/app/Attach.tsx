@@ -38,19 +38,33 @@ export function AttachButton({ disabled, uploading, onFiles }: { disabled: boole
 export function AttachmentChips({ docs, onRemove }: { docs: StoredDoc[]; onRemove: (id: string) => void }) {
   if (docs.length === 0) return null;
   return (
-    <ul className="flex flex-wrap gap-1.5 p-1" aria-label="Attached documents">
-      {docs.map((d) => (
-        <li key={d.id} className="flex max-w-full items-center gap-2 rounded-lg border border-dashed border-line bg-raised py-1.5 pr-1 pl-2.5">
-          <FileText size={16} className="shrink-0 text-ink-3" aria-hidden />
-          <span className="min-w-0">
-            <span className="block truncate text-xs text-ink-2">{d.name}</span>
-            <span className="block text-[11px] text-ink-3">{d.type.toUpperCase()} · {formatSize(d.size)} · untrusted</span>
-          </span>
-          <button type="button" onClick={() => onRemove(d.id)} className="grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-panel hover:text-ink" aria-label={`Remove ${d.name} from this message`}>
-            <X size={14} />
-          </button>
-        </li>
-      ))}
+    <ul className="flex flex-wrap gap-2 px-1 pt-1 pb-2" aria-label="Attached documents">
+      {docs.map((d) => {
+        const badge = d.type === 'text' ? 'TXT' : d.type.toUpperCase();
+        return (
+          <li
+            key={d.id}
+            title={`${d.name} · ${badge} · ${formatSize(d.size)} · untrusted`}
+            className="relative flex h-24 w-28 flex-col justify-between rounded-xl border border-line bg-raised p-2.5 shadow-sm"
+          >
+            <button
+              type="button"
+              onClick={() => onRemove(d.id)}
+              className="absolute top-1 right-1 grid size-6 place-items-center rounded-md text-ink-3 transition-colors hover:bg-panel hover:text-ink"
+              aria-label={`Remove ${d.name} from this message`}
+            >
+              <X size={13} />
+            </button>
+            <div className="flex flex-col gap-1 pr-5">
+              <FileText size={16} className="shrink-0 text-ink-3" aria-hidden />
+              <span className="line-clamp-2 break-words text-[11px] font-medium leading-tight text-ink">{d.name}</span>
+            </div>
+            <span className="inline-flex w-fit items-center rounded-md bg-ink/85 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-bg">
+              {badge}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

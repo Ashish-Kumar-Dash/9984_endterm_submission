@@ -35,13 +35,14 @@ import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerif
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
+import { readinessOf, type Readiness, type ReadinessAsset } from './readiness.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
-import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
+import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -52,6 +53,7 @@ import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
 import { admissionGate } from './admission.ts';
+import { continuable, runStep, signUnlessStopped, stopJob, type StoppableJob } from './stop-request.ts';
 import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
@@ -68,7 +70,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, isLoopbackHost, isPrivateHost, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, isLoopbackHost, isPrivateHost, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { describeBlockedPort, ensurePortFree } from './free-port.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -234,35 +237,60 @@ const broadcastGate = new BroadcastGate({
   redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
 });
 
-let gateway: StartedEgressGateway | null = await bootEgressGateway({
-  isAnvil,
-  rawEgressPort: process.env.ACL_EGRESS_PORT,
-  anvilPort,
-  uiOrigin: UI_ORIGIN,
-  walletOrigins: walletOrigins.origins,
-  launchToken: GATEWAY_TOKEN,
-  internalSecret: GATEWAY_INTERNAL_SECRET,
-  // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-  secretsToBlock: [],
-  dlpKnownAddresses: () => ownAccounts.list(),
-  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
-  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
-  onEgressRecord: recordEgress,
-  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
-  ownNodeUrl,
-  rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
-  accountProofs: accountProofsOnBoot,
-  backendConfig: {
-    // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
-    // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
-    tor: {
-      enabled: initialTorEnabled,
-      proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
-      strictFailClosed: true,
+function isAddrInUseError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'EADDRINUSE' || /EADDRINUSE/i.test(msg);
+}
+
+async function withPortFailsafe<T>(port: number, label: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isAddrInUseError(err)) throw err;
+    const freed = await ensurePortFree(port);
+    if (!freed.freed) {
+      // Not one of ours (the user's own node or dev server): leave it running and fail as before.
+      if (freed.blockedBy.length > 0) console.warn(`[ui-server] ${label}: ${describeBlockedPort(port, freed.blockedBy)}`);
+      throw err;
+    }
+    console.warn(`[ui-server] Port ${port} (${label}) was held by a leftover process of this app; stopped it and retrying`);
+    return await fn();
+  }
+}
+
+const targetEgressPort = parseEgressPort(process.env.ACL_EGRESS_PORT, { isAnvil, anvilPort });
+let gateway: StartedEgressGateway | null = await withPortFailsafe(targetEgressPort, 'Egress Gateway', () =>
+  bootEgressGateway({
+    isAnvil,
+    rawEgressPort: process.env.ACL_EGRESS_PORT,
+    anvilPort,
+    uiOrigin: UI_ORIGIN,
+    walletOrigins: walletOrigins.origins,
+    launchToken: GATEWAY_TOKEN,
+    internalSecret: GATEWAY_INTERNAL_SECRET,
+    // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+    secretsToBlock: [],
+    dlpKnownAddresses: () => ownAccounts.list(),
+    // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+    decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
+    onEgressRecord: recordEgress,
+    onExtensionRpc: (method, params) => walletRoute.observe(method, params),
+    ownNodeUrl,
+    rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+    accountProofs: accountProofsOnBoot,
+    backendConfig: {
+      // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
+      // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
+      tor: {
+        enabled: initialTorEnabled,
+        proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
+        strictFailClosed: true,
+      },
+      jitter: { enabled: initialJitterEnabled || initialTorEnabled },
     },
-    jitter: { enabled: initialJitterEnabled || initialTorEnabled },
-  },
-});
+  }),
+);
 if (!gateway) process.exit(1);
 const EGRESS_PORT = gateway.listenPort;
 
@@ -303,10 +331,20 @@ const BOOK = contactBook.entries;
  * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
  * `--stub`, which runs no model.
  */
-const llm = useStubs ? undefined : createModelClients(process.env, { ...(profileId ? { profileId } : {}), onModelCall });
+const llmConfig = (() => {
+  if (useStubs) return undefined;
+  try {
+    return llmConfigFromEnv(process.env, { ...(profileId ? { profileId } : {}), onModelCall });
+  } catch (e) {
+    console.error(`[ui-server] model startup check failed: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
+const llm = llmConfig ? { planner: new HardenedLLMClient(llmConfig), reader: new HardenedLLMClient(llmConfig) } : undefined;
 if (llm) {
   const p = llm.planner.getProvider();
-  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+  const h = llm.planner.getModelHash();
+  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${llm.planner.getProfileId()}${h ? `, sha256 ${h}` : ''}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
 } else {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }
@@ -435,7 +473,7 @@ const userSettings = new SettingsApi({
  * engine enforces (R18). The compile step has its own client, so it shares no record/replay state with [3] or [4];
  * with no model, existing rules still apply and only adding a new one waits.
  */
-const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, { ...(profileId ? { profileId } : {}), onModelCall }));
+const prefsModel = llmConfig ? new HardenedLLMClient(llmConfig) : undefined;
 const preferences = new PreferencesApi({
   path: preferencesPath(),
   tokens: () => tokenChoices(network),
@@ -622,7 +660,7 @@ function orchestratorFor(from: string): Orchestrator {
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
     ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
-    ...(profileId ? { profile: profileId } : {}),
+    ...(llm?.planner.getProfile() ? { profile: llm.planner.getProfile() } : profileId ? { profile: profileId } : {}),
   });
   // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
   const documents = createDocumentStage({
@@ -756,7 +794,8 @@ await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
 
-interface Job {
+/** `StoppableJob`: Stop and Continue (stop-request.ts). */
+interface Job extends StoppableJob {
   /** The orchestrator the request started on, for resume. */
   o: Orchestrator;
   /** Shared request id across clarification turns so HandleTable preserves state. */
@@ -790,6 +829,10 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** The yes-or-no answer to "can you send…?" (readiness.ts, BUGS #110). A yes offers "Initiate payment" (`/api/initiate`). */
+  readiness?: Readiness;
+  /** "Initiate payment" was pressed for this answer: it starts one fresh request, once. */
+  initiated?: true;
   /** Browser IANA timezone passed from the page when creating/clarifying a reminder. */
   timezone?: string;
   /** Due payment reminder id when this job was launched from "Pay now" on a saved reminder. */
@@ -872,24 +915,24 @@ let turn = 0;
 /** Runs one step at a time, so a second click cannot race the first one through the state machine. */
 function runInBackground(job: Job, request_id: string, kind: string, step: () => Promise<Submission>): void {
   busy = true;
-  job.running = true;
-  void inRequest(request_id, kind, step)
-    .then((s) => {
+  void runStep(job, () => inRequest(request_id, kind, step), {
+    ok: (s) => {
       job.submission = s;
       const st = s.flow.state;
       if (job.reminderId && (st === 'FAILED' || st === 'DENIED' || st === 'BLOCKED_SECRET')) {
         vault.reminders.revertTriggered(job.reminderId);
       }
-    })
-    .catch((e: unknown) => {
+    },
+    fail: (e) => {
       if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
       const known = { knownAddresses: ownAccounts.list() };
       console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
       job.error = 'This request stopped with an internal error.';
       job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
-    })
-    .finally(() => { busy = false; job.running = false; });
+    },
+    release: () => { busy = false; },
+  });
 }
 
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
@@ -908,6 +951,26 @@ const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
 
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
+  if (job.stopped) {
+    return {
+      state: 'STOPPED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      stopped: { continuable: continuable(job) },
+    };
+  }
   if (job.reminderBlocked) {
     return {
       state: 'BLOCKED_SECRET',
@@ -1032,6 +1095,8 @@ function view(job: Job) {
     hash_question: job.hashQuestion !== undefined,
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
+    /** The yes-or-no answer to "can you send…?"; a yes shows "Initiate payment" (/api/initiate) until it is pressed. */
+    readiness: job.readiness ? { ...job.readiness, initiated: job.initiated === true } : null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
     /** The Retry button: the same rule /api/retry applies. */
     retryable: retryBlock(job) === null,
@@ -1075,6 +1140,8 @@ function startRequest(
     reminderId?: string;
     /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
     keepPending?: boolean;
+    /** "Initiate payment" on a yes to "can you send…?" (BUGS #110). Only `/api/initiate` sets it. */
+    initiated?: boolean;
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -1112,6 +1179,10 @@ function startRequest(
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
+  job.stoppable = true;
+  if (!continueJob && !queue && !reminderId && !opts?.keepPending) {
+    job.restart = () => startRequest(o, segments, documents, attachments, confirmed, confirmFxConversion, opts);
+  }
   runInBackground(job, logicalRequestId, 'submit', async () => {
     void refreshChainTime();
     const s = await o.submit({
@@ -1120,10 +1191,11 @@ function startRequest(
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
       ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
+      ...(opts?.initiated ? { initiated: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
-    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
-    if (s.flow.state === 'AUTO_REDEEM') return runAutomatic(o, s);
+    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Not once stopped.
+    if (s.flow.state === 'AUTO_REDEEM') return signUnlessStopped(job, s, (x) => runAutomatic(o, x));
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
     if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
@@ -1132,6 +1204,11 @@ function startRequest(
         segments,
         documents,
       };
+    }
+    // "Can you send…?" (BUGS #110): the yes-or-no answer. The request stopped before anything was built; this only reads.
+    if (s.flow.state === 'CLARIFYING' || s.flow.state === 'DENIED') {
+      const answer = await readinessOf(s.resolved, s.verdict, balanceFor);
+      if (answer) job.readiness = answer;
     }
     return s;
   });
@@ -1237,7 +1314,7 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 }
 
 const Submit = z.strictObject({
-  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
+  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
   /** Browser IANA timezone used by the deterministic reminder schedule parser. */
@@ -1466,6 +1543,22 @@ function startBalanceAnswer(o: Orchestrator, text: string, ask: BalanceAsk): str
     })
     .finally(() => { busy = false; job.running = false; });
   return jobId;
+}
+
+/**
+ * The account's balance of one token, for the yes-or-no answer to "can you send…?" (readiness.ts): one of the reads
+ * /api/balance makes, through the same client. Null when it cannot be read (no account, wrong chain, RPC down).
+ */
+async function balanceFor(asset: ReadinessAsset): Promise<bigint | null> {
+  if (!account || !(await onConfiguredChain())) return null;
+  const owner = account as Hex;
+  try {
+    return asset.contractAddress
+      ? await client.readContract({ address: asset.contractAddress as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] })
+      : await client.getBalance({ address: owner });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -2087,7 +2180,8 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/submit') {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
-    if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
+    const hasDocs = (input?.documents?.length ?? 0) > 0;
+    if (!input || (!text.trim() && !hasDocs) || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
     const o = orchestrator;
     if (!o) return conflict;
@@ -2364,6 +2458,27 @@ async function handler(path: string, body: string): Promise<Reply> {
     );
   }
 
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the same words again as a fresh request through the whole
+  // pipeline (resolver, policy, build, verifier), read as the command the button gave. It ends on the confirmation screen:
+  // never signed automatically (pipeline: `initiated` turns R9's automatic signing off). Once per answer.
+  if (path === '/api/initiate') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const o = orchestrator;
+    const open = () => job.readiness?.ready === true && !job.initiated && job.submission?.flow.state === 'CLARIFYING';
+    if (!o || !open()) return conflict;
+    const attachments = attachmentsFor(vault.documents, job.documents);
+    if (!attachments) return notFound;
+    return withAdmission(() => {
+      stopQueues();
+      job.initiated = true;
+      const id = startRequest(o, job.segments, job.documents, attachments, [], false, { initiated: true, skipAutoRedeem: true, ...(job.timezone ? { timezone: job.timezone } : {}) });
+      return { status: 200, body: { request_id: id } };
+    }, { stateOk: open });
+  }
+
   if (path === '/api/answer-clarification') {
     const input = parse(AnswerClarification, body);
     if (!input) return bad;
@@ -2408,7 +2523,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, stoppable: Boolean(job.running && job.stoppable), error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
   // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
@@ -2560,6 +2675,40 @@ async function handler(path: string, body: string): Promise<Reply> {
     return { status: 200, body: { ok: true } };
   }
 
+  // Stop (the square button, or Esc) while a chat request is still being worked out, e.g. after spotting a typo in the
+  // amount. The step cannot be cut off part-way: it finishes in the background and what it returns is dropped. The lock
+  // is freed now, so the corrected request starts at once.
+  // ponytail: the model call is not aborted, so the next request waits for it at the model; pass an AbortSignal through
+  // the planner if that wait matters.
+  if (path === '/api/stop') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (!stopJob(job)) return conflict;
+    busy = false;
+    if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
+    if (job.queue) {
+      job.queue.q.stopped = true;
+      queues.delete(job.queue.q.id);
+    }
+    log.append({ request_id: job.logicalRequestId, event: 'request.stopped', data: {} });
+    return { status: 200, body: { ok: true } };
+  }
+
+  // Continue after Stop: the same message runs again from the start, through every check, as a new request.
+  if (path === '/api/continue') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (!continuable(job) || job.o !== orchestrator) return conflict;
+    return withAdmission(() => {
+      job.continued = true;
+      return { status: 200, body: { request_id: job.restart!() } };
+    }, { stateOk: () => continuable(job) });
+  }
+
   // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so
   // the request would hold `busy` until WALLET_TIMEOUT_MS. The user ends it; settling it is what the timeout would do.
   if (path === '/api/stop-waiting') {
@@ -2607,7 +2756,9 @@ console.log(`[ui-server] vault: ${VAULT}`);
 // Under the supervisor the token survives a network switch, so the open page keeps working.
 const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
 const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
-const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
+const apiListener = await withPortFailsafe(API_PORT, 'UI API', () =>
+  startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit }),
+);
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
@@ -2685,7 +2836,9 @@ const bridgeSink: ProposalSink = {
 
 let proposalBridge: ProposalBridgeServer | null = null;
 try {
-  proposalBridge = await startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) });
+  proposalBridge = await withPortFailsafe(MCP_BRIDGE_PORT, 'MCP proposal bridge', () =>
+    startProposalBridgeServer({ sink: bridgeSink, port: MCP_BRIDGE_PORT, ...(MCP_BRIDGE_TOKEN ? { token: MCP_BRIDGE_TOKEN } : {}) }),
+  );
   console.log(`[ui-server] MCP proposal bridge on ${proposalBridge.url} (ACL_GATEWAY_SINK_URL=${proposalBridge.url} ACL_GATEWAY_SINK_TOKEN=${proposalBridge.token})`);
 } catch (err: any) {
   console.warn(`[ui-server] Could not start MCP proposal bridge on port ${MCP_BRIDGE_PORT}:`, err.message);

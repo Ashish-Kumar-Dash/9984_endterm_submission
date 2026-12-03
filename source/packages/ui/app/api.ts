@@ -146,6 +146,8 @@ export interface View {
   cross_turn_secret?: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
+  /** The yes-or-no answer to "can you send…?" (BUGS #110). A yes offers "Initiate payment" (initiate) until pressed. */
+  readiness?: { ready: boolean; answer: string; initiated: boolean } | null;
   pending_clarification: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;
@@ -169,6 +171,8 @@ export interface View {
   reminder_cancelled?: boolean;
   /** A typed balance question, answered from a chain read (D-044). */
   balance_answer?: BalanceAnswerView | null;
+  /** The user stopped this request while it was being worked out; `continuable`: Continue can run it again. */
+  stopped?: { continuable: boolean } | null;
   /** Offered when a normal send mentions a future time (DEFERRED). */
   defer_reminder?: { due_at: string; due_display: string } | null;
 }
@@ -318,6 +322,8 @@ export type AuditVerify = { ok: true; rows: number; head: string } | { ok: false
 export interface Poll {
   events: TraceEvent[];
   running: boolean;
+  /** Stop still works: the request is being worked out and nothing has started signing. */
+  stoppable?: boolean;
   error: string | null;
   /** The exception behind `error`, shown under "More info". */
   error_detail: string | null;
@@ -443,10 +449,16 @@ export function api(token: string) {
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     /** Ends a request still waiting for MetaMask after the page that asked it was reloaded (nothing can answer it now). */
     stopWaiting: (request_id: string) => post<{ ok: true }>('stop-waiting', { request_id }),
+    /** Stops a request still being worked out (409 once it has started signing or has finished). */
+    stop: (request_id: string) => post<{ ok: true }>('stop', { request_id }),
+    /** Runs a stopped request again from the start, as a new request (its id is returned). */
+    continueStopped: (request_id: string) => post<{ request_id: string }>('continue', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
     answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
+    /** "Initiate payment" on a yes to "can you send…?": a fresh request with the same words, ending on the confirm screen. */
+    initiate: (request_id: string) => post<{ request_id: string }>('initiate', { request_id }),
     /** Trusted UI click on a clarification candidate button. */
     answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidate_id: string) =>
       post<{ request_id: string }>('answer-clarification', { request_id, slot, candidate_id }),

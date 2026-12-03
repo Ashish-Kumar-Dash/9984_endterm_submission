@@ -384,8 +384,10 @@ export const ResolvedIntent = z.strictObject({
    */
   request_shape: z.strictObject({
     imperative: z.boolean(),
-    reasons: z.array(z.enum(['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'NO_COMMAND', 'MODEL_UNSURE', 'DOCUMENT_UNUSED', 'UNUSED_NUMBER'])),
+    reasons: z.array(z.enum(['QUESTION', 'ABILITY_QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'BALANCE_AND_AMOUNT', 'EXTRA_WORDS', 'NO_COMMAND', 'MODEL_UNSURE', 'DOCUMENT_UNUSED', 'UNUSED_NUMBER'])),
     lowered_from: IntentMode.optional(),
+    /** Set when "can you send…?" was asked (ABILITY_QUESTION): true when nothing else in the resolver stops it (BUGS #110). */
+    ability_ready: z.boolean().optional(),
   }).optional(),
 });
 export type ResolvedIntent = z.infer<typeof ResolvedIntent>;

@@ -3,6 +3,7 @@
  * chain, and the decode back from caveats to a scope. The on-chain half (real enforcers on Anvil) is
  * permission-anvil.test.ts.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   concatHex, decodeFunctionData, encodeAbiParameters, encodePacked, getAddress, pad, parseAbi, toFunctionSelector, toHex, type Address, type Hex,
@@ -103,6 +104,20 @@ describe('decoding a delegation back to its scope', () => {
   it('accepts extra caveats that can only narrow it, and lists them', () => {
     const extra = { enforcer: E.ValueLteEnforcer, terms: word(0), args: '0x' as Hex };
     expect(scopeFromDelegation(withCaveats([...base, extra]), 31337).extra_restrictions).toEqual(['ValueLteEnforcer']);
+  });
+
+  // BUGS #106: MetaMask's ERC-7715 grant adds a NonceEnforcer caveat (the user's revoke-all nonce), and K6 refused it.
+  it('decodes a real MetaMask ERC-7715 grant from Sepolia, NonceEnforcer listed as a narrowing extra', () => {
+    const { granted } = JSON.parse(readFileSync(new URL('../fixtures/metamask-erc7715-grant-sepolia.json', import.meta.url), 'utf8'));
+    // v1.3.0 NonceEnforcer per MetaMask's documents/Deployments.md, code checked on Sepolia 2026-12-02.
+    expect(E.NonceEnforcer).toBe(getAddress('0xDE4f2FAC4B3D87A1d9953Ca5FC09FCa7F366254f'));
+    const [d] = decodePermissionContext(granted.context);
+    expect(d!.caveats.map((c) => c.enforcer.toLowerCase())).toContain(E.NonceEnforcer.toLowerCase());
+    expect(scopeFromDelegation(d!, 11155111)).toEqual({
+      chain_id: 11155111, delegator: getAddress(granted.from), delegate: getAddress(granted.to), token: 'ETH', period_amount: 10n ** 15n,
+      period_seconds: DAY, start: granted.permission.data.startTime, expiry: granted.rules[0].data.timestamp, recipient: null,
+      extra_restrictions: ['NonceEnforcer'],
+    });
   });
 });
 
