@@ -25,13 +25,17 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+/** A planner following its prompt: "can I send…?"-style questions come back as the send, flagged ASKS_ABILITY. */
+const ASKS = /\b(?:can i|can we|able to|is it (?:possible|ok)|have enough|kya)\b/i;
+
 function planner(): HardenedLLMClient {
   const client = new HardenedLLMClient({ apiKey: 'test' });
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     const text = req.messages.at(-1)?.content ?? '';
+    const asks = ASKS.test(text);
     return {
-      version: 'I2.v2', mode: 'EXECUTE', action: 'TRANSFER_NATIVE', ambiguity_flags: [],
+      version: 'I2.v2', mode: 'EXECUTE', action: 'TRANSFER_NATIVE', ambiguity_flags: asks ? ['ASKS_ABILITY'] : [],
       slots: { recipient: { kind: 'handle', value: /\$contact_\d+/.exec(text)![0] }, amount: { kind: 'handle', value: /\$amt_\d+/.exec(text)![0] }, asset: { kind: 'symbol', value: 'ETH' } },
     } satisfies IntentIR;
   });
@@ -93,6 +97,37 @@ describe('"can you send…?" (BUGS #110)', () => {
     expect(s.resolved?.request_shape?.reasons).toEqual(['ABILITY_QUESTION']);
     expect(s.resolved?.request_shape?.ability_ready).toBe(true);
     expect(s.verdict?.outcomes.filter((o) => o.status === 'BLOCK_VIOLATION' || (o.status === 'HALT_CLARIFY' && o.rule_id !== 'R8'))).toEqual([]);
+  });
+
+  // The model reads these (ASKS_ABILITY); the word patterns alone would only ask a general question.
+  it.each([
+    'Can I send 0.002 ETH to Alice?',
+    'Can we send 0.002 ETH to Alice?',
+    'Am I able to send 0.002 ETH to Alice?',
+    'Are you able to send 0.002 ETH to Alice?',
+    'Is it possible to send 0.002 ETH to Alice?',
+    'Is it OK to send 0.002 ETH to Alice?',
+    'Do I have enough to send 0.002 ETH to Alice?',
+    'Kya tum Alice ko 0.002 ETH bhej sakte ho?',
+    'Kya main Alice ko 0.002 ETH bhej sakta hu?',
+  ])('the planner flags it: yes or no, never signed, "Initiate payment" ends on confirm: %s', async (text) => {
+    const { submit, builder } = rig();
+    const s = await submit(text);
+    expect(s.state).toBe('CLARIFYING');
+    expect(s.auto).toBeUndefined();
+    expect(builder).not.toHaveBeenCalled();
+    expect(s.resolved?.request_shape?.reasons).toEqual(['ABILITY_QUESTION']);
+    expect(s.resolved?.request_shape?.ability_ready).toBe(true);
+    const started = await submit(text, true);
+    expect(started.state).toBe('AWAITING_CONFIRM');
+    expect(started.auto).toBeUndefined();
+  });
+
+  it('the flag never overrides a more specific reason', async () => {
+    const { submit } = rig();
+    const s = await submit('Can I send 0.002 ETH to Alice tomorrow?');
+    expect(s.resolved?.request_shape?.reasons).toEqual(['QUESTION', 'DEFERRED']);
+    expect(s.auto).toBeUndefined();
   });
 
   it('other questions still never execute', async () => {
