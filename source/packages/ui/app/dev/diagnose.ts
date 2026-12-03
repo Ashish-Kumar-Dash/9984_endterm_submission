@@ -108,6 +108,7 @@ export const STATE_TEXT: Record<string, string> = {
   AUTO_REDEEM: 'Sent with the session key',
   POST_VERIFIED: 'Mined and checked (K6)',
   FAILED: 'Failed after approval',
+  STOPPED: 'Stopped by you: nothing was signed or sent',
 };
 
 const STAGES: Array<{ id: string; label: string; tag: string; what: string; match: (s: DevStep) => boolean }> = [
@@ -426,6 +427,7 @@ export function diagnose(trace: DevTrace, meta: DevMeta | null, live: LiveJob | 
   else if (state === 'AWAITING_CONFIRM') { outcome = 'waiting'; headline = 'Ready: waiting for your approval'; }
   else if (state === 'POST_VERIFIED') { outcome = 'ok'; headline = 'Done: mined and checked'; }
   else if (state === 'EXPLAINED' || state === 'VERIFIED') { outcome = 'ok'; headline = STATE_TEXT[state]!; }
+  else if (state === 'STOPPED') { outcome = 'stopped'; headline = STATE_TEXT[state]!; }
   else if (state === 'CLARIFYING') { outcome = 'clarify'; headline = `Halted for clarification${stoppedStage ? ` at ${stoppedStage.label} ${stoppedStage.tag}` : ''}`; }
   else if (state === 'DENIED' || state === 'FAILED' || state === 'BLOCKED_SECRET') { outcome = 'stopped'; headline = `${state === 'FAILED' ? 'Failed' : 'Blocked'}${stoppedStage ? ` at ${stoppedStage.label} ${stoppedStage.tag}` : ''}${reasonCode ? `: ${reasonCode}` : ''}`; }
   else { outcome = 'unknown'; headline = state ? STATE_TEXT[state] ?? state : 'No state yet'; }

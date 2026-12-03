@@ -1129,12 +1129,15 @@ spenders and contract addresses come from `config/src/networks.ts`.
 **Server** (`src/server.ts`):
 
 - **Requests:** one orchestrator per connected account; requests run in the background, one step at a time (a second
-  click cannot race the first).
+  click cannot race the first). Stop (`/api/stop`, the square button or Esc) frees that lock while a chat request is
+  still being worked out: the step finishes in the background, its result is dropped, and it cannot reach [S] (refused
+  once an automatic payment starts signing). `/api/continue` runs a stopped request again from the start. The rules live
+  in `src/stop-request.ts` (tested in `test/stop-request.test.ts`); the page shows such a request as `STOPPED`.
 - **Polling:** the page polls audit events (`/api/poll`), so every stage shows as it is written. What the page sees is read
   back from the redacted audit log.
 - **Routes:** session, network switch, balance (ETH and registry tokens, through the gateway), fee quote, connect and
   disconnect, submit, queue-next, answer-hash, answer-fx, answer-clarification, cancel-clarification, poll, resume,
-  confirm, reject, signed, stop-waiting, wallet-probe, wallet-route, proposals, permissions (list, revoke, fund,
+  confirm, reject, signed, stop-waiting, stop, continue, wallet-probe, wallet-route, proposals, permissions (list, revoke, fund,
   revoke-kit, sweep), audit (verify, report), rpc status, egress layer, contacts, documents, history, settings,
   preferences, and `/api/dev/*`. `/api/allowances` exists, and the page's API client has a method for it, but
   nothing in the page calls it.

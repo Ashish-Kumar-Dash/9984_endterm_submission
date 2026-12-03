@@ -35,6 +35,8 @@ export interface Turn {
   events: Array<TraceEvent & { batch: number }>;
   view: View | null;
   running: boolean;
+  /** Stop (square button, Esc) still works on this running request. */
+  stoppable?: boolean;
   error: string | null;
   /** A chat command's result, made in the page. Never sent to /api/submit, so it has no events and no trace. */
   local?: LocalMessage;
@@ -279,7 +281,7 @@ export function App() {
           const fresh = p.events.filter((e) => !seen.has(e.seq)).map((e) => ({ ...e, batch: b }));
           // A blocked secret is dropped from the page too, not only hidden.
           const segments = p.view?.state === 'BLOCKED_SECRET' ? [] : t.segments;
-          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error, errorDetail: p.error_detail };
+          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, stoppable: p.stoppable ?? false, error: p.error, errorDetail: p.error_detail };
         });
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
@@ -634,6 +636,46 @@ export function App() {
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
   }, [client, follow, patch, gas, checkWalletRoute, startedByApp]);
+
+  /** Stop: the server drops whatever this request comes back with; the next poll shows it as stopped. */
+  const stop = useCallback(async (id: string) => {
+    if (!client) return;
+    patch(id, (t) => ({ ...t, stoppable: false }));
+    try {
+      await client.stop(id);
+    } catch {
+      setNotice('Too late to stop: it had already finished or started signing. See its reply.');
+    }
+  }, [client, patch]);
+
+  /** Continue after Stop: the same message runs again from the start, as a new request. */
+  const continueStopped = useCallback(async (turn: Turn) => {
+    if (!client) return;
+    try {
+      const { request_id } = await client.continueStopped(turn.id);
+      patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, stopped: { continuable: false } } }));
+      setTurns((ts) => [...ts, { id: request_id, segments: turn.segments, events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      setNotice(null);
+      void follow(request_id, 0);
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Another request is running, or this one was already continued. Try again when it finishes.'
+        : e instanceof ApiError && e.status === 404 ? 'The server no longer has this request (it restarted). Type the payment again.'
+          : 'Could not continue it: the local server or the network is not answering.');
+    }
+  }, [client, patch, follow]);
+
+  const stoppableId = turns.findLast((t) => t.running && t.stoppable)?.id ?? null;
+  // Escape stops the running request, like the square button. An open dialog keeps Escape for itself.
+  useEffect(() => {
+    if (!stoppableId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      void stop(stoppableId);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stoppableId, stop]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {
@@ -1018,6 +1060,7 @@ export function App() {
           session={session}
           onSelect={(id) => { setSelected(id); setPane('trace'); }}
           onAct={act}
+          onContinueStopped={(t) => void continueStopped(t)}
           onAnswerHash={(t, yes) => void answerHash(t, yes)}
           onAnswerFx={(t, yes) => void answerFx(t, yes)}
           onInitiate={(t) => void initiate(t)}
@@ -1106,6 +1149,7 @@ export function App() {
           <Composer
             disabled={!session?.from || busy}
             onSend={send}
+            onStop={stoppableId ? () => void stop(stoppableId) : undefined}
             insert={insert}
             hasAttachments={docs.attached.length > 0}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
