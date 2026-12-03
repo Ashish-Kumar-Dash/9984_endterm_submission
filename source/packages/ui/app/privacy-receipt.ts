@@ -146,7 +146,9 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
     const where = str(item.where);
     if (where && where !== 'blocked') for (const m of list(item.calls)) calls.set(m, (calls.get(m) ?? 0) + 1);
     if (!where) {
-      if (str(item.purpose) === 'broadcast' && item.by === 'wallet') {
+      // MetaMask proven to send through this app's gateway: the gateway's own rows (caller wallet) say where it went
+      // (the local chain on Anvil, a provider on Sepolia). Unproven, its own RPC is listed as an outside party.
+      if (str(item.purpose) === 'broadcast' && item.by === 'wallet' && item.wallet_route !== 'gateway') {
         order.push({ who: 'the RPC your wallet (MetaMask) is set to', saw: ['the signed transaction (public once mined)'], why: 'MetaMask sent the transaction itself', route: 'set in MetaMask, not by this app' });
       }
       // by: 'app' is listed through its gateway record (eth_sendRawTransaction) with the provider and route.
