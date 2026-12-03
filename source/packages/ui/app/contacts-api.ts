@@ -64,7 +64,7 @@ export function contactsApi(token: string) {
 
 export type ContactsClient = ReturnType<typeof contactsApi>;
 
-/** A to Z by name, ignoring case and accents, with numbers in order ("Shivam 2" before "Shivam 10"). */
+/** A to Z by name, ignoring case and accents, with numbers in order ("Morgan 2" before "Morgan 10"). */
 export const byName = (list: readonly Contact[]): Contact[] =>
   [...list].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }));
 

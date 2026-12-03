@@ -1,5 +1,5 @@
 /**
- * The yes-or-no answer to "can you send Soham 0.001 ETH?" (BUGS #110, request-shape.ts ABILITY_QUESTION).
+ * The yes-or-no answer to "can you send Riley 0.001 ETH?" (BUGS #110, request-shape.ts ABILITY_QUESTION).
  *
  * Read-only. The request stopped before anything was built: the resolver asked only the ability question
  * (`request_shape.ability_ready`), and the policy ran its checks on the resolved request (settings, limits, recipient).

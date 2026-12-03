@@ -2,7 +2,7 @@
 
 A short map of the running system: how a request flows, which processes run, the data contracts between stages, and
 what the system depends on. Every component has a full section in [`architecture_v3.md`](../architecture_v3.md),
-which names the implementing file for each claim. Where that document and the code differ, the code wins.
+which names the implementing file for each claim. Where that document and the code differ, the code is authoritative.
 
 ## Trust model in one paragraph
 
@@ -21,7 +21,9 @@ Every arrow is code except [3], [4], [4b] and, for a help question, the help ans
 down the explain path as `EXPLAIN` / `NONE`, which ends at `EXPLAINED`; a message that is exactly one catalogue code
 ("R5") goes there before the planner runs. The model is called once
 more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
-(`ui/src/preferences-api.ts`).
+(`ui/src/preferences-api.ts`). A typed balance question ("what is my USDC balance?") does not enter this flow: the
+server matches it against a words-only grammar and answers from a chain read through [13], with no model and nothing to
+sign (D-044, `ui/src/balance-question.ts`).
 
 ```
 [U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
@@ -31,7 +33,7 @@ more outside the request flow: when the user adds a preference sentence, R18's c
                 ▼
         [5] resolver ─► [6] policy ─► [7] builder ─► [8] assertions ─► [9] verifier ─► [6] policy again
                                                                                           │
-   [12] audit log records every step         [U] confirmation screen, you approve one digest ◄┘
+   [12] audit log records every step       [U] confirmation screen: user approves one digest ◄┘
                                                                                           │
               [13] egress gateway ◄── RPC ── [11] MetaMask signs ── [9] K6 checks what was mined
 ```
@@ -88,7 +90,7 @@ All listeners bind 127.0.0.1.
 | MCP proposal bridge | 43123 (`ACL_GATEWAY_PORT`) | the API server |
 | Model server | 8080 llama-server (`ACL_LLM_URL`); 11434 for Ollama | `pnpm llama`, or the user |
 | Anvil | 8545 | `pnpm anvil` |
-| Helios (optional, Tier 1) | internal port, Sepolia only | the backend manager, when the binary is on `PATH` or in `~/.helios/bin/` |
+| Helios (optional, Tier 1) | internal port, Sepolia only | the backend manager, only with `STRICT_HELIOS=1` or when Tier 1 is chosen through `POST /api/egress/layer`, and only when the binary is on `PATH` or in `~/.helios/bin/` (Sepolia starts on Tier 2: `tierOrder` in `packages/ui/src/ports.ts`) |
 | Document sandbox | none | `docnorm/src/sandbox.ts`, once per document |
 | Session signer `[S]` (`packages/signer/src/signerWorker.ts`) | none (IPC with the API server) | the API server, when an account connects (`useSessionKeyFor` in `packages/ui/src/server.ts`, through `SessionSignerProcess.start` in `packages/signer/src/processManager.ts`); stopped when it disconnects. It holds the session key only and is given no API key, RPC URL or launch token (`workerEnv`) |
 | MCP gateway | stdio | the agent (Claude Code, Cursor, Codex); see [`mcp-gateway.md`](mcp-gateway.md) |
@@ -112,7 +114,7 @@ answered from the local tier.
    refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log) and rotates the Tor
    circuit on failover.
    - **Account proofs on Tier 2** (on by default on Sepolia since PR #212, `accountProofsOnBoot` in
-     `ui/src/server.ts`; `ACL_ACCOUNT_PROOFS=0` turns it off; the package default `tier2PublicRpc.accountProofs` is `false`): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
+     `ui/src/server.ts`; `ACL_ACCOUNT_PROOFS=0` (or `off`, `false`, `no`) turns it off; the package default `tier2PublicRpc.accountProofs` is `false`): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
      verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
      code read is answered only with code whose `keccak256` is the `codeHash` in that proof. A proof that does not match
      the agreed root, or two providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
@@ -131,7 +133,7 @@ to choose. The choice is not saved: a restart goes back to the configured layer.
 | `VERIFIED` | Tier 1: Helios checked the state against consensus |
 | `CROSS_CHECKED` | Tier 2: two independent providers of the same role agreed (also with account proofs on) |
 | `UNVERIFIED` | Tier 2 with only one endpoint, or cross-checking off |
-| `USER_NODE` | Your own node (`SEPOLIA_RPC_URL`); trusted as your node is |
+| `USER_NODE` | The user's own node (`SEPOLIA_RPC_URL`); trusted to the extent that node is trusted |
 | `LOCAL` | Anvil |
 | `NONE` | No backend is active |
 
@@ -152,10 +154,10 @@ Anything else is refused before a node sees it: HTTP 403 with the JSON-RPC error
 "TOCTOU_GATE_REJECTED: <reason>" }` (`NOT_APPROVED`, `SENDER_MISMATCH`, `FEE_CAP_EXCEEDED`, `REDEEM_VALUE_NONZERO`,
 etc.; `gate-errors.ts`), and bytes that do not decode get HTTP 400 with `-32602` `RAW_TX_DECODE_FAILED`. That includes
 transactions the app did not build at all: on the gateway network, MetaMask's own "Cancel" (a zero-value transfer to
-yourself at the stuck nonce) and any other site's transactions are refused; cancel a stuck transaction on a network
-that does not use the gateway. Approvals live for ten minutes and the last 32 are kept;
-nonce and gas limit are the wallet's and are not compared. This closes the gap between the digest you approve and the
-bytes MetaMask signs, but only for traffic that goes through the gateway: a wallet pointed at its own provider still
+the account itself at the stuck nonce) and any other site's transactions are refused, so a stuck transaction has to be
+cancelled on a network that does not use the gateway. Approvals live for ten minutes and the last 32 are kept;
+nonce and gas limit are the wallet's and are not compared. This closes the gap between the digest the user approves and
+the bytes MetaMask signs, but only for traffic that goes through the gateway: a wallet pointed at its own provider still
 bypasses it, and K6 remains the check for that path.
 
 ## Data contracts
@@ -171,10 +173,10 @@ Valid examples are in [`schemas/examples/`](../schemas/examples), and llama.cpp 
 | `NormalisedDoc` | [1b] → [1c]/[4] | `version, doc_id, sha256, origin, type, blocks, doc_flags, blocked` |
 | I2 `IntentIR` | [3] planner → [5] | `version, _slot_verification, mode, action, slots, ambiguity_flags, clarification_question` |
 | I3 `QuarantinedExtraction` | [4] reader → [5] | `version, doc_id, doc_sha256, origin, requested_roles, candidates, llm, resolved, rules_fired, rule_fields, status, clarify, doc_flags` |
-| `PolicyInput` | bridge → [6] | 39 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
+| `PolicyInput` | bridge → [6] | 40 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
 | I4 `PolicyVerdict` | [6] → [10] | `version, request_id, status, rule_ids, outcomes, reason, clarification_question, warnings` |
 | I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, k1_decoder, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
-| `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei` |
+| `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei, words_check` |
 
 **Approval digest** (`packages/interfaces/src/digest.ts`): this is the hash of the render model, the payload and the
 assertion spec. The payload handed to the wallet must match it (K5, checked in `RequestFlow.sendToWallet`,
@@ -185,23 +187,23 @@ the digest: it shows and signs the transaction in its own way. **Verdict status*
 ### Policy rules
 
 The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md), which is the source of truth. This summary was
-re-read against `packages/policy/src/policy.ts` on 2026-11-24.
+checked rule by rule against `packages/policy/src/policy.ts` at commit `65afe948` on 2026-12-03.
 
 | Rule | Checks | Outcome |
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
-| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
-| R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); new spender confirm |
-| R6 | Permission changes only from your own channel | block otherwise |
-| R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
+| R3 | Each sensitive slot (recipient, spender, target, delegate). One from a document, a paste, an agent proposal or the model's choice needs explicit confirmation (a pasted spender the user then typed back counts as confirmed); any other needs normal confirmation | explicit confirm; otherwise confirm |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap; a pasted or untrusted amount; the limits and the amount's unit must match the token and action. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | confirm (explicit for a pasted or untrusted amount); clarify when over a limit or the amount or token is missing; block above the hard cap or when limits or unit do not match the token |
+| R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing; a spender not approved before (except on a revoke) | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); explicit confirm (a typed unknown spender whose address the user typed back); new spender confirm |
+| R6 | Permission changes only from the user's own channel (evaluated in every mode) | confirm; block otherwise |
+| R7 | A value fixed earlier in the request changed without the user saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
 | R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`). A contact saved from pasted text counts as trusted only when it is exactly the recipient the live grant names, which the user confirmed on the grant's own screen (`recipient_is_grant_recipient`, compared by address; bug 108) | otherwise confirm |
 | R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
-| R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
+| R13 | Reader conflicts (several payees or none, conflicting amounts, EIP-681 mismatch, the reader model disagreeing with the rules); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
 | R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
@@ -250,6 +252,11 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 | Chainlink price feeds (read via the gateway) | Only for USD amounts | Stale or invalid rounds are dropped (default max age 3600 s); a sign-time move beyond 1% slippage stops signing (`wallet-access-layer/src/fx.ts`) |
 | Tor SOCKS5 at `127.0.0.1:9050` | Only with Broadcast: Through Tor | Strict fail-closed: no direct fallback |
 | Windows PowerShell (DPAPI) | Windows | The server stops at start without it |
+
+The app shows which of these the running setup depends on in Settings, **Independence check**: the model, chain access,
+the wallet and the exit kit, each marked as on this computer, partly outside, an outside service or not running, with
+how to remove it. The server builds the rows from its running config on each request (`/api/independence`,
+`independenceCheck` in `ui/app/independence.ts`).
 
 ## Where to go next
 

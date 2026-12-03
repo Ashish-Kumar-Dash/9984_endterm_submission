@@ -313,6 +313,6 @@ describe('contact order', () => {
   it('lists contacts A to Z, ignoring case, with numbers in order', async () => {
     const { byName } = await import('../app/contacts-api.ts');
     const c = (label: string) => ({ label }) as Parameters<typeof byName>[0][number];
-    expect(byName([c('shivam 10'), c('bob'), c('Alice'), c('Shivam 2'), c('carol')]).map((x) => x.label)).toEqual(['Alice', 'bob', 'carol', 'Shivam 2', 'shivam 10']);
+    expect(byName([c('morgan 10'), c('bob'), c('Alice'), c('Morgan 2'), c('carol')]).map((x) => x.label)).toEqual(['Alice', 'bob', 'carol', 'Morgan 2', 'morgan 10']);
   });
 });

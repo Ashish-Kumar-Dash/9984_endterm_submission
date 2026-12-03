@@ -120,6 +120,25 @@ describe('help mode', () => {
     expect(h.helpCalls[0]).not.toMatch(/Lumen|\$doc/);
   });
 
+  // The backup route reads the typed words only: the quote's $doc is not a handle that makes the question an action.
+  it('a quote with a typed question the planner could not place goes to help, without the quoted text', async () => {
+    const h = setup(() => intent('CLARIFY', 'NONE'));
+    const s = await h.submit(...quoteAnd({ text: 'how do I add a contact?', pasted: false }));
+    expect(s.state).toBe('EXPLAINED');
+    expect(h.events('help-1')).toContain('intent.help_routed');
+    expect(h.helpCalls).toHaveLength(1);
+    expect(h.helpCalls[0]).not.toMatch(/Lumen|\$doc/);
+    // The request itself keeps the quote as pasted: only the help question leaves it out.
+    expect(s.intake.flags).toContain('PASTE_QUARANTINED');
+  });
+
+  it('a quote with a bare code is answered before the planner runs', async () => {
+    const h = setup(() => intent('EXECUTE', 'APPROVE'), { answer: '- R5 checks approvals.', cited: ['R5'] });
+    const s = await h.submit(...quoteAnd({ text: 'R5', pasted: false }));
+    expect(s.explanation?.errors?.map((e) => e.code)).toEqual(['R5']);
+    expect(h.events('help-1')).not.toContain('intent.proposed');
+  });
+
   it.each([
     ['a quote alone', quoteAnd()],
     ['a quote with other pasted text', quoteAnd({ text: 'how do I add a contact? ', pasted: false }, { text: 'contacts tab', pasted: true })],

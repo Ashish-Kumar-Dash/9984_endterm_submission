@@ -199,6 +199,23 @@ function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: 
   return { ...intake, text, handles: intake.handles.filter((h) => !quotes.has(h.id)), flags: intake.flags.filter((f) => f !== 'PASTE_QUARANTINED') };
 }
 
+/** Slot kinds whose value the I2 schema holds to a fixed pattern ($contact_1, $doc_1.PAYEE, ETH): no room for words. */
+const STRICT_SLOT_KINDS: ReadonlySet<string> = new Set(['handle', 'doc_role', 'symbol']);
+
+/**
+ * The planner's slots for `intent.proposed`. Any other string in them (an amount literal, chain, expiry, limit) can hold
+ * the user's own words, so a secret no detector reads (failure_analysis #8) was kept with transcripts off. Each one goes
+ * under `text`, which the audit store keeps only with transcripts on (RAW_TEXT_KEYS), like the request text.
+ */
+function slotsForAudit(v: unknown): unknown {
+  if (typeof v === 'string') return { text: v };
+  if (Array.isArray(v)) return v.map(slotsForAudit);
+  if (!v || typeof v !== 'object') return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o.kind === 'string' && STRICT_SLOT_KINDS.has(o.kind)) return o;
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, k === 'kind' ? x : slotsForAudit(x)]));
+}
+
 function questionWithUnits(intake: SanitizedIntake): string {
   const unit = new Map(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.unit ? [[h.id, h.unit] as const] : [])));
   return intake.text.replace(/\$amt_\d+/g, (id) => (unit.has(id) ? `${id} ${unit.get(id)}` : id));
@@ -601,8 +618,10 @@ export class Orchestrator {
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
     // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
+    // Both help routes look at the typed words only: a quote (the UI's Quote, "> " lines) is not part of the question.
+    const help = withoutQuotes(intake, input.segments ?? []);
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
-    const codeOnly = helpable && intake.handles.length === 0 && isCodeQuestion(intake.text);
+    const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);
     let { intent, resolved } = codeOnly
       ? helpRoute(request_id)
       : await c.understand(intake, {
@@ -614,11 +633,11 @@ export class Orchestrator {
         ...(input.initiated ? { initiated: true } : {}),
       });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
-    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: slotsForAudit(intent.slots), ambiguity_flags: intent.ambiguity_flags });
     // The backup route for a help question ("how do I…?"): it only replaces a plan that asked, did nothing, or only
     // explains (mode EXPLAIN never signs) something other than a transaction or a signature, so it never overrides an action.
     const placed = intent.mode === 'EXPLAIN' ? ['EXPLAIN_TX', 'EXPLAIN_SIGNATURE', 'NONE'].includes(intent.action) : intent.mode !== 'CLARIFY' && intent.action !== 'NONE';
-    if (codeOnly || (helpable && !placed && isHelpQuestion(intake.text, intake.handles.length))) {
+    if (codeOnly || (helpable && !placed && isHelpQuestion(help.text, help.handles.length))) {
       this.log.append({ request_id, event: 'intent.help_routed', data: codeOnly ? { from: 'CATALOGUE_CODE' } : { from_mode: intent.mode, from_action: intent.action } });
       ({ intent, resolved } = helpRoute(request_id));
     }
@@ -640,7 +659,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), withoutQuotes(intake, input.segments ?? []));
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), help);
   }
 
   /**
