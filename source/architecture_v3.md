@@ -1302,7 +1302,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
     and each wait allows up to 150 s, so a slow start under load does not fail it.
 19. **The MCP gateway's pre-filter uses its own default limits and contacts** (1 ETH / 100 USDC per transaction; Alice).
     The real check is the orchestrator's, with the user's settings.
-20. **`model_hash` in built-in profiles is a model name**, not the GGUF's sha256 (I-F4).
+20. **Closed: `model_hash` is now the GGUF file's real SHA-256 (I-F4):** computed at startup (`pnpm llama` and `ui/src/server.ts`), recorded in the active `ModelProfile` and record/replay logs, and verified against `ACL_LLAMA_MODEL_SHA256` or a profile pin (refuses to start on mismatch).
 
 ## 12. Differences from architecture v2.1
 
@@ -1333,7 +1333,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 23  | §5.15           | —                                                                      | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority)                                                                                                              |
 | 24  | §5.6            | —                                                                      | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check                                                                                  |
 | 25  | §5.1            | —                                                                      | Per-character paste tracking in the composer; developer trace page                                                                                                              |
-| 26  | I-F4            | Profiles record the model file hash                                    | `model_hash` is a model name                                                                                                                                                    |
+| 26  | I-F4            | Profiles record the model file hash                                    | Resolved: `model_hash` is computed as the GGUF file's SHA-256 at startup, recorded in profiles and record/replay logs, and verified against `ACL_LLAMA_MODEL_SHA256` / profile pins                                                                 |
 
 ## 13. Evidence: tests, harness, ablation
 
