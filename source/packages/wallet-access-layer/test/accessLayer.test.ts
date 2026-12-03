@@ -1891,7 +1891,7 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
         expect(p4b.id).toBe('qwen3-4b-2507');
         expect(p4b.threads).toBe(6);
         expect(p4b.ctx).toBe(2048);
-        expect(p4b.model_hash).toBeUndefined();
+        expect(p4b.model_hash).toBe('85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9');
         expect(p4b.scratchpad).toBe(true);
 
         const p17b = loadModelProfile('qwen3-1.7b');
