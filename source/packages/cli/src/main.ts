@@ -27,6 +27,17 @@ try {
     await runMainMenu(appRoot);
   }
 } catch (err) {
-  console.error(`\n  Error: ${err instanceof Error ? err.message : String(err)}`);
+  const code = (err as NodeJS.ErrnoException)?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (code === 'EADDRINUSE' || /EADDRINUSE/i.test(msg)) {
+    console.error(`\n  Error: A required local port is still in use (${msg}).`);
+    console.error('  Close any leftover Heimdall/Vite/Node processes and try again.');
+  } else if (code === 'EACCES' || /EACCES/i.test(msg)) {
+    console.error(`\n  Error: Permission denied binding a local port or accessing files (${msg}).`);
+  } else if (code === 'ECONNREFUSED' || /ECONNREFUSED/i.test(msg)) {
+    console.error(`\n  Error: Could not connect to a local service (${msg}).`);
+  } else {
+    console.error(`\n  Error: ${msg}`);
+  }
   process.exit(1);
 }
