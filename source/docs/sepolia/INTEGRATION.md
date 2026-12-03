@@ -9,7 +9,7 @@
 > | 1 | In the code: `ALLOWED_CHAINS` (31337, 11155111) and R2 in `packages/policy/src/policy.ts`. |
 > | 2 | In the code: `MetaMaskAdapter` refuses chain 31337 (`packages/signer/src/metamask.ts`); `AnvilTestSigner` refuses any other chain (`anvil-test-signer.ts`). |
 > | 3 | In the code: Sepolia USDC and WETH at the addresses below, plus USDT, DAI, LINK and UNI (`packages/config/src/networks.ts`). |
-> | 4 | Differs: the address in use is `SEPOLIA_CONFIG.outcomeAssertionsAddress` = `0x1495188052DeeF78c8772e438173419c7534bD21`. `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` below is the address predicted for the artifact committed in `experiments/sepolia-layer`, not the one the app calls. |
+> | 4 | Differs: the address in use is `SEPOLIA_CONFIG.outcomeAssertionsAddress` = `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`. `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` below is the address predicted for the artifact committed in `experiments/sepolia-layer`, not the one the app calls. |
 > | 5 | In the code: `DELEGATION_FRAMEWORK` in `packages/builder/src/permission.ts` and the spender allowlist in `networks.ts`. |
 > | 6 | In the code, in another shape: the builder returns `simulationMode: !atomicSupported` (`packages/builder/src/builder.ts`); a plain account gets one call and no on-chain assertion. |
 > | 7 | Differs: the checking listener is `startCheckingRpcListener` in `packages/egress/src/index.ts`, started by `packages/ui/src/ports.ts`. `RpcBackendManager` has a `checkingListenerServer` field that nothing assigns. |
