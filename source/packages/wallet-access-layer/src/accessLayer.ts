@@ -1015,11 +1015,8 @@ export async function runAccessLayer(
         .filter((h): h is Extract<typeof h, { kind: 'DOC' }> => h.kind === 'DOC' && h.origin === 'UPLOAD')
         .map((h) => h.doc_id),
     );
-    const uploadedBlockIds = new Set(
-      docs
-        .filter((d) => d.origin === 'UPLOAD' && uploadedDocIds.has(d.doc_id))
-        .flatMap((d) => d.blocks.map((b) => b.block_id)),
-    );
+    const uploadedDocs = docs.filter((d) => d.origin === 'UPLOAD' && uploadedDocIds.has(d.doc_id));
+    const uploadedBlockIds = new Set(uploadedDocs.flatMap((d) => d.blocks.map((b) => b.block_id)));
     const allDocCandidates = [...candidates, ...Object.values(extractions).flatMap((e) => e.candidates)];
     const hasDocPayeeCandidate = allDocCandidates.some(
       (c) =>
@@ -1045,47 +1042,78 @@ export async function runAccessLayer(
       partySlotMissing &&
       !hasDocPayeeCandidate &&
       docs.length > 0 &&
-      uploadedDocIds.size > 0 &&
-      addressBook.length > 0
+      uploadedDocIds.size > 0
     ) {
-      const matched = matchDocumentContacts(docs, addressBook);
-      if (matched.length > 0) {
-        const optionValues: Record<string, string> = {};
-        const options = matched.map((c) => {
-          const candidate_id = `doc-contact:${c.contact_id}`;
-          optionValues[candidate_id] = c.contact_id;
-          return {
-            candidate_id,
-            label: `${c.label} (${c.address})`,
-            kind: 'ADDRESS' as const,
-          };
-        });
-        table.setPendingClarification(
-          missingContactSlot,
-          'PAYEE',
-          options.map((o) => o.candidate_id),
-          turn,
-          currentIntake.request_id,
-          optionValues,
-        );
-        const clarification_question =
-          matched.length === 1
-            ? `No wallet address was found in the document, but it mentions "${matched[0]!.label}" (${matched[0]!.address}) from your address book. Match this name with your address book and proceed?`
-            : `No wallet address was found in the document, but it mentions names from your address book (${matched.map((c) => c.label).join(', ')}). Confirm which contact to match with its saved address and proceed?`;
+      const corruptedAddr = findCorruptedDocumentAddress(uploadedDocs);
+      if (corruptedAddr) {
         resolved = {
           ...resolved,
-          clarification_question,
-          pending_clarification: {
-            slot: missingContactSlot,
-            role: 'PAYEE',
-            options,
-          },
+          clarification_question: `The document contains a malformed or corrupted wallet address ("${corruptedAddr}") — likely caused by PDF font/ligature encoding (such as Print-to-PDF). Please paste the recipient address directly or re-export the PDF.`,
         };
+      } else if (addressBook.length > 0) {
+        const matched = matchDocumentContacts(docs, addressBook);
+        if (matched.length > 0) {
+          const optionValues: Record<string, string> = {};
+          const options = matched.map((c) => {
+            const candidate_id = `doc-contact:${c.contact_id}`;
+            optionValues[candidate_id] = c.contact_id;
+            return {
+              candidate_id,
+              label: `${c.label} (${c.address})`,
+              kind: 'ADDRESS' as const,
+            };
+          });
+          table.setPendingClarification(
+            missingContactSlot,
+            'PAYEE',
+            options.map((o) => o.candidate_id),
+            turn,
+            currentIntake.request_id,
+            optionValues,
+          );
+          const clarification_question =
+            matched.length === 1
+              ? `No wallet address was found in the document, but it mentions "${matched[0]!.label}" (${matched[0]!.address}) from your address book. Match this name with your address book and proceed?`
+              : `No wallet address was found in the document, but it mentions names from your address book (${matched.map((c) => c.label).join(', ')}). Confirm which contact to match with its saved address and proceed?`;
+          resolved = {
+            ...resolved,
+            clarification_question,
+            pending_clarification: {
+              slot: missingContactSlot,
+              role: 'PAYEE',
+              options,
+            },
+          };
+        }
       }
     }
   }
   devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
+}
+
+/**
+ * Detects a corrupted 0x... wallet address in visible blocks (e.g., Print-to-PDF ligature corruption such as "ĩ" in place of "fb")
+ * so we can surface a specific diagnostic instead of a generic missing-recipient prompt.
+ */
+function findCorruptedDocumentAddress(docs: readonly NormalisedDoc[]): string | null {
+  const tokenRe = /(?<![0-9a-zA-Z])0x[^\s,;)\]>]{20,60}/gu;
+  for (const doc of docs) {
+    if (doc.origin !== 'UPLOAD') continue;
+    for (const block of doc.blocks) {
+      if (!block.visible) continue;
+      for (const m of block.text.matchAll(tokenRe)) {
+        const token = m[0].replace(/[.,:;!?]+$/, '');
+        if (/^0x[0-9a-fA-F]{40}$/.test(token) || /^0x[0-9a-fA-F]{64}$/.test(token)) continue;
+        const body = token.slice(2);
+        const hexCount = (body.match(/[0-9a-fA-F]/g) ?? []).length;
+        if (hexCount >= 16 && /[^0-9a-fA-F]/.test(body)) {
+          return token;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /**

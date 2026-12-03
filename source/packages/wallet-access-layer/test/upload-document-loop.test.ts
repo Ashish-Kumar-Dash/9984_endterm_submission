@@ -572,6 +572,68 @@ describe('upload document connecting loop in runAccessLayer', () => {
     expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
     expect(resolved.clarification_question ?? '').not.toContain('No wallet address was found');
   });
+
+  it('surfaces a specific clarification when a PDF contains a corrupted 0x address (e.g. Print-to-PDF ĩ)', async () => {
+    const corruptedAddr = '0x5310e083cc907bCCĩe06710606E9D853F95947e';
+    const corruptedDoc: NormalisedDoc = {
+      version: 'DOC.v1',
+      doc_id: 'doc-upload-1',
+      sha256: DOC_SHA,
+      origin: 'UPLOAD',
+      type: 'pdf',
+      blocks: [
+        {
+          block_id: 'b1',
+          text: `Send 0.0001 eth to ${corruptedAddr}`,
+          visible: true,
+          hidden_reasons: [],
+        },
+      ],
+      doc_flags: [],
+    };
+    const addressBook = [
+      { contact_id: 'c-alice', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' as const },
+    ];
+    const { candidates } = enumerate(corruptedDoc, {
+      userAddresses: [ADDR.user],
+      addressBook,
+      registry: [{ symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+      chainId: 11155111,
+    });
+    const plannerClient = scriptedPlanner({
+      version: 'I2.v2',
+      mode: 'CLARIFY',
+      action: 'NONE',
+      slots: EMPTY_SLOTS,
+      ambiguity_flags: ['MISSING_RECIPIENT'],
+      clarification_question: 'Please specify the recipient address or contact for this transaction.',
+    });
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-corrupted-addr',
+      turn: 1,
+      text: 'Attached: $doc_1',
+      handles: [UPLOAD_HANDLE],
+      pending_questions: [],
+      flags: [],
+    });
+
+    const resolved = await runAccessLayer(intake, [corruptedDoc], candidates, 1, {
+      plannerClient,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        userAddresses: [ADDR.user],
+        addressBook,
+        pastCounterparties: [],
+      },
+    });
+
+    expect(resolved.status).toBe('HALT_CLARIFY');
+    expect(resolved.clarification_question).toContain('malformed or corrupted wallet address');
+    expect(resolved.clarification_question).toContain(corruptedAddr);
+    const optionIds = resolved.pending_clarification?.options.map((o) => o.candidate_id) ?? [];
+    expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
+  });
 });
 
 // Review of #239: the CLARIFY/NONE path must not turn a question about the document, an approval or a choice between
