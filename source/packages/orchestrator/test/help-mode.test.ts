@@ -104,6 +104,41 @@ describe('help mode', () => {
     expect(h.builder).not.toHaveBeenCalled();
   });
 
+  // The UI's Quote: "> " lines from a reply, pasted, then the user's own question below them.
+  const QUOTE = '> Blocked: Lumen Pay is new to you\n';
+  const quoteAnd = (...rest: Array<{ text: string; pasted: boolean }>) => {
+    const segments = [{ text: QUOTE, pasted: true }, ...rest];
+    return [segments.map((s) => s.text).join(''), { segments }] as const;
+  };
+
+  it('a quote with a typed question reaches the help model, without the quoted text', async () => {
+    const h = setup(() => intent('EXPLAIN', 'NONE'));
+    const s = await h.submit(...quoteAnd({ text: 'how do I add a contact?', pasted: false }));
+    expect(s.explanation).toMatchObject({ status: 'HELP', answer: '- Use the Contacts tab.', dropped: false });
+    expect(h.helpCalls).toHaveLength(1);
+    expect(h.helpCalls[0]).toContain('how do I add a contact?');
+    expect(h.helpCalls[0]).not.toMatch(/Lumen|\$doc/);
+  });
+
+  it.each([
+    ['a quote alone', quoteAnd()],
+    ['a quote with other pasted text', quoteAnd({ text: 'how do I add a contact? ', pasted: false }, { text: 'contacts tab', pasted: true })],
+  ])('%s is still answered from the manual only', async (_, [text, extra]) => {
+    const h = setup(() => intent('EXPLAIN', 'NONE'));
+    const s = await h.submit(text, extra);
+    expect(s.explanation).toMatchObject({ status: 'HELP', answer: null, rejection_reasons: ['PASTED'] });
+    expect(h.helpCalls).toEqual([]);
+  });
+
+  it('a quote with a send request stays pasted on the transaction path', async () => {
+    const h = setup(() => intent('EXECUTE', 'TRANSFER_NATIVE'));
+    const s = await h.submit(...quoteAnd({ text: 'send 0.001 ETH to Bob', pasted: false }));
+    expect(s.state).not.toBe('EXPLAINED');
+    expect(s.intake.flags).toContain('PASTE_QUARANTINED');
+    expect(s.intake.handles.some((x) => x.kind === 'DOC' && x.origin === 'PASTED')).toBe(true);
+    expect(h.helpCalls).toEqual([]);
+  });
+
   it('a help question with nothing pasted still reaches the help model', async () => {
     const h = setup(() => intent('EXPLAIN', 'NONE'));
     const s = await h.submit('how do I add a contact?');
