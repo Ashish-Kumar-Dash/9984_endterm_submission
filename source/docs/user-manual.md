@@ -35,6 +35,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - The app checks the request and shows the confirmation screen (Review before signing). Check the recipient and the amount, then press Sign, or Reject.
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
+- To check first, ask: can you send 0.001 ETH to Alice? The app answers Yes or No from your balance and your settings, and sends nothing. After a Yes, press Initiate payment to get the confirmation screen.
 
 ## send-tokens: Sending tokens such as USDC, DAI or USDT
 
