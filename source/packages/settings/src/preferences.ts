@@ -92,7 +92,8 @@ export function extractValues(sentence: string, contacts: readonly PreferenceCon
   let rest = sentence.replace(ADDRESS_IN_TEXT, ' ');
   // Longest names first, so "Shivam 22" is removed before "Shivam 2" could match inside it.
   for (const c of [...contacts].sort((a, b) => b.label.length - a.label.length)) {
-    const words = c.label.trim().split(/\s+/).map(escapeRe).join('\\s*');
+    // _ reads as a space, as in the sanitiser: "Shivam 2" names Shivam_2.
+    const words = c.label.trim().split(/[\s_]+/).map(escapeRe).join('[\\s_]*');
     if (words) rest = rest.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
   }
   const amounts = [...new Set([...rest.matchAll(/(?<![\p{L}\p{N}.,])(\d+(?:\.\d+)?)(?![\d.,]\d)/gu)].map((m) => m[1]!).filter((d) => DECIMAL.test(d)))];
@@ -193,8 +194,8 @@ export function namesContact(sentence: string, label: string): boolean {
   const s = squash(sentence);
   const l = squash(label);
   if (l.length > 0 && s.includes(l)) return true;
-  // Every word of a multi-word name, in any order ("Bob Smith" in "smith, bob").
-  const words = label.toLowerCase().split(/\s+/).map(squash).filter((w) => w.length > 1);
+  // Every word of a multi-word name, in any order ("Bob_Smith" in "smith, bob").
+  const words = label.toLowerCase().split(/[\s_]+/).map(squash).filter((w) => w.length > 1);
   return words.length > 1 && words.every((w) => s.includes(w));
 }
 
