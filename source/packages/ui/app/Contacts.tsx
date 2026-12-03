@@ -12,14 +12,14 @@ import { ContactError, type Contact, type ContactsState, type Provenance, type S
 
 const PROVENANCE: Record<Provenance, { label: string; title: string; icon: ReactNode; tone: string }> = {
   ADDRESS_BOOK: {
-    label: 'Saved by you',
-    title: 'You saved this contact yourself (typed, or pasted and checked when you saved it).',
+    label: 'Typed',
+    title: 'You typed this address yourself.',
     icon: <Keyboard size={12} aria-hidden />,
     tone: 'border-line text-ink-2',
   },
   ADDRESS_BOOK_FROM_EXTERNAL: {
     label: 'Pasted',
-    title: 'Saved from a paste before 2026-12-03, so it may have come from a message or a document. Payments to it ask you to check it again. Delete it and save it again to clear this.',
+    title: 'This address was pasted, so it may have come from a message or a document. Payments to it ask you to check it again.',
     icon: <ClipboardText size={12} aria-hidden />,
     tone: 'border-warn/50 text-warn',
   },
@@ -99,9 +99,8 @@ export function Contacts({ state, busy, network, prefill, onUse }: { state: Cont
 }
 
 /**
- * Add form. A paste, a drop or an autofill into the address field marks the address as pasted, and only emptying the
- * field clears that. A pasted address is still saved as a contact of yours (ADDRESS_BOOK, decision 2026-12-03); the mark
- * only makes the preview ask the user to check it first.
+ * Add form. A paste, a drop or an autofill into the address field marks the address as pasted
+ * (ADDRESS_BOOK_FROM_EXTERNAL), and only emptying the field clears that: editing a pasted address keeps the mark.
  */
 function AddContact({ state, busy, prefill }: { state: ContactsState; busy: boolean; prefill: PaidAddress | null }) {
   const [label, setLabel] = useState('');
@@ -197,7 +196,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
           </label>
           <label className="flex flex-col gap-1 text-sm">
             <span className="flex items-center justify-between gap-2 text-ink-3">
-              Address {pasted && <span className="text-xs text-warn" title="Pasted addresses are where address-poisoning scams start. Compare it with the person before saving.">Pasted: check it</span>}
+              Address {pasted && <ProvenanceBadge provenance="ADDRESS_BOOK_FROM_EXTERNAL" />}
             </span>
             <input
               value={address}
