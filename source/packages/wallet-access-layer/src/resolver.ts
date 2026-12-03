@@ -181,7 +181,7 @@ const UNSUPPORTED_REQUEST = /\b(?:swap\w*|exchang\w*|trade|trading|bridg\w*|buy|
 const CAPABILITIES_NOTE = 'This app cannot swap, trade, bridge, buy, sell or stake tokens. It can send ETH or a supported token, approve or revoke a spender, explain a transaction, and grant or end a spending permission. Say what you want to send, and to whom.';
 
 /** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
-const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
+const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'BALANCE_AND_AMOUNT', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
 /**
  * Shape questions a reply settles without giving a new amount (a question, a what-if, a later time). The original words
  * stay in the joined message, so without this every answer was asked the same question again for ever: a dead end. The
