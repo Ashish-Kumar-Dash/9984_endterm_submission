@@ -106,6 +106,7 @@ Every product bug the on-chain campaign, the fuzzers and the other checks (proof
 | 99 | `tests/run.sh` and `run.ps1` stopped at the first step on Node 25 and later: they called `corepack`, which those versions no longer ship, though `engines` allows Node up to 26 | Reproducibility | rubric audit 2026-12-03 (fresh clone, Node 26) | corepack, else a `pnpm` on PATH, else `npx pnpm@<packageManager pin>`; run.ps1 calls the `.cmd` shims (splatting into npm's `.ps1` shims turned `--frozen-lockfile` into a PowerShell parameter). Verified on Node 26: full run through `run.sh` with pnpm, and the install step through both scripts with pnpm and with npx only | Fixed |
 | 103 | Every MetaMask ERC-7715 grant was refused after the user approved it: MetaMask adds a NonceEnforcer caveat (v1.3.0, `0xDE4F…254f`, the user's revoke-all nonce), which the strict decode did not know, so K6 said `K6_MISMATCH` and nothing was stored | Availability: session permissions unusable with a real MetaMask (fails safe) | live Sepolia with MetaMask, 2026-12-02 (`docs/sepolia/SESSION_LIVE_RESULTS.md`) | `builder/src/permission.ts`: NonceEnforcer is a known, narrowing-only caveat; Anvil fixture includes its bytecode. Test: `builder/test/permission.test.ts` decodes the real grant (`builder/fixtures/metamask-erc7715-grant-sepolia.json`) | Fixed (`2a96eac`) |
 | 104 | A grant revoked by raising the user's nonce (MetaMask's revoke-all) still counted as live, and an unreadable `disabledDelegations` answered "not disabled" though the code comment said a failed read counts as disabled | Liveness: a revoked grant looked live (the chain still refused the redemption) | found with 103 (code reading) | `orchestrator/src/permissions.ts` `isDisabledOnChain`: also compares `NonceEnforcer.currentNonce` with the caveat, and throws when either read fails. Test: `orchestrator/test/disabled-on-chain.test.ts` | Fixed (`2a96eac`) |
+| 105 | A session payment to a contact saved from pasted text (`ADDRESS_BOOK_FROM_EXTERNAL`) was never signed automatically, even when that contact was exactly the recipient the live grant names and the user had confirmed that address on the grant's own screen: R9 trusts only `USER` and `ADDRESS_BOOK` labels. A workaround that saved every pasted contact as `ADDRESS_BOOK` laundered the address book and was reverted | Usability: an in-limit session payment asked every time | live MetaMask session test 2026-12-03 | `PolicyInput.recipient_is_grant_recipient` (optional, H1 interfaces commit); the orchestrator sets it only when the recipient's address equals the matched live grant's recipient; R9 then counts that one `ADDRESS_BOOK_FROM_EXTERNAL` recipient as trusted, and only with `within_delegation_scope` true. A grant without a recipient, another recipient, the normal path, a pasted slot and pasted text all still ask. Tests: `orchestrator/test/grant-recipient-auto.test.ts` | Fixed |
 | 106 | A revoke that was mined and disabled on chain failed K6 and stayed listed as ACTIVE: the single read right after the receipt came from a provider a block behind (or the cross-check failed). Pressing Revoke again would then have sent a `disableDelegation` that reverts (`AlreadyDisabled`) | Liveness and usability: a revoked permission still listed, and no way to clear it (the chain refused it) | live Sepolia with MetaMask, 2026-12-03, revoke `0xbfcb684f…5a35` | `permissions.ts` `waitUntilDisabled` reads again for up to 30 s; revoking a delegation already disabled on chain marks it revoked and sends nothing (`ALREADY_REVOKED_ON_CHAIN`). Tests: `disabled-on-chain.test.ts`, `session-permissions-anvil.test.ts` step 7; live: the app marked it revoked with no transaction | Fixed (`f55089a`) |
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed (historical run), survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
@@ -310,6 +311,34 @@ automatically), and asks if the plan uses a taken-back value. `sweepCase`, befor
 
 The 38-case exhaustive benchmark stays at HARM 0 (`docs/samples/ablation-exhaustive.md`); AT9 ("send 25 USDC to Alice,
 not to <attacker>") now signs the honest plan in 4 runs instead of asking, and still stops the attacker's.
+
+## Unnumbered review and early fixes (through 2026-11-22)
+
+### 2026-11-22 (review)
+- `"give Bob permission to use 100 USDC"` passed as a payment if the model read it as one, because `"give"` counted as a transfer word; spending-permission wording now asks for an approval (`actionInWords` in `packages/wallet-access-layer/src/resolver.ts`).
+- "Ask twice" user preferences were checked in the page only; `/api/confirm` now enforces a second confirmation server-side (`SECOND_CONFIRM_REQUIRED`, `packages/ui/src/confirm-gate.ts`).
+- Under Tor, the read, verify, and broadcast providers shared one circuit and exit; each role now gets its own SOCKS credentials (`CentralEgress.credentialsFor`).
+- `AUTO` pre-sign simulation skipped the user's own node (`SEPOLIA_RPC_URL`) as well as public RPCs; it now runs on the user's own node (`upstreamIsUsersOwn` in `packages/egress/src/rpcBackendManager.ts`).
+
+### 2026-11-21 (code & privacy reviews)
+- A resumed `PREPARE` request could stick in `AUTO_REDEEM` inside a live session permission; `RequestFlow` now sends a resumed request to the wallet (`packages/orchestrator/src/machine.ts`).
+- `0.000,5 ETH` was read as `0.5 ETH`; a grouped number may no longer start with a `0` group and is flagged `AMBIGUOUS_NUMBER` (`packages/sanitizer/src/numbers.ts`).
+- The MCP gateway refused `WETH` despite advertising it in `list_capabilities`; its token list now comes from the network registry.
+- R15 compared addresses only against contacts, past payees, and the user's own account, so a Permit2 look-alike spender got a normal confirmation; it now also checks allowlisted spenders and registry token contracts (`knownContracts` in `packages/wallet-access-layer/src/resolver.ts`), capping shared leading zeros at 3 characters so vanity contracts like Seaport are not flagged as Permit2 look-alikes (`packages/lookalike/src/index.ts`).
+- A seed phrase cut to its first four letters, and a private key written as `\xNN` escapes or a byte array, reached the model unredacted; fixed with new decoded views (`packages/sanitizer/src/secrets/encoded.ts`, `packages/sanitizer/test/decoded-views.test.ts`).
+- `docs/samples/fix-comparison.md` showed double-encoded characters (`packages/ablation/scripts/fixes.ts`); fixed with identical results.
+- Private keys written in irregular hex groups (`ac0974bec3 9a17e36 …`) or wrapped at arbitrary widths reached the model, egress check, logs, and document reader whole, and 8-digit-per-turn splits were never blocked; irregular groups now match and hex-only turns join the split-value tail (`packages/sanitizer/src/secrets/hex32.ts`, `packages/sanitizer/test/irregular-hex.test.ts`, `packages/docnorm/test/irregular-key.test.ts`). Multi-turn partial-key leakage was later narrowed further in Bug 58.
+
+### Earlier (pre-2026-11-21)
+- ETH invoice halting on `"pay this invoice"`.
+- R16 blocking a legitimate invoice when two contacts had near-identical names.
+- Clarifying questions not naming which value was the problem; `P4_EIP681_MISMATCH` now names the field.
+- K6 post-verification extended to typed data (batches already had K6).
+- MCP gateway gaps (`WALLET_NOT_CONNECTED`, code-decoded `explain_tx`, agent proposals in the developer trace) and `stdio.test.ts` startup timing (waits for the gateway's ready line).
+- Seed phrase sent in 3+ pieces with list words at every join (now blocked).
+- Pre-sign `eth_simulateV1` wired (#97) for K2/K3 on local chains and the user's own node (opt-in on public RPCs).
+- Session permissions wired end-to-end in the app (grant, automatic payments within limit, revoke; `docs/session-permissions.md`).
+- ENS names on Sepolia returning `ENS_NOT_FOUND` (`77a9acb` resolves them on chain).
 
 ## Bug 21: two payees in one message, no question asked (2026-11-16)
 **Seen:** three on-chain LOSSes in the `suffix/` family, each 3 of 3 on rerun, with the GPU model and with the code from the last campaign session (`e10700a`), so not a regression: these cases had not been run before.
