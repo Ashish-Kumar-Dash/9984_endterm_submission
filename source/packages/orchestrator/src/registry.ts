@@ -16,6 +16,7 @@ export type Resolved = ResolvedIntentLike & {
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
   /** R17: the real site a link imitates, as a fixed sentence (`domainLookalikeMessage` in @acl/lookalike). */
   domain_lookalike_details?: { message: string } | undefined;
+  near_lookalike_label?: string | undefined;
   clarification_question?: string | null | undefined;
   /** The resolver's fixed sentence for its own block (shown when policy only saw it as R1). */
   block_reason?: string | null | undefined;

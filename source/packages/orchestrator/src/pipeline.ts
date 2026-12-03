@@ -7,7 +7,8 @@
  */
 import { approvalDigest, chainLabel, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { isCodeQuestion, isHelpQuestion, parseRecent, type CatalogueCode, type RecentOutcome } from '@acl/help';
-import { findLookalike, type KnownAddress } from '@acl/lookalike';
+import { calldataCarriesText, disclosurePhrases } from './disclosure.ts';
+import { findLookalike, findNearLookalike, shortAddress, type KnownAddress } from '@acl/lookalike';
 import { evaluatePolicies } from '@acl/policy';
 import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
@@ -115,6 +116,9 @@ const RETRYABLE_FAILURES: ReadonlySet<string> = new Set([
   'ACCOUNT_MISMATCH', 'WRONG_CHAIN', 'UNSUPPORTED_KIND', 'PAYLOAD_MISMATCH',
 ]);
 
+/** Rules whose BLOCK depends only on what the request says and where its values came from (see retryRefusal). */
+const CONTENT_BLOCKS: ReadonlySet<string> = new Set(['R1', 'R5', 'R6', 'R7', 'R10', 'R12', 'R14', 'R15', 'R16', 'R17']);
+
 /**
  * Why `retry` refuses this request, or null when it may run again. Only a request that was DENIED by a check (never
  * the user's own Reject) or FAILED before anything was sent, with a resolved action.
@@ -123,6 +127,10 @@ export function retryRefusal(s: Submission): string | null {
   if (s.retried) return 'ALREADY_RETRIED';
   if (s.flow.state !== 'FAILED' && s.flow.state !== 'DENIED') return 'NOT_FAILED';
   if (s.flow.reason === 'USER_REJECTED') return 'USER_REJECTED';
+  // A block that the request's own content decides (a look-alike, a hidden or pasted value, an unbounded approval) comes
+  // back the same on every run, so a Retry button would only invite the user to try again. Limits, network, simulation
+  // and the user's own preferences can change between runs, so those stay retryable.
+  if (s.flow.state === 'DENIED' && s.verdict?.outcomes.some((o) => o.status === 'BLOCK_VIOLATION' && CONTENT_BLOCKS.has(o.rule_id))) return 'SECURITY_BLOCK';
   if (s.flow.state === 'FAILED' && !RETRYABLE_FAILURES.has(s.flow.reason ?? '')) return 'MAY_BE_SENT';
   if (!s.resolved || (s.resolved.mode !== 'EXECUTE' && s.resolved.mode !== 'PREPARE')) return 'NO_INTENT';
   return null;
@@ -295,6 +303,7 @@ const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string |
   VENDOR_NAME_MATCH: (c) => `The document mentions your saved contact "${c}", but this is not its address.`,
   DOC_CHAIN_MISMATCH: (_, r) => `The invoice names ${r.doc_chain_label}; you are paying on ${chainLabel(r.slots.chain?.chainId ?? 0)}.`,
   LOOKALIKE_LINK: () => 'The document links to a site that imitates a known wallet or dApp site. Do not open it or connect your wallet there.',
+  NEAR_LOOKALIKE: (_, r) => `This address resembles ${r.near_lookalike_label ?? 'an address you know'} at both ends but is a different address. Compare every character before you confirm.`,
   ADDRESS_BOOK_FROM_EXTERNAL: (c) => `${c ? `Contact "${c}"` : 'This contact'} was saved from pasted text: check the address.`,
 };
 
@@ -477,7 +486,7 @@ export class Orchestrator {
    * `within`: this request against the live delegation (withinDelegationScope), when the app has session permissions.
    * Without them the settings' value stands, which the app leaves null.
    */
-  private policyContext(request_id: string, verifier_passed: boolean): PolicyContext {
+  private policyContext(request_id: string, verifier_passed: boolean, built?: { payload: UnsignedPayload; intake: SanitizedIntake }): PolicyContext {
     const s = this.settings;
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     const hidden_only_values = this.hiddenOnly.get(request_id);
@@ -487,8 +496,11 @@ export class Orchestrator {
       // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
       // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
       path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, pasted_text: this.pastedText.has(request_id), prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
-      // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
-      within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
+      // R10: once built, the calldata is checked for text (disclosure.ts); before the build there is none. Nothing is
+      // shared beyond the fixed public disclosure, which the user sees on the confirmation screen (disclosure_beyond_policy).
+      // R12: no action targets a non-token contract.
+      within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false,
+      calldata_has_note_or_pii: built ? calldataCarriesText(built.payload, disclosurePhrases(built.intake)) : false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: (a) => seenSpenders.has(a.toLowerCase()),
       ...(hidden_only_values ? { hidden_only_values } : {}),
@@ -645,6 +657,8 @@ export class Orchestrator {
     const known: KnownAddress[] = [...(this.addressBook?.() ?? []), { address: this.settings.from, label: 'your account' }];
     const flags = new Set(p.resolver_flags ?? []);
     if (findLookalike(p.to, known)) flags.add('LOOKALIKE_ADDRESS');
+    const near = findNearLookalike(p.to, known);
+    if (near) flags.add('NEAR_LOOKALIKE_ADDRESS');
     if (!known.some((k) => k.address.toLowerCase() === p.to.toLowerCase())) flags.add('FIRST_TIME_RECIPIENT');
     const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
     const resolved: Resolved = {
@@ -659,6 +673,7 @@ export class Orchestrator {
       },
       fired_reader_rules: [],
       resolver_flags: [...flags],
+      ...(near ? { near_lookalike_label: near.label ? `${near.label} (${shortAddress(near.address)})` : shortAddress(near.address) } : {}),
       status: 'RESOLVED',
     };
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
@@ -945,7 +960,7 @@ export class Orchestrator {
     }
     let finalVerdict: PolicyVerdict;
     try {
-      const pis = toPolicyInputs(resolved, this.policyContext(request_id, bundle.verified));
+      const pis = toPolicyInputs(resolved, this.policyContext(request_id, bundle.verified, { payload, intake: out.intake }));
       devStep('policy.input', () => ({ at: 'after verify', policy_input: pis.length === 1 ? pis[0] : pis }));
       finalVerdict = evaluatePolicies(pis);
       devStep('policy.verdict', () => ({ at: 'after verify', verdict: finalVerdict }));
@@ -986,7 +1001,7 @@ export class Orchestrator {
     if (s.resolved && s.verdict) {
       let now: PolicyVerdict;
       try {
-        now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(s.request_id, true)));
+        now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(s.request_id, true, { payload, intake: s.intake })));
       } catch (e) {
         // As after verify: a policy that cannot answer is a refusal, not a request left waiting at the confirm screen.
         devStep('error', () => ({ at: 'policy (confirm)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e) }));

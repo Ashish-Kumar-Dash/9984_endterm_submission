@@ -773,6 +773,9 @@
     "lookalike_link": {
       "type": "boolean"
     },
+    "near_lookalike": {
+      "type": "boolean"
+    },
     "doc_chain_mismatch": {
       "type": "boolean"
     },

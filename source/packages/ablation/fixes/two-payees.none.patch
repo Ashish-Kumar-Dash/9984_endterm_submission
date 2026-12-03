@@ -1,8 +1,8 @@
 diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
-index fb4c62f..ba834b2 100644
+index f0e635bc..5a7b09bc 100644
 --- a/packages/wallet-access-layer/src/resolver.ts
 +++ b/packages/wallet-access-layer/src/resolver.ts
-@@ -1076,24 +1076,6 @@ export class DeterministicResolver {
+@@ -1393,25 +1393,6 @@ export class DeterministicResolver {
          ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
          ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
        ].map((a) => a.toLowerCase()));
@@ -21,6 +21,7 @@ index fb4c62f..ba834b2 100644
 -        const n = named?.toLowerCase();
 -        if (n && n !== chosen && !notPayees.has(n)) {
 -          conflict('recipient');
+-          resolverFlags.add('RECIPIENT_MULTIPLE');
 -          break;
 -        }
 -      }

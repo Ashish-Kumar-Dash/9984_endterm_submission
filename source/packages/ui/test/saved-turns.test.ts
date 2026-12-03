@@ -6,21 +6,31 @@ const turn = (over: Partial<Turn>): Turn => ({ id: 'r', segments: [{ text: 'send
 const view = (blocked: { kind: string; count: number } | null): Turn['view'] => ({ state: 'DONE', blocked });
 
 describe('toSaved', () => {
-  it('keeps a checked message', () => {
-    expect(toSaved([turn({ view: view(null) })])[0]!.segments).toHaveLength(1);
+  it('with transcripts on, keeps a checked message', () => {
+    expect(toSaved([turn({ view: view(null) })], true)[0]!.segments).toHaveLength(1);
+  });
+  // Rubric audit 2026-12-03: with transcripts off the audit log keeps only a keyed hash of what was typed, but this
+  // browser kept the last 100 messages in plain localStorage, under a key holding the address.
+  it('with transcripts off (the default), keeps no typed text at all, only what each request did', () => {
+    const done = turn({ view: view(null), events: [{ seq: 1, event: 'policy.verdict' }] });
+    for (const saved of [toSaved([done]), toSaved([done], false)]) {
+      expect(saved[0]!.segments).toEqual([]);
+      expect(saved[0]!.events).toHaveLength(1);
+      expect(JSON.stringify(saved)).not.toContain('Alice');
+    }
   });
   it('never keeps the text of a blocked message, or of one not checked yet', () => {
-    const [blocked, unchecked] = toSaved([turn({ view: view({ kind: 'SEED_PHRASE', count: 1 }) }), turn({ view: null })]);
+    const [blocked, unchecked] = toSaved([turn({ view: view({ kind: 'SEED_PHRASE', count: 1 }) }), turn({ view: null })], true);
     expect(blocked!.segments).toEqual([]);
     expect(unchecked!.segments).toEqual([]);
   });
   it('never keeps a message whose hash question is open: the value may be a private key', () => {
-    const [open] = toSaved([turn({ view: { state: 'CLARIFYING', blocked: null, hash_question: true } as Turn['view'] })]);
+    const [open] = toSaved([turn({ view: { state: 'CLARIFYING', blocked: null, hash_question: true } as Turn['view'] })], true);
     expect(open!.segments).toEqual([]);
   });
   it('never keeps the text of a message the sanitiser redacted part of', () => {
     const half = turn({ segments: [{ text: 'first half 4c0883a69102937d6231471b5dbb6204', pasted: false }], view: { state: 'DONE', blocked: null, redacted: true } as Turn['view'] });
-    const [saved] = toSaved([half]);
+    const [saved] = toSaved([half], true);
     expect(saved!.segments).toEqual([]);
     expect(JSON.stringify(saved)).not.toContain('4c0883a6');
   });
@@ -29,7 +39,7 @@ describe('toSaved', () => {
     const other = turn({ id: 'b', view: view(null) });
     const done = turn({ id: 'c', segments: [{ text: 'worth useful legal winner thank yellow', pasted: false }], view: { state: 'BLOCKED_SECRET', blocked: { kind: 'SEED_PHRASE', count: 1 }, cross_turn_secret: true } as Turn['view'] });
     const after = turn({ id: 'd', view: view(null) });
-    const saved = toSaved([piece, other, done, after]);
+    const saved = toSaved([piece, other, done, after], true);
     expect(saved.map((t) => t.segments.length)).toEqual([0, 0, 0, 1]);
     expect(JSON.stringify(saved)).not.toContain('sausage');
   });
