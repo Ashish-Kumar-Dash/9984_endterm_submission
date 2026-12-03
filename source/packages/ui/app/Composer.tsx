@@ -1,4 +1,4 @@
-import { ArrowUp } from '@phosphor-icons/react';
+import { ArrowUp, Stop } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
@@ -34,8 +34,10 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments, insert }: {
+export function Composer({ disabled, onSend, onStop, attachButton, attachments, insert }: {
   disabled: boolean;
+  /** Set while a request can still be stopped: the Send button becomes a square Stop button. */
+  onStop?: (() => void) | undefined;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
@@ -210,9 +212,15 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert }
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
-        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
-          <ArrowUp size={18} weight="bold" />
-        </button>
+        {onStop ? (
+          <button type="button" onClick={onStop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-ink text-panel transition-opacity hover:opacity-90" aria-label="Stop (Esc)" title="Stop (Esc)">
+            <Stop size={16} weight="fill" />
+          </button>
+        ) : (
+          <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
+            <ArrowUp size={18} weight="bold" />
+          </button>
+        )}
       </div>
       {pasted && (
         <p id="composer-paste-hint" className="flex items-start gap-2 px-2 pt-1 pb-1 text-xs text-ink-3">

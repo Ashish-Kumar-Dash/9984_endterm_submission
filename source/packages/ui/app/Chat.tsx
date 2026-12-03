@@ -31,12 +31,13 @@ export interface ReminderActions {
   onCancelPay: (turn: Turn) => void;
 }
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
@@ -178,7 +179,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+              <Reply turn={t} session={session} onAct={onAct} onContinueStopped={onContinueStopped} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
             </motion.div>
           </li>
         ))}
@@ -308,10 +309,11 @@ function ClearChat({ onClear, disabled }: { onClear: () => void; disabled: boole
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
+function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
@@ -435,6 +437,23 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
         </div>
       );
     case 'EXPLAINED': {
+      if (v.stopped) {
+        return (
+          <div className="space-y-3">
+            <Note tone="neutral">Payment stopped. Nothing was signed or sent. Continue this one, or start a new payment?</Note>
+            <div className="flex flex-wrap gap-2">
+              {v.stopped.continuable && onContinueStopped && (
+                <button onClick={() => onContinueStopped(turn)} disabled={busy} className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
+                  Continue this payment
+                </button>
+              )}
+              <button onClick={() => document.getElementById('composer')?.focus()} className="inline-flex min-h-11 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90">
+                Start a new payment
+              </button>
+            </div>
+          </div>
+        );
+      }
       if (v.reminder_cancelled) {
         return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
       }
