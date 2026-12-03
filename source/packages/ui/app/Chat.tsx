@@ -544,9 +544,7 @@ function BatchConfirmDialog({
             Confirm batch transactions
           </h2>
           <p className="text-sm text-ink-2">
-            {proposal.source === 'document' && proposal.document_name
-              ? `Found ${proposal.steps.length} transactions in "${proposal.document_name}". Uncheck any transaction you do not want to execute.`
-              : `Found ${proposal.steps.length} transactions in your request. Uncheck any transaction you do not want to execute.`}
+            {`Found ${proposal.steps.length} payments in your message. Each one still gets its own confirmation; uncheck any you do not want.`}
           </p>
         </div>
 

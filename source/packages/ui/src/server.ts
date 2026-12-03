@@ -32,7 +32,6 @@ import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInt
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type ReminderRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
-import { normaliseDocument } from '@acl/docnorm';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
@@ -45,7 +44,7 @@ import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredSched
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
-import { extractDocumentBatchSteps, queueView, splitTransfers, type BatchProposal, type QueueStep, type TransferQueue } from './transfer-queue.ts';
+import { queueView, splitTransfers, type BatchProposal, type QueueStep, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -1031,7 +1030,6 @@ function view(job: Job) {
       queue: null,
       batch_proposal: {
         source: job.batchProposal.source,
-        ...(job.batchProposal.document_name ? { document_name: job.batchProposal.document_name } : {}),
         steps: job.batchProposal.steps.map((s, i) => ({
           index: i,
           text: s.text,
@@ -1372,7 +1370,7 @@ const Confirm = z.strictObject({
 });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const ConfirmBatch = z.strictObject({
-  request_id: z.string().min(1),
+  request_id: z.uuid(),
   confirm: z.boolean(),
   selected_indices: z.array(z.number().int().min(0)).optional(),
 });
@@ -2313,37 +2311,15 @@ async function handler(path: string, body: string): Promise<Reply> {
     // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
     // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // Multi-recipient payments from chat or an uploaded document: pause on a checklist confirmation dialog
-      // so the user can review and uncheck any transaction before execution begins.
+      // Several payments typed in one message, for an account that cannot batch (transfer-queue.ts), with no document:
+      // a checklist first, so the user can uncheck any before the first starts. Each payment then runs through the whole
+      // pipeline on its own; if any of the message was pasted, every step is marked pasted (never upgraded by the split).
+      // Never from a document's text: a document is data, and its lines are not the user's commands (its payee and
+      // amount go through the document stage and rules P1-P6 instead). A smart account sends the list as one batch.
       const fullText = input.segments.map((s) => s.text).join('');
       const anyPasted = input.segments.some((s) => s.pasted);
-      let batchSteps: QueueStep[] | null = null;
-      let batchSource: 'chat' | 'document' = 'chat';
-      let batchDocName: string | undefined;
-
-      if (docIds.length === 0) {
-        const rawSteps = splitTransfers(fullText);
-        if (rawSteps) batchSteps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
-      } else if (docIds.length === 1) {
-        const trimmedPrompt = fullText.trim();
-        const isBriefDocPay =
-          trimmedPrompt.length === 0 ||
-          /^(?:pay|send|transfer|process|run|execute)(?:\s+(?:this|these|it|them|all|the\s+(?:pdf|doc(?:ument)?|file|invoice|payments?)))?[.!]*$/i.test(
-            trimmedPrompt,
-          );
-        if (isBriefDocPay) {
-          const stored = vault.documents.get(docIds[0]!);
-          if (stored) {
-            const normalised = await normaliseDocument(stored.bytes, { origin: 'UPLOAD' });
-            const docSteps = extractDocumentBatchSteps(normalised);
-            if (docSteps) {
-              batchSteps = docSteps;
-              batchSource = 'document';
-              batchDocName = stored.doc.name;
-            }
-          }
-        }
-      }
+      const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
+      const batchSteps: QueueStep[] | null = rawSteps ? rawSteps.map((s) => ({ ...s, pasted: anyPasted })) : null;
 
       if (batchSteps) {
         const jobId = randomUUID();
@@ -2356,8 +2332,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           running: false,
           ...(input.timezone ? { timezone: input.timezone } : {}),
           batchProposal: {
-            source: batchSource,
-            ...(batchDocName ? { document_name: batchDocName } : {}),
+            source: 'chat',
             steps: batchSteps,
             ...(input.timezone ? { timezone: input.timezone } : {}),
           },
@@ -2423,24 +2398,6 @@ async function handler(path: string, body: string): Promise<Reply> {
               request_id: startRequest(
                 o,
                 [{ text: single.text, pasted: Boolean(single.pasted) }],
-                [],
-                [],
-                [],
-                false,
-                { ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
-              ),
-            },
-          };
-        }
-        if (batchAccount !== null) {
-          const combined = selectedSteps.map((s) => s.text).join(', ');
-          const anyPasted = selectedSteps.some((s) => Boolean(s.pasted));
-          return {
-            status: 200,
-            body: {
-              request_id: startRequest(
-                o,
-                [{ text: combined, pasted: anyPasted }],
                 [],
                 [],
                 [],
