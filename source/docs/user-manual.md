@@ -31,13 +31,16 @@ questions from these sections: each `## id: Title` heading is one section, and i
 ## send-eth: Sending ETH
 
 - Type for example: send 0.001 ETH to Alice, or send 0.001 ETH to 0x… with the full address.
-- Pressing Tab in an empty message box fills in "send 0.001 ETH to ".
-- Up and Down bring back earlier messages, as in a terminal (Up on the first line, Down on the last). A recalled message comes back as pasted text, so it is treated as untrusted; Down past the newest brings back what you were typing. Messages hidden for a secret are never recalled, and with transcripts off only this page's messages are.
-- Spotted a mistake (an extra 0 in the amount) while the app is still working? Press the square Stop button where Send was, or Esc. Nothing is signed or sent. Then press Continue this payment to run it again unchanged, or Start a new payment to type the right one.
 - The app checks the request and shows the confirmation screen (Review before signing). Check the recipient and the amount, then press Sign, or Reject.
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
 - To check first, ask: can you send 0.001 ETH to Alice? (or "can I…", "is it possible to…", "do I have enough to…", "kya tum Alice ko 0.001 ETH bhej sakte ho?") The app answers Yes or No from your balance and your settings, and sends nothing. After a Yes, press Initiate payment to get the confirmation screen.
+
+## message-box: The message box: Tab, earlier messages and Stop
+
+- Pressing Tab in an empty message box fills in "send 0.001 ETH to ".
+- Up and Down bring back earlier messages, as in a terminal (Up on the first line, Down on the last). A recalled message comes back as pasted text, so it is treated as untrusted; Down past the newest brings back what you were typing. Messages hidden for a secret are never recalled, and with transcripts off only this page's messages are.
+- Spotted a mistake (an extra 0 in the amount) while the app is still working? Press the square Stop button where Send was, or Esc. Nothing is signed or sent. Then press Continue this payment to run it again unchanged, or Start a new payment to type the right one.
 
 ## send-tokens: Sending tokens such as USDC, DAI or USDT
 
