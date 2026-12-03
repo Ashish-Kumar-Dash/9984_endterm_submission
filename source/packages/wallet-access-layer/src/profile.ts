@@ -42,6 +42,9 @@ export class ModelHashMismatchError extends Error {
 
 const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 
+/** Digests already computed in this process, by path, size and modification time. */
+const hashMemo = new Map<string, string>();
+
 /**
  * Streams a model file in fixed 4 MiB chunks to compute its SHA-256 hex digest without loading the file into RAM.
  */
@@ -57,6 +60,9 @@ export function hashModelFileSync(filePath: string): string {
   if (!stat.isFile()) {
     throw new Error(`Model path is not a regular file: ${resolved}`);
   }
+  const memoKey = `${resolved}|${stat.size}|${stat.mtimeMs}`;
+  const known = hashMemo.get(memoKey);
+  if (known) return known;
 
   const hash = createHash('sha256');
   const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
@@ -70,7 +76,9 @@ export function hashModelFileSync(filePath: string): string {
   } finally {
     fs.closeSync(fd);
   }
-  return hash.digest('hex');
+  const digest = hash.digest('hex');
+  hashMemo.set(memoKey, digest);
+  return digest;
 }
 
 /**
@@ -312,22 +320,30 @@ export function loadModelProfile(
 export function resolveModelProfileWithHash(
   profileOrId: string | ModelProfile,
   opts?: { ggufPath?: string; expectedHash?: string; searchBaseDir?: string },
-): { profile: ModelProfile; verified: boolean } {
+): { profile: ModelProfile; verified: boolean; referenceMismatch?: { reference: string; actual: string }; fileMissing?: boolean } {
   const base = loadModelProfile(profileOrId, opts?.searchBaseDir);
   const expectedNorm = opts?.expectedHash?.trim() ? normalizeSha256(opts.expectedHash) : undefined;
+  // A built-in profile's digest is the reference build's (see BUILTIN_PROFILES), not something the user pinned.
+  const builtin = BUILTIN_PROFILES[base.id];
+  const reference = builtin?.model_hash !== undefined && base.model_hash === builtin.model_hash ? base.model_hash : undefined;
+  const userPin = reference ? undefined : base.model_hash;
 
-  if (expectedNorm && base.model_hash && expectedNorm !== base.model_hash) {
-    throw new ModelHashMismatchError(opts?.ggufPath ?? base.gguf_path, expectedNorm, base.model_hash);
+  if (expectedNorm && userPin && expectedNorm !== userPin) {
+    throw new ModelHashMismatchError(opts?.ggufPath ?? base.gguf_path, expectedNorm, userPin);
   }
 
-  const pinnedHash = expectedNorm ?? base.model_hash;
+  const pinnedHash = expectedNorm ?? userPin;
   const ggufPath = opts?.ggufPath?.trim();
 
   if (ggufPath) {
+    // No pin and no file: llama-server reports the missing file itself, and a server talking to a model elsewhere
+    // (another container) needs none. With a pin, the file must be there to check it.
+    if (!pinnedHash && !fs.existsSync(path.resolve(ggufPath))) return { profile: base, verified: false, fileMissing: true };
     const res = verifyModelFileSync(ggufPath, pinnedHash);
     return {
       profile: { ...base, gguf_path: res.path, model_hash: res.sha256 },
       verified: res.verified,
+      ...(reference && !pinnedHash && res.sha256 !== reference ? { referenceMismatch: { reference, actual: res.sha256 } } : {}),
     };
   }
 
