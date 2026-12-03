@@ -201,17 +201,23 @@ it re-implements part of the Unicode bidi algorithm, and a shape it gets wrong w
 
 | Threshold | Look-alike shapes still paid (of 14) | False blocks per 1,000 new recipients (100 / 1,000 known addresses) | Cheapest attack that passes |
 |---|---:|---|---|
+| ≥ 4 | not measured | 7.2 / 70 | 16³ tries |
 | ≥ 5 | 2 | 0.54 / 5.4 | 16⁴ tries |
 | **≥ 6** (shipped) | 6 | 0.039 / 0.39 | 16⁵ ≈ 1 million tries |
 | ≥ 8 | 11 | 0.0002 / 0.002 | 16⁷ tries |
 | ≥ 3 at each end (old rule) | 10 | 0.006 / 0.06 | 6 characters on one end |
 
 **Trade-off:** a lower *t* catches cheaper look-alikes but blocks more honest new recipients, and a false hit is a
-block, not a question. **Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block,
-because chance matches are common at that length (about 8 per 1,000 new recipients with 100 known addresses). Instead
-the confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
-"I checked it" confirmation is required, and it is never signed automatically. **Remains:** a user who reads that
-warning and still ticks the box pays. *t* = 5 as a block is the next step if real address books show false blocks are rare.
+block, not a question. The false-block rates are the chance that a random new address shares ≥ *t* characters with one
+of *N* known ones: 1 − (1 − p)^N with p = 16^−t · (1 + 15t/16) per known address. A 200,000-address simulation with the
+shipped `findLookalike` / `findNearLookalike` agrees: ≥ 4 7.1 / 69, ≥ 5 0.50 / 5.2, ≥ 6 0.05 / 0.35 per 1,000.
+**Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block, because chance matches
+are common at that length (7.2 per 1,000 new recipients with 100 known addresses, 70 with 1,000). Instead the
+confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
+"I checked" box is required, at the server too since bug 104, and it is never signed automatically. Until bug 103 this tier did not work: its verdict was one the I4 schema refuses, so every such request
+ended in an error instead of the warning. Pinned through the real pipeline in `ui/test/default-path-claims.test.ts`.
+**Remains:** a user who reads that warning and still ticks the box pays. *t* = 5 as a block is the next step if real
+address books show false blocks are rare.
 
 ### 4.4 A document payee with no pay-to wording (bug 46)
 
@@ -363,15 +369,28 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
    free purpose, so "… for now, not really" relies on NEGATION); approvals and session grants still use the older
    exceptions list; and other languages are not read at all (they prepare, NO_COMMAND). The structural fix, the model
    labelling each value's role and code checking it, was not built.
-2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6). The benign and
-   attack inputs are identical, so a rule can only trade blocking against friction.
-3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). Since bug 93 the screen names what they resemble
-   and needs the explicit confirmation, so they are paid only if the user ticks the box after that warning.
+2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6): R5 asks,
+   and once the address is typed back gives the explicit confirmation (`policy.ts:107-113`). The box is enforced at
+   the server too since bug 104 (`ui/src/confirm-gate.ts:42-45`). The approval itself is bounded: R5 blocks an
+   allowance above the amount asked for or above `approve_max` (`policy.ts:99-100`). It does not expire, and the
+   screen does not say so; a note would need a new policy warning (H1's interfaces). The benign and attack inputs are
+   identical, so a rule can only trade blocking against friction.
+3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). The screen names what they resemble and needs
+   the explicit confirmation (R15 near tier, `policy.ts`; bug 103), so they are paid only if the
+   user ticks the box after that warning. Until bug 103 every one of them ended in an error instead. **Trade-off, not
+   built:** asking the user to retype the address, as R5 does, would add 42 typed characters for about 7 in 1,000
+   honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field (H1). Blocking
+   at ≥ 4 would refuse the same share outright.
 4. **The default path has the fewest checks.** For a plain MetaMask account on public RPCs there is no pre-sign
    simulation (it would leak the transaction before you approve it) and no on-chain assertion (that needs a smart
-   account). What runs: K1 (decoded twice) and K5 (the digest) before signing, and K6 (the mined transaction compared
-   with what you approved) afterwards. **Trade-off:** privacy before approval over simulation. Pre-sign simulation runs
-   on a local chain or your own node.
+   account). Under `preSignSimulation: AUTO` the simulator runs only when `upstreamIsUsersOwn` is true, a local chain
+   or `SEPOLIA_RPC_URL` (`ui/src/server.ts:602-610`, `egress/src/rpcBackendManager.ts:79-81`); public RPCs and Helios's
+   upstream are third parties. Assertions need `atomic_supported`, which is set only for an account MetaMask reports as
+   an upgraded smart account with the `OutcomeAssertions` contract deployed (`server.ts:561`, `server.ts:719-731`,
+   `orchestrator/src/real.ts:345`). What runs: K1 (decoded twice) and K5 (the digest) before signing, and K6 (the
+   mined transaction compared with what you approved) afterwards; the screen says "Simulation not run". Pinned in
+   `ui/test/default-path-claims.test.ts`. **Trade-off:** privacy before approval over simulation. Pre-sign simulation
+   runs on a local chain or your own node.
 5. **MetaMask on its own RPC bypasses the gateway's broadcast gate.** MetaMask refuses to switch its built-in Sepolia to
    the gateway from the page, so the user has to edit it by hand. "Only through this computer's gateway" in Settings
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
