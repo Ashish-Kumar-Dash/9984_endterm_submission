@@ -1,6 +1,6 @@
 # `@acl/mcp-gateway`
 
-Zero-authority MCP stdio server for external AI agents (Claude Code, Codex, Cursor). Agents can only **propose** transfers (`AGENT_PROPOSED`); they never hold keys, approve, or sign.
+Zero-authority MCP stdio server for external AI agents (Claude Code, Codex, Cursor). Agents may only **propose** transfers (`AGENT_PROPOSED`); they never hold keys, approve, or sign.
 
 For full end-to-end setup with `@acl/ui`, Anvil/Sepolia, Claude Code, Cursor, and Codex, see [`docs/mcp-gateway.md`](../../docs/mcp-gateway.md).
 
@@ -9,7 +9,7 @@ For full end-to-end setup with `@acl/ui`, Anvil/Sepolia, Claude Code, Cursor, an
 - `list_capabilities` — public chains, tokens, and actions (no private limits or contacts).
 - `prepare_transfer` — validates inputs, runs secret/look-alike/policy checks, and queues the proposal for human confirmation.
 - `get_request_status` — polls proposal status (`AWAITING_CONFIRM`, `SENT_TO_WALLET`, `REJECTED`, `DENIED`, `EXPIRED`).
-- `explain_tx` — stub (`NOT_IMPLEMENTED`, zero authority).
+- `explain_tx` — explains a mined transaction by hash (action, recipient, amount, risk flags), decoded by code through the sink; zero authority. Without a sink it returns `WALLET_NOT_CONNECTED`.
 
 ## Configuration
 

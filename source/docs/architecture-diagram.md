@@ -1,4 +1,4 @@
-# Architecture & Trust Boundaries Diagram
+# Architecture and trust-boundary diagram
 
 ```mermaid
 flowchart TD
@@ -60,9 +60,9 @@ flowchart TD
     EGR --> AUDIT
 ```
 
-## Trust Boundary Summary
+## Trust-boundary summary
 - **Model (`[3]`, `[4]`, `[4b]`, `PREFERENCES_COMPILER`):** Zero authority; outputs are schema-validated (`IntentIR`, candidate IDs, prose filtered by `G10`) and never choose addresses, amounts, or policy verdicts. The planner `[3]` gets handles from the handle table `[2]`, never values. The reader `[4]` is called only for a document the candidate rules could not decide; it sees short windows of the document's text and can only pick among the candidates code found.
 - **External agent (MCP):** The MCP gateway is a stdio server the agent starts. It sends a proposal over a loopback bridge (per-launch token, rate limit) to the app, which labels it `AGENT_PROPOSED` and runs it through policy, build and verify. The bridge has no confirm route.
 - **Deterministic Code (`[1a]`–`[10]`):** Enforces visibility (`P1`), provenance (`R3`/`R14`), limits (`R4`/`R5`), dual calldata decoding (`K1`), and `approvalDigest` TOCTOU binding (`K5` in `RequestFlow` + `[S]`).
-- **Wallet (`[11]`) and session signer (`[S]`):** MetaMask holds the account key and signs in the browser; it is given the payload, not the digest. `AnvilTestSigner` signs test txs. `[S]` is a separate child process (`packages/signer/src/processManager.ts`) that holds the session key only and signs session redemptions; it takes the policy snapshot from the parent, and what bounds a redemption is the delegation's on-chain caveats.
-- **External Services (`[13]`):** All of this app's RPC traffic routes through the checking Egress Gateway and `CentralEgress` host allowlist, to one of the backend tiers (Helios, cross-checked public providers, your own node, or local Anvil). MetaMask's traffic, its broadcast included, goes through the gateway only when MetaMask's network points at it (on its built-in Sepolia, MetaMask uses its own provider; the `walletRoute: GATEWAY_ONLY` setting refuses to sign otherwise); `K6` verifies the mined transaction on-chain against the approved payload.
+- **Wallet (`[11]`) and session signer (`[S]`):** MetaMask holds the account key and signs in the browser; it is given the payload, not the digest. `AnvilTestSigner` signs test transactions. `[S]` is a separate child process (`packages/signer/src/processManager.ts`) that holds the session key only and signs session redemptions; it takes the policy snapshot from the parent, and what bounds a redemption is the delegation's on-chain caveats.
+- **External Services (`[13]`):** All of this app's RPC traffic routes through the checking Egress Gateway and `CentralEgress` host allowlist, to one of the backend tiers (Helios, cross-checked public providers, the user's own node, or local Anvil). MetaMask's traffic, its broadcast included, goes through the gateway only when MetaMask's network points at it (on its built-in Sepolia, MetaMask uses its own provider; the `walletRoute: GATEWAY_ONLY` setting refuses to sign otherwise); `K6` verifies the mined transaction on-chain against the approved payload.

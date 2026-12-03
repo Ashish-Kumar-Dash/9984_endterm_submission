@@ -68,8 +68,8 @@ question, as for any other model failure.
 - **`model_hash` in profiles and record/replay logs:** `BUILTIN_PROFILES['qwen3-4b-2507']` (`packages/wallet-access-layer/src/profile.ts`) pins `85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9` (the GGUF model layer from Ollama `qwen3:4b-instruct-2507-q4_K_M`, manifest `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`), while `'qwen3-1.7b'` is unpinned until bound at startup. At startup (`pnpm llama` and `packages/ui/src/server.ts`), `resolveModelProfileWithHash` / `verifyModelFileSync` streams the `.gguf` file (`ACL_LLAMA_MODEL`) to compute its real SHA-256 digest, binds it onto the active `ModelProfile`, records it in record/replay logs (`<recordDir>/<profileId>/<fingerprint>.json` and `replay.jsonl`), and refuses to start if it does not match `ACL_LLAMA_MODEL_SHA256` or a profile `model_hash` pin (I-F4).
 - **What the provider still sees.** It sees the user's own words, apart from contact labels and the values above: the
   reason for a payment, names that are not in the address book, and writing style. That is why the preview exists.
-- **What the provider reveals about you.** A remote provider learns your IP and timing. Use Tor or a zkAPI relay for
-  that (§9.6).
+- **What the provider learns about the user.** A remote provider learns the user's IP address and request timing. Tor
+  or a zkAPI relay addresses that (§9.6).
 - **Strict JSON-schema mode.** Remote providers that enforce strict JSON-schema mode may reject schemas with optional
   fields. The request then fails and the planner asks a clarification question; nothing unsafe is sent or accepted.
 - **Recordings.** A recording made against a non-default provider has its own fingerprint (provider and model are part

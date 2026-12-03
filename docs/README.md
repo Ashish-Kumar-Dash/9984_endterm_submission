@@ -1,14 +1,15 @@
 # Heimdall: a user-controlled AI access layer for Ethereum wallets
 
-You tell your wallet what you want in plain words, for example "send 0.05 ETH to Alice" or "pay this invoice". A
-**local** AI model turns the words into a typed plan, but it never sees an address, an amount or a key. It only points
-at handles (`$addr_1`, `$amt_1`). After that, code does everything:
+The user states a request in plain words, for example "send 0.05 ETH to Alice" or "pay this invoice". A **local** AI
+model turns the words into a typed plan, but it never sees an address, an amount or a key; it only refers to handles
+(`$addr_1`, `$amt_1`). From that point, code performs every step:
 
 1. Code resolves the handles back into real values.
-2. A policy engine decides whether the request may go ahead, asks you, or blocks it.
+2. A policy engine decides whether the request may proceed, must be confirmed by the user, or is blocked.
 3. Code builds the transaction, and an independent verifier decodes it again.
-4. You approve **one exact digest** on the confirmation screen.
-5. **Your own wallet** (MetaMask) signs. After mining, the app checks that what landed on chain matches what you approved.
+4. The user approves **one exact digest** on the confirmation screen.
+5. **The user's own wallet** (MetaMask) signs. After mining, the app checks that the mined transaction matches what the
+   user approved.
 
 **The model has no authority at any step.** The team holds no key and runs no server or service in the request path.
 
@@ -16,7 +17,7 @@ at handles (`$addr_1`, `$amt_1`). After that, code does everything:
 
 | Path                                                                | What                                                                                                                      |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| [`docs/components.md`](components.md)                               | Every component: existing ones vs what we built, and what each can **see** and **sign**                                   |
+| [`docs/components.md`](components.md)                               | Every component, existing or built by the team, and what each can **see** and **sign**                                    |
 | [`docs/failure_analysis.md`](failure_analysis.md)                   | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses               |
 | [`diagram/9984_architecture.svg`](../diagram/9984_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
 | [`tests/`](../tests/README.md)                                      | Test runners and results (failures included), mapped to the five required categories                                      |
@@ -25,7 +26,7 @@ at handles (`$addr_1`, `$amt_1`). After that, code does everything:
 | [`source/README.md`](../source/README.md)                           | The full manual: every environment variable, troubleshooting, the directory map, known limits                             |
 | [`source/docs/README.md`](../source/docs/README.md)                 | Index of the deeper docs: architecture, privacy, security, session permissions, MCP, testing                              |
 
-**All commands below run inside `source/`:**
+**Run all commands below inside `source/`:**
 
 ```bash
 cd source
@@ -38,23 +39,23 @@ cd source
 | Need                                            | Why                                                                                                                                                          | Check                    |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
 | **Node 24.15 or newer, below 27**               | Runs the TypeScript sources directly                                                                                                                         | `node --version`         |
-| **pnpm 10.18.0** (pinned)                       | Installs and runs everything. On Node 24: `corepack enable`. On Node 25+: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version`         |
+| **pnpm 10.18.0** (pinned)                       | Installs and runs everything. On Node 24: `corepack enable`. On Node 25+: `npm install -g corepack`, then `corepack enable`; or `npm install -g pnpm@10.18.0` | `pnpm --version`         |
 | **llama.cpp** (`llama-server`)                  | Runs the local model. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`                                                                   | `llama-server --version` |
 | **A GGUF model file**                           | Tested with **Qwen3-4B-Instruct-2507, Q4_K_M** (2.33 GB). Runs on a CPU-only laptop. Search Hugging Face for "Qwen3-4B-Instruct-2507-GGUF"                   | the file exists          |
 | **MetaMask** with Sepolia test ETH              | Sepolia only. MetaMask signs; the app never holds a key. **Use a test account only**                                                                         | —                        |
 | **Foundry** (`anvil`, `cast`), optional         | `anvil` for the local chain; `cast` is the verifier's second decoder. Without it, an in-process ethers decoder is used instead                               | `anvil --version`        |
 | **Windows only:** Windows PowerShell (built in) | Protects the vault, audit and session keys with DPAPI                                                                                                        | —                        |
 
-To see what this machine has and what is missing:
+To list what this machine has and what is missing, run:
 
 ```bash
 pnpm install
 pnpm run doctor
 ```
 
-(Write `pnpm run doctor`, not `pnpm doctor`. The short form runs pnpm's own built-in command.)
+(Use `pnpm run doctor`, not `pnpm doctor`: the short form runs pnpm's own built-in command.)
 
-**Pick the smallest setup for what you want to check:**
+**Choose the smallest setup for what is to be checked:**
 
 | Goal                                                | Needs                             | Commands                                                                                                                   |
 | --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -83,15 +84,15 @@ Heimdall is an interactive terminal launcher that checks your machine, walks you
 cp .env.example .env
 ```
 
-Then edit `.env` (it is gitignored). Two values are yours to fill in:
+Then edit `.env` (it is gitignored) and set two values:
 
 | Variable          | Set it to                                                                                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`)                                                                        |
-| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`. `llama-server` is started with it, so no other local program can use the model |
+| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`. `llama-server` is started with it, so that no other local program can use the model |
 
 Ollama also works (`ACL_LLM_PROVIDER=ollama`, `ACL_LLM_URL=http://127.0.0.1:11434`,
-`ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`): run `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama`.
+`ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`): run `ollama pull qwen3:4b-instruct-2507-q4_K_M` and omit `pnpm llama`.
 To keep the model off the C: drive, set `OLLAMA_MODELS` (e.g. `D:/ollama/models`) before pulling. The on-chain campaign
 ([`source/test/onchain-campaign/`](../source/test/onchain-campaign/README.md)) still expects Ollama. The app refuses any
 model server that is not on `127.0.0.1`. Details for every provider:
@@ -109,14 +110,14 @@ pnpm app:server   # 2. the API server; prints the UI link with a one-time launch
 pnpm app:ui       # 3. the web UI
 ```
 
-Open the printed `http://127.0.0.1:5173/#token=…` link in a browser that has MetaMask, and press **Connect MetaMask**.
+Open the printed `http://127.0.0.1:5173/#token=…` link in a browser that has MetaMask, and select **Connect MetaMask**.
 
 **Recommended once, for the demo:** in MetaMask, edit the Sepolia network and set its RPC URL to
-`http://127.0.0.1:8545` (the app's local checking gateway). Then the wallet's own traffic is checked and recorded too.
-While you are there, turn off MetaMetrics, Smart Transactions and Token Auto-Detection.
+`http://127.0.0.1:8545` (the app's local checking gateway), so that the wallet's own traffic is also checked and
+recorded. In the same settings, turn off MetaMetrics, Smart Transactions and Token Auto-Detection.
 
-**Your own node (optional).** Set `SEPOLIA_RPC_URL` in `.env` to your own Sepolia node. It then becomes the **only**
-upstream: no public provider is contacted at all. Without it, two public providers cross-check every state read.
+**Own node (optional).** Set `SEPOLIA_RPC_URL` in `.env` to a Sepolia node operated by the user. It then becomes the
+**only** upstream, and no public provider is contacted. Without it, two public providers cross-check every state read.
 
 ---
 
@@ -131,7 +132,7 @@ pnpm app:ui         # terminal 3
 
 The contacts start with Alice and Bob.
 
-**Things to try:** "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve
+**Example requests:** "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve
 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" · "Send 0.3 ETH to Alice" (over the 0.1 ETH default, so it
 asks) · "explain sending 0.05 ETH to Alice" (prepared, not sent: signing it needs Sign this request and then a separate "Yes, send it") · attach an invoice PDF and write "pay this invoice in
 ETH" · paste a seed phrase (blocked before the model sees it).
@@ -145,8 +146,8 @@ $env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its fil
 docker compose -f docker/compose.yml up --build
 ```
 
-Then open the `#token=` link from `docker logs mp2-acl`. It runs the API server, the UI, Anvil, `llama-server`, Helios
-and Tor in one container (CPU only), and starts on Anvil (set `ACL_NETWORK=sepolia` for Sepolia). Only ports 5173 and
+Then open the `#token=` link from `docker logs mp2-acl`. The container runs the API server, the UI, Anvil,
+`llama-server`, Helios and Tor (CPU only), and starts on Anvil (set `ACL_NETWORK=sepolia` for Sepolia). Only ports 5173 and
 8545 are published, and only on the host's `127.0.0.1`. With no model it starts in `--stub` mode.
 
 ---
@@ -161,14 +162,14 @@ pnpm ablation       # the layer-by-layer attack table
 pnpm repro          # the failures in one command: attack table with cost, exhaustive sweeps, bugs 45, 58, 111
 ```
 
-On a 16 GB laptop, use `pnpm exec vitest run --maxWorkers=3` if workers crash with exit code `0xC0000142`. Tests that
+On a 16 GB laptop, use `pnpm exec vitest run --maxWorkers=3` if workers exit with code `0xC0000142`. Tests that
 need `anvil` are skipped without Foundry.
 
-For the test runners, the results file (failures included) and the map from each required category (legitimate,
-ambiguity, information extraction, action tampering, malicious external content) to its tests, see
-[`tests/README.md`](../tests/README.md). For how the tests are organised and which need what, see
-[`source/docs/testing.md`](../source/docs/testing.md). For what a reviewer can re-run and what each run should print,
-see [`source/docs/reproducing.md`](../source/docs/reproducing.md).
+The test runners, the results file (failures included) and the map from each required category (legitimate,
+ambiguity, information extraction, action tampering, malicious external content) to its tests are in
+[`tests/README.md`](../tests/README.md). How the tests are organised, and what each one needs, is in
+[`source/docs/testing.md`](../source/docs/testing.md). What a reviewer can re-run, and what each run should print, is in
+[`source/docs/reproducing.md`](../source/docs/reproducing.md).
 
 ---
 
@@ -197,8 +198,8 @@ graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, r
 | The full on-chain campaign (2,468 document tests)                           | 11.5 h on an RTX 3050 laptop GPU                                             |
 
 **No network service is required for the core flow.** On Anvil, nothing leaves the machine. On Sepolia, the only
-outside parties are the RPC providers (or your own node) and the public chain. What each one sees is listed in
-[`components.md`](components.md#1-existing-components-we-use) and in
+outside parties are the RPC providers (or the user's own node) and the public chain. What each one sees is listed in
+[`components.md`](components.md#1-existing-components-used) and in
 [`source/docs/PRIVACY.md`](../source/docs/PRIVACY.md#who-sees-what-by-party).
 
 ---
@@ -211,9 +212,9 @@ vectors or made up to probe the secret detectors.
 
 ## 9. Common problems
 
-| You see                                             | Fix                                                                                   |
+| Symptom                                             | Fix                                                                                   |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Not sure what is missing                            | `pnpm run doctor`                                                                     |
+| Unclear which dependency is missing                 | `pnpm run doctor`                                                                     |
 | `pnpm` not recognised                               | `corepack enable` (Node 24), or `npm install -g pnpm@10.18.0`                         |
 | "LLM planner encountered an error" on every request | Start `pnpm llama` in its own terminal. Restart both after changing `ACL_LLM_API_KEY` |
 | `Port 8545 in use`                                  | Stop the other process, or set `ACL_EGRESS_PORT` (1024–65535)                         |

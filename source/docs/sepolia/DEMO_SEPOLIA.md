@@ -7,8 +7,8 @@ This document is the official, end-to-end presentation and rehearsal guide for t
 
 > [!NOTE]
 > **Status (2026-11-24).** This script was written against the v2.1 design, which is archived, and has not been run end
-> to end as written. The commands that run the app on Sepolia today are in the README (§4) and
-> [`docs/demo-script.md`](../demo-script.md). In this file the boxed screens are mock-ups of the intended presentation,
+> to end as written. The commands that run the app on Sepolia today are in the
+> [README](../../README.md#run-on-sepolia-the-default) ("Run on Sepolia") and [`docs/demo-script.md`](../demo-script.md). In this file the boxed screens are mock-ups of the intended presentation,
 > not captures, and lines marked **As built** say where the running code differs. Three differences apply throughout:
 > - **Plain MetaMask account on public providers (the default path):** one `eth_sendTransaction`, no atomic batch and no
 >   on-chain `OutcomeAssertions`; pre-sign simulation is skipped (`preSignSimulation: AUTO`), so the screen says
@@ -26,7 +26,7 @@ This document is the official, end-to-end presentation and rehearsal guide for t
 
 Before commencing the demonstration, verify each prerequisite item:
 
-- [ ] **Node.js & Tooling**: Node.js `>=24.15` and `pnpm@10.18.0` active. Foundry (`forge`, `cast`) installed and available.
+- [ ] **Node.js & Tooling**: Node.js `>=24.15 <27` and `pnpm@10.18.0` active. Foundry (`forge`, `cast`) installed and available.
 - [ ] **Throwaway Accounts Configured**:
   - `sepolia-deployer`: Encrypted Foundry keystore created (`cast wallet list`).
   - `Demo User`: Imported into an isolated browser profile in MetaMask.
@@ -50,7 +50,7 @@ Before commencing the demonstration, verify each prerequisite item:
 - [ ] **Local Infrastructure Running**:
   - Only where the Helios binary is installed (there is no Windows build): run live consensus verification with `pnpm test:helios-live`; Helios then syncs finalized Beacon slots on internal port `8546` (consensus from Nimbus, `unstable.sepolia.beacon-api.nimbus.team`, checkpoint root from Lodestar over https). Without Helios the app starts on public providers (Tier 2).
   - Hardened checking RPC listener running on port `8545` (Host and Origin checks, launch token, method allowlist). Decoy padding ($k=8$) is active on Tier 2, not on Helios.
-  - Role split on Tier 2 (the built-in default): reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts and receipt lookups to Tatum/1RPC.
+  - Role split on Tier 2 (the built-in default, `DEFAULT_ROLE_SPLIT` in `packages/egress/src/types.ts`): reads to Publicnode, Tenderly, Blockreq and Blockvectra; verification to EthPandaOps; broadcasts and receipt lookups to five keyless providers (Tatum, Nodies, ZAN, 0xRPC, 1RPC), used two at a time.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
   - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its code is this source's build byte for byte (`node packages/assertions/scripts/check-deployment.ts`). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
@@ -221,7 +221,7 @@ sequenceDiagram
 4. **Autonomous Redemption & Revocation**:
    - Subsequent prompt: a plain typed command inside the permission, e.g. `"Pay CoffeeShop 8 USDC"` -> `ALLOW_AUTO` (R9), signed by the session key without a wallet prompt. This needs an automatic preset chosen in Settings and CoffeeShop as a typed address or saved contact.
    - Over-limit prompt: `"Pay 15 USDC to CoffeeShop"` -> outside the permission, so the app does not sign it automatically; it goes to a normal wallet confirmation (or R4, if it is over your limits). The on-chain enforcer would revert it only if the session key tried it anyway.
-   - Revocation: 1-click button sends `DelegationManager.disableDelegation(delegation)` from the user's own account (`packages/builder/src/permission.ts`).
+   - Revocation: the Revoke button in Settings sends `DelegationManager.disableDelegation(delegation)` from the user's own account (`packages/builder/src/permission.ts`).
 
 ---
 
