@@ -19,7 +19,7 @@ K6 is not run here: the orchestrator runs it after `sign()` returns (`packages/o
 
 | Adapter | Where it runs | Key | Signs with |
 |---|---|---|---|
-| `MetaMaskAdapter` | The UI page (`packages/ui/app/wallet.ts`), through EIP-1193 | In MetaMask; never enters our code | `eth_sendTransaction`, `wallet_sendCalls`, `eth_signTypedData_v4`, `wallet_requestExecutionPermissions` (ERC-7715 grant) |
+| `MetaMaskAdapter` | The UI page (`packages/ui/app/wallet.ts`), through EIP-1193 | In MetaMask; never enters Heimdall code | `eth_sendTransaction`, `wallet_sendCalls`, `eth_signTypedData_v4`, `wallet_requestExecutionPermissions` (ERC-7715 grant) |
 | `SessionKeyAdapter` | Orchestrator, as a client | In BC2's signer process | `signRedemption({ payload, approval_digest, policy_snapshot, render_model, tx })`, then broadcasts |
 | `AnvilTestSigner` | Tests and harness only | Anvil's public test accounts | Locally, chain 31337 only |
 
