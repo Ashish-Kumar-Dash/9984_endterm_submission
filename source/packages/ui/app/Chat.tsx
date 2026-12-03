@@ -32,14 +32,17 @@ export interface ReminderActions {
   onCancelPay: (turn: Turn) => void;
 }
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  /** "Initiate payment" on a yes to "can you send…?". */
+  onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   onSuggest: (text: string) => void;
@@ -207,7 +210,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+              <Reply turn={t} session={session} onAct={onAct} onContinueStopped={onContinueStopped} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onInitiate={onInitiate} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
             </motion.div>
           </li>
         ))}
@@ -441,12 +444,14 @@ function DocContactMatchDialog({
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
+function Reply({ turn, session, onAct, onContinueStopped, onAnswerHash, onAnswerFx, onInitiate, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
+  onContinueStopped?: (turn: Turn) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onInitiate?: (turn: Turn) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   busy: boolean;
@@ -484,6 +489,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+      if (v.readiness) return <ReadinessAnswer readiness={v.readiness} disabled={busy} onInitiate={onInitiate ? () => onInitiate(turn) : undefined} />;
       if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
       if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
       if (v.reminder_cancelled) return <Note tone="neutral">Reminder cancelled.</Note>;
@@ -554,6 +560,8 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
+      // "Can you send…?" that the checks refuse: the answer is "No", with the reason.
+      if (v.readiness) return <ReadinessAnswer readiness={v.readiness} disabled={busy} more={more} />;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
       const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={more}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
@@ -576,6 +584,25 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
           </button>
         </div>
       );
+    case 'STOPPED':
+      if (v.stopped) {
+        return (
+          <div className="space-y-3">
+            <Note tone="neutral">Payment stopped. Nothing was signed or sent. Continue this one, or start a new payment?</Note>
+            <div className="flex flex-wrap gap-2">
+              {v.stopped.continuable && onContinueStopped && (
+                <button onClick={() => onContinueStopped(turn)} disabled={busy} className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
+                  Continue this payment
+                </button>
+              )}
+              <button onClick={() => document.getElementById('composer')?.focus()} className="inline-flex min-h-11 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90">
+                Start a new payment
+              </button>
+            </div>
+          </div>
+        );
+      }
+      return <Note tone="neutral">Stopped. Nothing was signed or sent.</Note>;
     case 'EXPLAINED': {
       if (v.reminder_cancelled) {
         return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
@@ -672,7 +699,25 @@ function FxQuestion({ question, disabled, onAnswer }: { question: string; disabl
   );
 }
 
-const REMINDER_TOKENS = ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
+/** The yes-or-no answer to "can you send…?" (BUGS #110). Only a yes offers "Initiate payment", and only once. */
+function ReadinessAnswer({ readiness, disabled, onInitiate, more }: { readiness: NonNullable<View['readiness']>; disabled: boolean; onInitiate?: () => void; more?: ReactNode }) {
+  if (!readiness.ready) return <Note tone="warn" more={more}>{readiness.answer}</Note>;
+  return (
+    <Note tone="neutral" more={
+      readiness.initiated
+        ? <p className="mt-2 text-sm text-ink-2">Started below. Nothing is signed until you confirm it there.</p>
+        : onInitiate && (
+          <div className="mt-3">
+            <button type="button" disabled={disabled} onClick={onInitiate} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Initiate payment</button>
+          </div>
+        )
+    }>
+      {readiness.answer}
+    </Note>
+  );
+}
+
+const REMINDER_TOKENS =['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
 
 function ReminderProposalCard({
   proposal,
@@ -1223,7 +1268,7 @@ export function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedW
       {taint && (
         <label className="flex min-h-11 items-start gap-3 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
-          <span>Part of this came from pasted text or a document. I checked the recipient myself.</span>
+          <span>{rm.fields.some((f) => f.untrusted) ? 'Part of this came from pasted text or a document. I checked the recipient myself.' : 'I checked every character of the address myself.'}</span>
         </label>
       )}
 

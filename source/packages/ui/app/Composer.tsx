@@ -1,4 +1,4 @@
-import { ArrowUp } from '@phosphor-icons/react';
+import { ArrowUp, Stop } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
@@ -34,9 +34,14 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, uploading = false, onSend, attachButton, attachments, hasAttachments = false, onPasteFiles, insert }: {
+export function Composer({ disabled, uploading = false, onSend, onStop, attachButton, attachments, hasAttachments = false, onPasteFiles, insert, recall = [] }: {
   disabled: boolean;
+  /** Set while attachments upload: Send waits for them. */
   uploading?: boolean;
+  /** Earlier messages, oldest first, that Up and Down bring back as in a terminal (saved-turns.ts `recallable`). */
+  recall?: readonly string[];
+  /** Set while a request can still be stopped: the Send button becomes a square Stop button. */
+  onStop?: (() => void) | undefined;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
@@ -58,6 +63,8 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
   const lastSel = useRef({ start: 0, end: 0 });
   /** Selection to restore after an undo or redo has rendered. */
   const restoreSel = useRef<{ start: number; end: number } | null>(null);
+  /** Up/Down browsing: which `recall` entry is shown, and the draft to give back when Down goes past the newest. */
+  const browse = useRef<{ i: number; saved: Draft } | null>(null);
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
@@ -125,6 +132,7 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
     const inputType = (e.nativeEvent as InputEvent).inputType ?? before.current?.inputType;
     const sel = before.current ?? lastSel.current;
     before.current = null;
+    browse.current = null;
     // A browser undo that got past beforeinput restores text with unknown provenance: sourceOf counts it as pasted.
     const source = sourceOf(inputType);
     const cap = Math.min(sel.start, el.selectionStart);
@@ -141,7 +149,27 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
     if (await onSend(segments)) {
       setDraft(EMPTY);
       history.current = NO_HISTORY;
+      browse.current = null;
     }
+  };
+
+  /**
+   * Up (-1) or Down (+1) through `recall`, as in a terminal. A recalled message comes back as pasted text, all of it:
+   * it was not typed now, so [1a] treats it as untrusted like any paste. Past the newest, Down gives back the draft
+   * that was there before browsing, provenance and all. Undo steps back through it too.
+   */
+  const step = (dir: -1 | 1): boolean => {
+    const b = browse.current;
+    const i = Math.min(b?.i ?? recall.length, recall.length) + dir;
+    if (i < 0 || i > recall.length) return false;
+    const saved = b?.saved ?? current.current;
+    const next: Draft = i === recall.length ? saved : { text: recall[i]!, mask: 'p'.repeat(recall[i]!.length) };
+    browse.current = i === recall.length ? null : { i, saved };
+    history.current = record(history.current, snapshot(), { source: 'pasted', insertedText: next.text, deleted: true });
+    restoreSel.current = { start: next.text.length, end: next.text.length };
+    current.current = next;
+    setDraft(next);
+    return true;
   };
 
   // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
@@ -153,14 +181,20 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
     const at = prev.text.length;
     history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'typed', ...describeEdit(prev.text, text, at) });
     const next = applyEdit(prev, text, 'typed', at);
+    browse.current = null;
     current.current = next;
     restoreSel.current = { start: text.length, end: text.length };
     setDraft(next);
     area.current?.focus();
   }, [insert]);
 
+  /**
+   * Files pasted into the box are attached. A clipboard with text in it is a text paste: Word and Excel copies also
+   * carry a picture of the selection, which the browser lists as a file, and that picture must not replace the text.
+   */
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const dt = e.clipboardData;
+    if (!onPasteFiles || dt?.getData('text/plain')) return;
     const files = dt?.files?.length
       ? Array.from(dt.files)
       : Array.from(dt?.items ?? [])
@@ -169,7 +203,7 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
           .filter((f): f is File => f !== null);
     if (files.length === 0) return;
     e.preventDefault();
-    onPasteFiles?.(files);
+    onPasteFiles(files);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -189,6 +223,17 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
       current.current = next;
       setDraft(next);
       return;
+    }
+    // Up on the first line, or Down on the last line while browsing, steps through earlier messages; elsewhere the
+    // arrows move the caret as usual.
+    const el = e.currentTarget;
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !mod && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing && el.selectionStart === el.selectionEnd) {
+      const up = e.key === 'ArrowUp';
+      const onEdge = up ? !el.value.slice(0, el.selectionStart).includes('\n') : !el.value.slice(el.selectionEnd).includes('\n');
+      if (onEdge && (up || browse.current) && step(up ? -1 : 1)) {
+        e.preventDefault();
+        return;
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -229,9 +274,15 @@ export function Composer({ disabled, uploading = false, onSend, attachButton, at
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
-        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
-          <ArrowUp size={18} weight="bold" />
-        </button>
+        {onStop ? (
+          <button type="button" onClick={onStop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-ink text-panel transition-opacity hover:opacity-90" aria-label="Stop (Esc)" title="Stop (Esc)">
+            <Stop size={16} weight="fill" />
+          </button>
+        ) : (
+          <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
+            <ArrowUp size={18} weight="bold" />
+          </button>
+        )}
       </div>
       {pasted && (
         <p id="composer-paste-hint" className="flex items-start gap-2 px-2 pt-1 pb-1 text-xs text-ink-3">
