@@ -39,7 +39,7 @@ export interface LlmLabels {
 
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
-const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address/i;
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address|\b(?:send|pay|transfer)\s+\S+(?:\s+\S+)?\s+to\b/i;
 const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
