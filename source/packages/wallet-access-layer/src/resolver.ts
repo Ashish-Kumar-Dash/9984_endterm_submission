@@ -904,7 +904,7 @@ export class DeterministicResolver {
     if (takenBack.size > 0 && !shapeReasons.includes('CORRECTION')) shapeReasons.push('CORRECTION');
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
     // The planner reads "can I send…?", "is it possible to pay…?", "kya … bhej sakte ho?" as asking whether it can be sent
-    // (ASKS_ABILITY, BUGS #107): only a plain question becomes the yes-or-no one, so a later time or a hedge still wins,
+    // (ASKS_ABILITY, BUGS #110): only a plain question becomes the yes-or-no one, so a later time or a hedge still wins,
     // and the model can only stop a payment, never start one. After "Initiate payment" (the server only offers it for a
     // ready yes) the button gave the command, so the question no longer stops it; it still ends on the confirm screen.
     if (shapeReasons.every((r) => ABILITY_OVERRIDES.has(r))) {
