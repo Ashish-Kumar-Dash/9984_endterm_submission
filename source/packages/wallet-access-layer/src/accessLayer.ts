@@ -1009,17 +1009,43 @@ export async function runAccessLayer(
 
     // Last-step address book match for uploaded documents: when no 0x... / .eth payee was found in the document,
     // check visible text for saved contact names and ask the user to confirm (Yes/No) before matching them.
+    const partySlotMissing = spenderOnly ? !resolved.slots.spender : !resolved.slots.recipient;
+    const uploadedDocIds = new Set(
+      currentIntake.handles
+        .filter((h): h is Extract<typeof h, { kind: 'DOC' }> => h.kind === 'DOC' && h.origin === 'UPLOAD')
+        .map((h) => h.doc_id),
+    );
+    const uploadedBlockIds = new Set(
+      docs
+        .filter((d) => d.origin === 'UPLOAD' && uploadedDocIds.has(d.doc_id))
+        .flatMap((d) => d.blocks.map((b) => b.block_id)),
+    );
+    const allDocCandidates = [...candidates, ...Object.values(extractions).flatMap((e) => e.candidates)];
+    const hasDocPayeeCandidate = allDocCandidates.some(
+      (c) =>
+        uploadedBlockIds.has(c.block_id) &&
+        c.visible &&
+        (c.kind === 'ADDRESS' || c.kind === 'ENS' || c.kind === 'EIP681') &&
+        !c.flags.includes('USER_OWN_ADDRESS') &&
+        !c.flags.includes('TOKEN_CONTRACT'),
+    );
     const missingContactSlot: 'recipient' | 'spender' | null =
-      clarifySlot === 'recipient' || clarifySlot === 'spender'
-        ? clarifySlot
-        : rules.includes('P2_NONE') || (flags.includes('MISSING_REQUIRED_SLOT') && (!resolved.slots.recipient || !resolved.slots.spender))
-          ? (spenderOnly ? 'spender' : 'recipient')
-          : null;
+      partySlotMissing &&
+      (clarifySlot === 'recipient' ||
+        clarifySlot === 'spender' ||
+        rules.includes('P2_NONE') ||
+        flags.includes('MISSING_REQUIRED_SLOT'))
+        ? spenderOnly
+          ? 'spender'
+          : 'recipient'
+        : null;
     if (
       !resolved.pending_clarification &&
       missingContactSlot &&
+      partySlotMissing &&
+      !hasDocPayeeCandidate &&
       docs.length > 0 &&
-      currentIntake.handles.some((h) => h.kind === 'DOC' && h.origin === 'UPLOAD') &&
+      uploadedDocIds.size > 0 &&
       addressBook.length > 0
     ) {
       const matched = matchDocumentContacts(docs, addressBook);
