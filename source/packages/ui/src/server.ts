@@ -852,7 +852,7 @@ interface Job extends StoppableJob {
   /** A typed balance question answered from the chain (balance-question.ts): what was asked, then the read. */
   balance?: { assets: string[] | null; account: string | null; rows?: BalanceRow[]; failed?: true };
 }
-type Segment = { text: string; pasted: boolean };
+type Segment = { text: string; pasted: boolean; quote?: true };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
 const QUEUE_STOPS = new Set(['DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
 /** Open payment queues, by id. A queue is dropped once it is finished or stopped. */
@@ -1315,7 +1315,7 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 }
 
 const Submit = z.strictObject({
-  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).max(40),
+  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean(), quote: z.literal(true).optional() })).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
   /** Browser IANA timezone used by the deterministic reminder schedule parser. */

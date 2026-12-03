@@ -187,14 +187,14 @@ export const pastedIn = (intake: SanitizedIntake): boolean =>
   || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
 
 /**
- * The help question without the reply the user quoted (the UI's Quote, "> " lines): when every pasted segment is a
- * quote and the sanitiser kept none inline, help answers the typed words alone. The quoted $docs leave the text, so the
+ * The help question without the reply the user quoted: when every pasted segment carries the UI's Quote marker
+ * (`quote: true`, set only by the Quote button) and the sanitiser kept none inline, help answers the typed words alone.
+ * Pasted text that merely starts with ">" is not a quote. The quoted $docs leave the text, so the
  * model never sees them, and nothing else changes trust. A quote with no typed words, or any other paste, stays pasted.
  */
-function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean }>): SanitizedIntake {
+function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean; quote?: true }>): SanitizedIntake {
   const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
-  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
-  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => quoted(s.text))) return intake;
+  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => s.quote === true)) return intake;
   const quotes = new Set(intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'PASTED').map((h) => h.id));
   const text = intake.text.replace(/\$doc_\d+/g, (id) => (quotes.has(id) ? '' : id)).trim();
   if (text === '') return intake;
@@ -626,7 +626,7 @@ export class Orchestrator {
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
     // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
-    // Both help routes look at the typed words only: a quote (the UI's Quote, "> " lines) is not part of the question.
+    // Both help routes look at the typed words only: a quote (marked by the UI's Quote button) is not part of the question.
     const help = withoutQuotes(intake, input.segments ?? []);
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
     const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);

@@ -88,7 +88,7 @@ Steps are bullets.
 ## quote: Quoting a reply
 
 - To ask about a reply, select text in it and press Quote: the message box gets the text, each line starting with "> ", after anything you typed. Select within one reply; over 1,000 characters is cut. A quote counts as pasted, since a reply can show outside data such as token names.
-- Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text.
+- Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text. Only the Quote button makes a quote: "> " lines you paste from elsewhere count as ordinary pasted text.
 
 ## approve-revoke: Approving and revoking a token allowance
 

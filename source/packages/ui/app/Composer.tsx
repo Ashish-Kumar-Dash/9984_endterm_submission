@@ -18,7 +18,7 @@ import {
   type Snapshot,
 } from './provenance.ts';
 import { SAMPLE, dropAutoSpace, withName } from './contact-insert.ts';
-import { addQuote } from './quote.ts';
+import { addQuote, markQuotes } from './quote.ts';
 
 export type { Segment } from './provenance.ts';
 
@@ -66,6 +66,8 @@ export function Composer({ disabled, uploading = false, onSend, onStop, attachBu
   const restoreSel = useRef<{ start: number; end: number } | null>(null);
   /** Where the space after an inserted contact name sits, until the next edit (contact-insert.ts). */
   const autoSpace = useRef<number | null>(null);
+  /** The texts the Quote button inserted since the last send: only these are sent as `quote` segments. */
+  const quotes = useRef<string[]>([]);
   /** Up/Down browsing: which `recall` entry is shown, and the draft to give back when Down goes past the newest. */
   const browse = useRef<{ i: number; saved: Draft } | null>(null);
 
@@ -153,8 +155,9 @@ export function Composer({ disabled, uploading = false, onSend, onStop, attachBu
 
   const submit = async () => {
     if (!canSend) return;
-    const segments = built.ok ? built.segments : [];
+    const segments = built.ok ? markQuotes(built.segments, quotes.current) : [];
     if (await onSend(segments)) {
+      quotes.current = [];
       setDraft(EMPTY);
       history.current = NO_HISTORY;
       autoSpace.current = null;
@@ -207,6 +210,7 @@ export function Composer({ disabled, uploading = false, onSend, onStop, attachBu
     if (!quote) return;
     const prev = current.current;
     const next = addQuote(prev, quote.text);
+    quotes.current = [...quotes.current, quote.text];
     const at = prev.text.length;
     autoSpace.current = null;
     history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'pasted', ...describeEdit(prev.text, next.text, at) });
