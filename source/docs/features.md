@@ -47,12 +47,16 @@ works and what does not; "verified" notes say how it was checked.
   ("about 5 USDC", `APPROXIMATE`) and a plain command that only ends in a question mark ("send 0.05 ETH to Alice?",
   `TRAILING_QUESTION`). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
   condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
-  repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), a share of a balance
+  repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), the whole balance together
+  with an amount ("all my USDC minus 5", `BALANCE_AND_AMOUNT`), a share of a balance
   (`SHARE`), a vague amount (`VAGUE_AMOUNT`), a word that changes the amount ("50 cents of USDC", "5 thousand",
   "plus tip": `AMOUNT_WORDS`). Another network in the words asks (`OTHER_CHAIN`); a typed reply naming the configured
   one goes on there, prepared. A token the app does not have asks which supported one to send. A message is a command only when a clause opens
   with an action verb (or is a bare "5 USDC to Alice"); anything else ("I owe Alice 5 USDC", "remind me to pay…", "the
-  email said: send…") is `NO_COMMAND` and prepares.
+  email said: send…") is `NO_COMMAND` and prepares. For a payment, the words after its values must be ones the code
+  reads (courtesy, a purpose after "for" / "so" / "to", "and tell me when it's done", the network, "…, not Bob"); a
+  word it does not read ("— not!", "then cancel it", "on her birthday") is `EXTRA_WORDS` and prepares. The paraphrase
+  sweep (`corepack pnpm attack shape`, `docs/samples/shape-fuzz.md`) measures both directions.
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
