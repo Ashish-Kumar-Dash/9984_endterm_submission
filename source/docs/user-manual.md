@@ -67,7 +67,7 @@ Steps are bullets.
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
 - A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
-- Click a contact to write its name into the message, with a space after it; punctuation or a space typed straight after takes that space's place. Use the pencil to rename it and the bin to delete it.
+- Click a contact to write its name into the message, with a space after it; punctuation or a space added straight after, typed or pasted, takes that space's place (a pasted comma stays marked pasted; the name does not). Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
 ## contact-names: Contact names
@@ -125,7 +125,7 @@ Steps are bullets.
 - Warnings appear with a warning sign, for example "You have never paid this address before."
 - The shield lines say what is checked on chain: if any check fails, the whole transaction reverts and nothing is sent.
 - "Public on chain" lists what anyone can see once it is sent. The network fee is shown too; it is not part of what you approve.
-- The approval digest is shown in groups; the first group is also on the Sign button. The wallet gets exactly the payload bound to it.
+- The approval digest is shown in groups that wrap whole in a narrow window; the first group is also on the Sign button. The wallet gets exactly the payload bound to it.
 - Press Sign (or Sign in MetaMask) to approve, or Reject to stop. Nothing is signed if you reject.
 - If your message corrected itself ("actually"), asked to explain, simulate or estimate ("dry run"), or sounded unsure ("maybe"), the screen says so and Sign stays off until you tick "Yes, send it".
 - After mining, the app checks the mined transaction matches what you approved (K6).
@@ -165,6 +165,7 @@ Steps are bullets.
 - Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
 - Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
 - While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
+- A wallet that reads through this computer's gateway is On this computer only when Chain access is. The revoke is sent by your wallet, through the RPC it uses, so Exit kit is On this computer only when both are.
 
 ## history: History, Session and the trace
 
