@@ -11,6 +11,7 @@ import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './
 import { useStageProgression } from './useStageProgression.ts';
 import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
+import { PrivacyReceipt } from './PrivacyReceipt.tsx';
 
 /** Messages flip up into place from a slight 3D tilt. MotionConfig (main.tsx) drops the movement under reduced motion. */
 const enter = {
@@ -177,6 +178,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
               <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+              {!t.running && t.events.length > 0 && <PrivacyReceipt events={t.events} />}
             </motion.div>
           </li>
         ))}

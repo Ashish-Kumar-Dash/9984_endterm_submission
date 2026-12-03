@@ -28,7 +28,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, walletOriginsFromEnv, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, currentEgressScope, walletOriginsFromEnv, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type ReminderRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -41,7 +41,7 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
-import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -72,7 +72,7 @@ import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, 
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
-import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+import { backgroundFiler, contractLabels, egressAuditData, modelAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -137,6 +137,12 @@ const GATEWAY_INTERNAL_SECRET = newInternalSecret();
  */
 let egressCount = 0;
 let egressToAudit: ((rec: EgressRecord) => void) | null = null;
+/**
+ * Each live model request, for the privacy receipt: filed under the request whose step made it (the egress scope), or
+ * dropped outside one (the preferences model's own checks, start-up). Set once the audit log exists.
+ */
+let modelCallToAudit: ((call: ModelCallRecord) => void) | null = null;
+const onModelCall = (call: ModelCallRecord): void => modelCallToAudit?.(call);
 const recordEgress = (rec: EgressRecord): void => {
   egressCount += 1;
   console.log(`[ui-server] [13] egress #${egressCount} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})${rec.request_id ? ` for ${rec.request_id.slice(0, 8)}` : ''}`);
@@ -295,7 +301,7 @@ const BOOK = contactBook.entries;
  * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
  * `--stub`, which runs no model.
  */
-const llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
+const llm = useStubs ? undefined : createModelClients(process.env, { ...(profileId ? { profileId } : {}), onModelCall });
 if (llm) {
   const p = llm.planner.getProvider();
   console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
@@ -427,7 +433,7 @@ const userSettings = new SettingsApi({
  * engine enforces (R18). The compile step has its own client, so it shares no record/replay state with [3] or [4];
  * with no model, existing rules still apply and only adding a new one waits.
  */
-const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, profileId ? { profileId } : {}));
+const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, { ...(profileId ? { profileId } : {}), onModelCall }));
 const preferences = new PreferencesApi({
   path: preferencesPath(),
   tokens: () => tokenChoices(network),
@@ -845,6 +851,15 @@ egressToAudit = (rec) => {
     log.append({ request_id, event: 'egress', data });
   } catch (e) {
     console.error('[ui-server] egress record not written to the audit log:', e instanceof Error ? e.message : String(e));
+  }
+};
+modelCallToAudit = (call) => {
+  const request_id = currentEgressScope()?.request_id;
+  if (!request_id) return;
+  try {
+    log.append({ request_id, event: 'egress', data: modelAuditData(call) });
+  } catch (e) {
+    console.error('[ui-server] model request not written to the audit log:', e instanceof Error ? e.message : String(e));
   }
 };
 let busy = false;
