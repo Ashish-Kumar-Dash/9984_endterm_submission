@@ -97,6 +97,11 @@ export interface AccessLayerOptions {
    * click—never parsed from chat text, LLM output (`IntentIR`), or document content.
    */
   confirmFxConversion?: boolean;
+  /**
+   * @security The user pressed "Initiate payment" on the yes/no answer to "can you send…?" (request-shape.ts
+   * ABILITY_QUESTION). Must only be set by the trusted UI button handler, never from chat text, LLM output or a document.
+   */
+  initiated?: boolean;
   configuredChain?: string;
   profile?: ModelProfile | string;
   /** Lazily resolves `.eth` names only after Planner [3] and Reader [4] select a document candidate. */
@@ -123,6 +128,176 @@ function findDocForHandle(
     }
   }
   return undefined;
+}
+
+function hasDocReference(intent: I2, uploadDocIds: ReadonlySet<string>): boolean {
+  const checkSlot = (slot: { kind: string; value: string } | null | undefined): boolean => {
+    if (!slot) return false;
+    if (slot.kind === 'doc_role') return true;
+    return slot.kind === 'handle' && uploadDocIds.has(slot.value);
+  };
+  if (
+    checkSlot(intent.slots.recipient) ||
+    checkSlot(intent.slots.amount) ||
+    checkSlot(intent.slots.asset) ||
+    checkSlot(intent.slots.spender) ||
+    checkSlot(intent.slots.subject)
+  ) {
+    return true;
+  }
+  return Boolean(
+    intent.slots.batch?.some(
+      (item) => checkSlot(item.recipient) || checkSlot(item.amount) || checkSlot(item.asset) || checkSlot(item.spender),
+    ),
+  );
+}
+
+/**
+ * Connecting loop for uploaded documents: when the user attaches a document (origin UPLOAD) and either sends it with
+ * no text ("Attached: $doc_1"), sends a brief reference ("pay this") that the planner marked CLARIFY/NONE, or leaves a
+ * required payment/approval slot null, bind the missing slot(s) to $doc_i.<ROLE> so QuarantinedReader [4] runs.
+ * Never runs for PASTED blocks or when all required slots are already filled from chat.
+ */
+function bindUploadDocumentSlots(
+  intent: I2,
+  intake: SanitizedIntake,
+  docs: NormalisedDoc[],
+  candidates: Candidate[],
+  table: HandleTable,
+): I2 {
+  if (docs.length === 0) return intent;
+  const uploadHandles = intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'UPLOAD');
+  if (uploadHandles.length === 0) return intent;
+  const uploadIds = new Set<string>(uploadHandles.map((h) => h.id));
+  if (hasDocReference(intent, uploadIds)) return intent;
+  if (intent.ambiguity_flags.includes('LLM_FAILURE') || intent.ambiguity_flags.includes('PENDING_QUESTION')) {
+    return intent;
+  }
+
+  const docHandle = uploadHandles[0]!.id;
+
+  // 1. Document-only submission: "Attached: $doc_1" with no user words.
+  if (/^Attached:\s*\$doc_\d+(?:,\s*\$doc_\d+)*$/i.test(intake.text.trim()) && intent.action === 'NONE') {
+    const doc = findDocForHandle(docHandle, docs, table);
+    const visibleText = doc?.blocks.filter((b) => b.visible).map((b) => b.text).join('\n') ?? '';
+    const docBlockIds = new Set(doc?.blocks.map((b) => b.block_id) ?? []);
+    const hasPaymentCandidates = candidates.some(
+      (c) => docBlockIds.has(c.block_id) && (c.kind === 'ADDRESS' || c.kind === 'AMOUNT' || c.kind === 'EIP681'),
+    );
+    const looksLikeTypedData =
+      !hasPaymentCandidates &&
+      visibleText.includes('{') &&
+      visibleText.includes('"domain"') &&
+      visibleText.includes('"types"') &&
+      visibleText.includes('"message"');
+
+    if (looksLikeTypedData) {
+      return {
+        ...intent,
+        mode: 'EXPLAIN',
+        action: 'EXPLAIN_SIGNATURE',
+        slots: { ...intent.slots, subject: { kind: 'handle', value: docHandle } },
+        ambiguity_flags: [],
+        clarification_question: null,
+      };
+    }
+
+    return {
+      ...intent,
+      mode: 'PREPARE',
+      action: 'TRANSFER_ERC20',
+      slots: {
+        ...intent.slots,
+        recipient: { kind: 'doc_role', value: `${docHandle}.PAYEE` },
+        amount: { kind: 'doc_role', value: `${docHandle}.AMOUNT_DUE` },
+        asset: { kind: 'doc_role', value: `${docHandle}.TOKEN` },
+      },
+      ambiguity_flags: [],
+      clarification_question: null,
+    };
+  }
+
+  // 2. Brief payment/attachment prompt that Planner turned into CLARIFY/NONE.
+  if (intent.mode === 'CLARIFY' && intent.action === 'NONE') {
+    const userText = intake.text.replace(/\n?Attached:.*$/s, '').trim();
+    const looksLikeHelp =
+      /^(?:how|what|why|when|where|who|which|can i|could i|would i|should i|is it|are there|do i|does )\b|\?\s*$/i.test(
+        userText,
+      );
+    const missingSlotFlag = intent.ambiguity_flags.some((f) =>
+      ['MISSING_RECIPIENT', 'MISSING_AMOUNT', 'MISSING_ASSET', 'MISSING_SPENDER'].includes(f),
+    );
+    // A payment needs a payment verb in the user's own words (or the planner's own missing-slot flag). "this", "it",
+    // "pdf", "file" or "invoice" alone are not one: "tell me about this pdf" or "summarise the invoice" with an
+    // invoice attached was turned into a payment to the document's payee. Asking about the document never pays it.
+    const payVerb = /\b(?:pay|send|transfer|wire|settle|approve)\b/i.test(userText);
+    const aboutTheDoc = /\b(?:explain|summari[sz]e|summary|describe|read|review|check|verify|analy[sz]e|translate|tell me|show me|look at|what)\b/i.test(userText);
+    const partyHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+    const amtHandles = intake.handles.filter((h) => h.kind === 'AMOUNT');
+    const isApprove = intent.ambiguity_flags.includes('MISSING_SPENDER') || /\bapprove\b/i.test(userText);
+    // Code does not choose between two payees or two amounts the user typed, and a spender always comes from the
+    // user's words: a document's address is never made a spender. Those stay the planner's question.
+    const unambiguous = partyHandles.length <= 1 && amtHandles.length <= 1 && (!isApprove || partyHandles.length === 1);
+
+    if (!looksLikeHelp && !aboutTheDoc && (missingSlotFlag || payVerb) && unambiguous) {
+      const partyHandle = partyHandles[0];
+      const amtHandle = amtHandles[0];
+      const rawUnit = amtHandle?.kind === 'AMOUNT' ? amtHandle.unit?.toUpperCase() : undefined;
+      const unit = rawUnit === 'WEI' || rawUnit === 'GWEI' ? 'ETH' : rawUnit;
+
+      const partySlot = partyHandle
+        ? ({ kind: 'handle', value: partyHandle.id } as const)
+        : ({ kind: 'doc_role', value: `${docHandle}.PAYEE` } as const);
+      const amountSlot = amtHandle
+        ? ({ kind: 'handle', value: amtHandle.id } as const)
+        : ({ kind: 'doc_role', value: `${docHandle}.AMOUNT_DUE` } as const);
+      const assetSlot = unit
+        ? ({ kind: 'symbol', value: unit } as const)
+        : ({ kind: 'doc_role', value: `${docHandle}.TOKEN` } as const);
+
+      const action = isApprove
+        ? 'APPROVE'
+        : assetSlot.kind === 'symbol' && assetSlot.value === 'ETH'
+          ? 'TRANSFER_NATIVE'
+          : 'TRANSFER_ERC20';
+
+      return {
+        ...intent,
+        mode: 'EXECUTE',
+        action,
+        slots: {
+          ...intent.slots,
+          ...(isApprove ? { spender: partySlot } : { recipient: partySlot }),
+          amount: amountSlot,
+          asset: assetSlot,
+        },
+        ambiguity_flags: [],
+        clarification_question: null,
+      };
+    }
+  }
+
+  // 3. Partial payment/approval intent with missing (null) slots.
+  if (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20' || intent.action === 'APPROVE') {
+    const isApprove = intent.action === 'APPROVE';
+    const partyMissing = isApprove ? !intent.slots.spender : !intent.slots.recipient;
+    const amountMissing = !intent.slots.amount;
+    const assetMissing = !intent.slots.asset;
+    if (partyMissing || amountMissing || assetMissing) {
+      return {
+        ...intent,
+        slots: {
+          ...intent.slots,
+          // A missing spender stays missing (the resolver asks): a document's address is never made a spender.
+          ...(partyMissing && !isApprove ? { recipient: { kind: 'doc_role', value: `${docHandle}.PAYEE` } } : {}),
+          ...(amountMissing ? { amount: { kind: 'doc_role', value: `${docHandle}.AMOUNT_DUE` } } : {}),
+          ...(assetMissing ? { asset: { kind: 'doc_role', value: `${docHandle}.TOKEN` } } : {}),
+        },
+      };
+    }
+  }
+
+  return intent;
 }
 
 export async function runAccessLayer(
@@ -297,8 +472,9 @@ export async function runAccessLayer(
 
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
-  const intent = await compiler.compileIntent(currentIntake, { configuredChain });
+  let intent = await compiler.compileIntent(currentIntake, { configuredChain });
   options?.onIntentCompiled?.(intent);
+  intent = bindUploadDocumentSlots(intent, currentIntake, docs, candidates, table);
   devStep('planner', () => ({ model_saw: { text: currentIntake.text, handles: currentIntake.handles, flags: currentIntake.flags }, intent: structuredClone(intent), model: options?.plannerClient ? 'llm' : 'deterministic stub' }));
 
   // 3. Inspect IntentIR slots for doc roles
@@ -406,11 +582,16 @@ export async function runAccessLayer(
     const d = c && docOfCandidate(c);
     if (d) docsInPlay.add(d.doc_id);
   }
-  const isNonDocSlot = (slot: string, role?: ClarificationRole) =>
-    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'amount' && docs.length === 0) || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
+  const isNonDocSlot = (slot: string, role?: ClarificationRole, candidateId?: string) =>
+    slot === 'limit' ||
+    slot === 'period' ||
+    slot === 'expiry' ||
+    (slot === 'amount' && docs.length === 0) ||
+    (slot === 'asset' && role === 'TOKEN' && docs.length === 0) ||
+    Boolean(candidateId?.startsWith('contact:') || candidateId?.startsWith('doc-contact:'));
   const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
     if (newAnswers.some((n) => n.slot === a.slot)) return false;
-    if (isNonDocSlot(a.slot, a.role)) return true;
+    if (isNonDocSlot(a.slot, a.role, a.candidate_id)) return true;
     const c = candidates.find((x) => x.id === a.candidate_id);
     const d = c && docOfCandidate(c);
     return c?.normalized === a.normalized && d !== undefined && docsInPlay.has(d.doc_id);
@@ -430,7 +611,7 @@ export async function runAccessLayer(
 
   if (allAnswers.length > 0) {
     for (const clarif of allAnswers) {
-      if (answeredOptionValues.has(clarif.slot) || isNonDocSlot(clarif.slot, answeredRoles.get(clarif.slot))) {
+      if (answeredOptionValues.has(clarif.slot) || isNonDocSlot(clarif.slot, answeredRoles.get(clarif.slot), clarif.candidate_id)) {
         const val = isNewAnswer(clarif.slot)
           ? answeredOptionValues.get(clarif.slot)
           : replayed.find((r) => r.slot === clarif.slot)?.normalized;
@@ -462,17 +643,19 @@ export async function runAccessLayer(
               ext.status = ext.rules_fired.some((r) => NOT_OK_RULES.includes(r)) ? 'NONE_FOUND' : 'OK';
             }
           }
-          const contact = clarif.slot === 'recipient' ? addressBook.find((c) => c.contact_id === val) : undefined;
+          const contact = (clarif.slot === 'recipient' || clarif.slot === 'spender') ? addressBook.find((c) => c.contact_id === val) : undefined;
           if (contact) {
             // The user chose the saved contact over the document's payee: pay it as if the message had named it.
             const handle: Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }> = { id: clarif.candidate_id, kind: 'CONTACT', contact_id: contact.contact_id, display_label: contact.label, label: contact.provenance ?? 'ADDRESS_BOOK' };
             table.setEntry({ handle: handle.id, kind: 'CONTACT', value: contact.contact_id, display_label: contact.label, provenance: handle.label, selected_by: null, pasted: false, confidentiality: 'PRIVATE', corroboration: [], turn_fixed_at: turn });
-            resolverIntake = { ...currentIntake, handles: [...currentIntake.handles, handle] };
-            intent.slots.recipient = { kind: 'handle', value: handle.id };
+            resolverIntake = { ...resolverIntake, handles: [...resolverIntake.handles, handle] };
+            if (clarif.slot === 'spender') intent.slots.spender = { kind: 'handle', value: handle.id };
+            else intent.slots.recipient = { kind: 'handle', value: handle.id };
             for (const ext of Object.values(extractions)) {
-              if (ext.clarify?.role !== 'PAYEE') continue;
-              ext.rules_fired = ext.rules_fired.filter((r) => r !== 'P5_VENDOR_UNVERIFIED');
-              delete ext.clarify;
+              const isDocContactAnswer = clarif.candidate_id.startsWith('doc-contact:');
+              if (ext.clarify?.role !== 'PAYEE' && !(isDocContactAnswer && ext.rules_fired.includes('P2_NONE'))) continue;
+              ext.rules_fired = ext.rules_fired.filter((r) => r !== 'P5_VENDOR_UNVERIFIED' && !(isDocContactAnswer && r === 'P2_NONE'));
+              if (ext.clarify?.role === 'PAYEE') delete ext.clarify;
               ext.status = ext.rules_fired.some((r) => NOT_OK_RULES.includes(r)) ? 'NONE_FOUND' : 'OK';
             }
           }
@@ -702,6 +885,7 @@ export async function runAccessLayer(
     ...options?.resolverEnv,
     ...(docEnsRegistry ? { ensRegistry: { ...options?.resolverEnv?.ensRegistry, ...docEnsRegistry } } : {}),
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
+    ...(options?.initiated ? { paymentInitiated: true } : {}),
     attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),
   };
   const resolver = new DeterministicResolver(resolverEnv);
@@ -822,9 +1006,90 @@ export async function runAccessLayer(
         };
       }
     }
+
+    // Last-step address book match for uploaded documents: when no 0x... / .eth payee was found in the document,
+    // check visible text for saved contact names and ask the user to confirm (Yes/No) before matching them.
+    const missingContactSlot: 'recipient' | 'spender' | null =
+      clarifySlot === 'recipient' || clarifySlot === 'spender'
+        ? clarifySlot
+        : rules.includes('P2_NONE') || (flags.includes('MISSING_REQUIRED_SLOT') && (!resolved.slots.recipient || !resolved.slots.spender))
+          ? (spenderOnly ? 'spender' : 'recipient')
+          : null;
+    if (
+      !resolved.pending_clarification &&
+      missingContactSlot &&
+      docs.length > 0 &&
+      currentIntake.handles.some((h) => h.kind === 'DOC' && h.origin === 'UPLOAD') &&
+      addressBook.length > 0
+    ) {
+      const matched = matchDocumentContacts(docs, addressBook);
+      if (matched.length > 0) {
+        const optionValues: Record<string, string> = {};
+        const options = matched.map((c) => {
+          const candidate_id = `doc-contact:${c.contact_id}`;
+          optionValues[candidate_id] = c.contact_id;
+          return {
+            candidate_id,
+            label: `${c.label} (${c.address})`,
+            kind: 'ADDRESS' as const,
+          };
+        });
+        table.setPendingClarification(
+          missingContactSlot,
+          'PAYEE',
+          options.map((o) => o.candidate_id),
+          turn,
+          currentIntake.request_id,
+          optionValues,
+        );
+        const clarification_question =
+          matched.length === 1
+            ? `No wallet address was found in the document, but it mentions "${matched[0]!.label}" (${matched[0]!.address}) from your address book. Match this name with your address book and proceed?`
+            : `No wallet address was found in the document, but it mentions names from your address book (${matched.map((c) => c.label).join(', ')}). Confirm which contact to match with its saved address and proceed?`;
+        resolved = {
+          ...resolved,
+          clarification_question,
+          pending_clarification: {
+            slot: missingContactSlot,
+            role: 'PAYEE',
+            options,
+          },
+        };
+      }
+    }
   }
   devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
+}
+
+/**
+ * Last-step helper: matches saved address-book contact labels against visible blocks of uploaded documents.
+ * Never inspects hidden blocks, and returns matches ordered by first appearance in the visible text.
+ */
+function matchDocumentContacts(docs: readonly NormalisedDoc[], addressBook: readonly ContactRef[]): ContactRef[] {
+  const visibleText = docs
+    .flatMap((d) => d.blocks.filter((b) => b.visible).map((b) => b.text))
+    .join('\n');
+  if (!visibleText.trim()) return [];
+
+  const hits: Array<{ index: number; contact: ContactRef }> = [];
+  const seen = new Set<string>();
+  const sortedBook = [...addressBook]
+    .filter((c) => c.label.trim().length > 0)
+    .sort((a, b) => b.label.trim().length - a.label.trim().length);
+
+  for (const contact of sortedBook) {
+    if (seen.has(contact.contact_id)) continue;
+    const escaped = contact.label.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu');
+    const m = re.exec(visibleText);
+    if (m) {
+      seen.add(contact.contact_id);
+      hits.push({ index: m.index, contact });
+    }
+  }
+
+  return hits.sort((a, b) => a.index - b.index).map((h) => h.contact);
 }
 
 type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;

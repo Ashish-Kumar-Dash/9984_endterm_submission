@@ -24,6 +24,7 @@ const ENTRIES = {
   NOT_A_SMART_ACCOUNT: { screen: 'DENIED', text: "A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask's settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed." },
   PERMISSION_ALREADY_ACTIVE: { screen: 'DENIED', text: 'A session permission for this token and recipient is already live. Revoke it in Settings, Permissions, before granting another. Nothing was signed.' },
   NO_ACTIVE_PERMISSION: { screen: 'DENIED', text: 'There is no live session permission to revoke.' },
+  ALREADY_REVOKED_ON_CHAIN: { screen: 'DENIED', text: 'This permission was already revoked on chain (in MetaMask, or by an earlier revoke), so the session key cannot use it. It is now marked revoked here. Nothing was sent.' },
   PERMISSIONS_UNAVAILABLE: { screen: 'DENIED', text: 'Session permissions are not set up in this app. Nothing was signed.' },
   GRANT_ABOVE_DAILY_LIMIT: { screen: 'DENIED', text: 'That permission would let the session key move more in a day than your daily limit for this token (a short period adds up: an hourly limit counts 24 times). Ask for a smaller amount or a longer period, or raise your daily limit in Settings first. Nothing was signed.' },
   GRANT_ABOVE_LIMIT: { screen: 'DENIED', text: 'That permission would let the session key move more at once than your limit for this token allows. Ask for a smaller limit, or raise your limit in Settings first. Nothing was signed.' },
