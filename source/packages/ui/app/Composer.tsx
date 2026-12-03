@@ -1,4 +1,4 @@
-import { ArrowUp } from '@phosphor-icons/react';
+import { ArrowUp, Stop } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
@@ -34,16 +34,19 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments, insert, recall = [] }: {
+export function Composer({ disabled, onSend, onStop, attachButton, attachments, hasAttachments = false, insert, recall = [] }: {
   disabled: boolean;
   /** Earlier messages, oldest first, that Up and Down bring back as in a terminal (saved-turns.ts `recallable`). */
   recall?: readonly string[];
+  /** Set while a request can still be stopped: the Send button becomes a square Stop button. */
+  onStop?: (() => void) | undefined;
   /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
   insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
   attachments?: ReactNode;
+  hasAttachments?: boolean;
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -62,7 +65,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
 
   const built = buildSegments(draft);
   const pasted = hasPasted(draft);
-  const canSend = !disabled && built.ok;
+  const canSend = !disabled && (built.ok || (hasAttachments && !built.ok && built.reason === 'empty'));
 
   const snapshot = (): Snapshot => {
     const el = area.current;
@@ -138,8 +141,9 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   };
 
   const submit = async () => {
-    if (!canSend || !built.ok) return;
-    if (await onSend(built.segments)) {
+    if (!canSend) return;
+    const segments = built.ok ? built.segments : [];
+    if (await onSend(segments)) {
       setDraft(EMPTY);
       history.current = NO_HISTORY;
       browse.current = null;
@@ -218,6 +222,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 shadow-card transition-colors focus-within:border-ink-3">
+      {attachments}
       <div className="flex items-end gap-2">
         {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
@@ -243,13 +248,19 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder={`e.g. ${SAMPLE}0x…`}
+            placeholder={hasAttachments ? 'Add a message, or press Send to use the attached document…' : `e.g. ${SAMPLE}0x…`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
-        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
-          <ArrowUp size={18} weight="bold" />
-        </button>
+        {onStop ? (
+          <button type="button" onClick={onStop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-ink text-panel transition-opacity hover:opacity-90" aria-label="Stop (Esc)" title="Stop (Esc)">
+            <Stop size={16} weight="fill" />
+          </button>
+        ) : (
+          <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
+            <ArrowUp size={18} weight="bold" />
+          </button>
+        )}
       </div>
       {pasted && (
         <p id="composer-paste-hint" className="flex items-start gap-2 px-2 pt-1 pb-1 text-xs text-ink-3">
@@ -257,7 +268,6 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
           Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation.
         </p>
       )}
-      {attachments}
       {!built.ok && built.reason !== 'empty' && <p role="alert" className="px-2 pb-1 text-xs text-bad">{built.message}</p>}
     </form>
   );

@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { LLAMA_CPP_LINUX_X64, binDir } from './catalog.ts';
+import { WSL_WIN_DOCKER_EXE, isWsl } from './detect.ts';
+import { installFoundryWindows, prependToPath, verifyFoundryBinaries } from './foundry-install.ts';
 import { clearProgressLine, renderProgress, startSpinner, statusLine } from './ui.ts';
 
 function runInherit(cmd: string, args: string[], cwd?: string): Promise<number> {
@@ -199,14 +202,22 @@ export async function downloadFile(url: string, destPath: string, expectedSha256
 export async function installFoundry(): Promise<boolean> {
   statusLine('info', 'Installing Foundry (anvil & cast)...');
   if (process.platform === 'win32') {
-    const code = await runInherit('powershell', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-      'irm https://foundry.paradigm.xyz | iex; foundryup',
-    ]);
-    return code === 0;
+    return installFoundryWindows((url, destPath) => downloadFile(url, destPath));
   }
-  const code = await runInherit('sh', ['-c', 'curl -L https://foundry.paradigm.xyz | bash && "$HOME/.foundry/bin/foundryup"']);
-  return code === 0;
+  const code = await runInherit('sh', ['-c', 'curl -fsSL https://foundry.paradigm.xyz | bash && "$HOME/.foundry/bin/foundryup"']);
+  if (code !== 0) {
+    statusLine('err', 'Foundry installation did not complete.');
+    return false;
+  }
+  const foundryBinDir = join(homedir(), '.foundry', 'bin');
+  process.env.PATH = prependToPath(foundryBinDir, process.env.PATH);
+  const check = verifyFoundryBinaries(foundryBinDir);
+  if (!check.ok) {
+    statusLine('err', check.error ?? 'Foundry verification failed.');
+    return false;
+  }
+  statusLine('ok', `Foundry installed to ${foundryBinDir}`);
+  return true;
 }
 
 export async function installTor(): Promise<boolean> {
@@ -232,6 +243,15 @@ export async function installDocker(): Promise<boolean> {
       '--accept-package-agreements', '--accept-source-agreements',
     ]);
     return code === 0;
+  }
+  if (isWsl()) {
+    if (existsSync(WSL_WIN_DOCKER_EXE)) {
+      const distro = process.env.WSL_DISTRO_NAME ?? 'this distro';
+      statusLine('info', `Docker Desktop is already installed on Windows. Start Docker Desktop and enable WSL Integration for ${distro} (Settings -> Resources -> WSL Integration).`);
+      return false;
+    }
+    statusLine('info', 'On WSL, install Docker Desktop on Windows and enable WSL Integration, or install Docker Engine inside WSL.');
+    return false;
   }
   if (process.platform === 'darwin') {
     return (await runInherit('brew', ['install', '--cask', 'docker'])) === 0;

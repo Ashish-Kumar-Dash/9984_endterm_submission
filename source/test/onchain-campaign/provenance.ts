@@ -4,8 +4,9 @@
  * run's arguments. Best effort: a field that cannot be read is null, never a reason to stop the run.
  */
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hashModelFileSync } from '../../packages/wallet-access-layer/src/profile.ts';
 
 const git = (...a: string[]): string | null => {
   try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
@@ -22,11 +23,16 @@ export async function writeProvenance(dir: string, extra: Record<string, unknown
     digest = m?.digest ?? null;
     details = m?.details ?? null;
   } catch { /* model server not Ollama or not reachable */ }
+  let modelHash: string | null = null;
+  const ggufPath = process.env.ACL_LLAMA_MODEL?.trim();
+  if (ggufPath && existsSync(ggufPath)) {
+    try { modelHash = hashModelFileSync(ggufPath); } catch { /* best effort */ }
+  }
   writeFileSync(join(dir, 'provenance.json'), JSON.stringify({
     recorded_at: new Date().toISOString(),
     git_commit: git('rev-parse', 'HEAD'),
     git_dirty: (git('status', '--porcelain', '--untracked-files=no') ?? '') !== '',
-    model, model_digest: digest, model_details: details, llm_url: url,
+    model, model_hash: modelHash, model_digest: digest ?? modelHash, model_details: details, llm_url: url,
     llm_provider: process.env.ACL_LLM_PROVIDER ?? 'ollama',
     node: process.version, platform: process.platform,
     argv: process.argv.slice(2),
