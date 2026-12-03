@@ -858,6 +858,7 @@ function stopQueues(): void {
 }
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
+const SERVER_ID = randomUUID();
 let lastJobId: string | null = null;
 /** How many requests the page can still open. A long session no longer holds every request's documents in memory. */
 const MAX_JOBS = 200;
@@ -1544,6 +1545,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       status: 200,
       body: {
         network: network.name,
+        server_id: SERVER_ID,
         chain_id: network.chainId,
         explorer_url: network.explorerUrl ?? null,
         // The gateway when this server started it; otherwise the endpoint actually in use (on Sepolia with Anvil
@@ -1567,6 +1569,13 @@ async function handler(path: string, body: string): Promise<Reply> {
         due_reminders_count: account ? vault.reminders.due(network.chainId, account).length : 0,
       },
     };
+  }
+
+  if (path === '/api/clear') {
+    if (busy) return conflict;
+    lastJobId = null;
+    stopQueues();
+    return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/network/switch') {

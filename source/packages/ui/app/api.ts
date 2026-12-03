@@ -33,6 +33,7 @@ export type EgressLayer = 'tier1' | 'tier2' | 'tier2-proofs';
 
 export interface Session {
   network: string;
+  server_id?: string;
   chain_id: number;
   explorer_url: string | null;
   /** Gateway RPC endpoint for MetaMask (http://127.0.0.1:8545). */
@@ -408,6 +409,7 @@ export function api(token: string) {
     return (await res.json()) as T;
   };
   return {
+    clearChat: () => post<{ ok: boolean }>('clear', {}),
     session: () => post<Session>('session'),
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
     /** The header's layer menu. Not saved: a restart goes back to the configured layer. */
