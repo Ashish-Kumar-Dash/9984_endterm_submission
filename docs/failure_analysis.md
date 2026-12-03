@@ -376,7 +376,7 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
    screen does not say so; a note would need a new policy warning (H1's interfaces). The benign and attack inputs are
    identical, so a rule can only trade blocking against friction.
 3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). The screen names what they resemble and needs
-   the explicit confirmation (`policy.ts:192-194`, fired as R3 until R15 may ask: bug 103), so they are paid only if the
+   the explicit confirmation (R15 near tier, `policy.ts`; bug 103), so they are paid only if the
    user ticks the box after that warning. Until bug 103 every one of them ended in an error instead. **Trade-off, not
    built:** asking the user to retype the address, as R5 does, would add 42 typed characters for about 7 in 1,000
    honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field (H1). Blocking
