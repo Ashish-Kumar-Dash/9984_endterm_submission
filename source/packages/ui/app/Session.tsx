@@ -10,6 +10,7 @@ const STATE_LABEL: Record<string, [string, string]> = {
   VERIFIED: ['Prepared', 'text-ink-2'],
   EXPLAINED: ['Answered', 'text-ink-2'],
   DENIED: ['Stopped', 'text-bad'],
+  STOPPED: ['Stopped by you', 'text-ink-2'],
   FAILED: ['Failed', 'text-bad'],
   BLOCKED_SECRET: ['Blocked', 'text-bad'],
 };
