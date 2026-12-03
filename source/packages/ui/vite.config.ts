@@ -9,6 +9,22 @@ import { defineConfig } from 'vite';
 const envFile = resolve(import.meta.dirname, '..', '..', '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
+function resolveDevPort(argv: readonly string[], env: NodeJS.ProcessEnv): number {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if ((arg === '--port' || arg === '-p') && i + 1 < argv.length) {
+      const n = Number(argv[i + 1]);
+      if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
+    } else if (arg.startsWith('--port=') || arg.startsWith('-p=')) {
+      const n = Number(arg.slice(arg.indexOf('=') + 1));
+      if (Number.isInteger(n) && n > 0 && n <= 65535) return n;
+    }
+  }
+  const envPort = Number(env.ACL_UI_PORT);
+  if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) return envPort;
+  return 5173;
+}
+
 // The API checks Host, Origin and the launch token (local-surface.ts). changeOrigin rewrites Host to the API's own
 // address; Origin stays the UI's, which is what the API allows.
 export default defineConfig({
@@ -16,7 +32,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     host: '127.0.0.1',
-    port: 5173,
+    port: resolveDevPort(process.argv, process.env),
     strictPort: true,
     // A regex, so the app's own /api.ts module is not proxied.
     proxy: { '^/api/': { target: `http://127.0.0.1:${process.env.ACL_API_PORT || 8787}`, changeOrigin: true } },

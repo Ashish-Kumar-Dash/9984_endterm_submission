@@ -462,6 +462,7 @@ Run everything from `source/`. Setup is in [`README.md`](README.md).
 |---|---|---|
 | `pnpm ablation` | Node, pnpm | Full design 0/30 harmful, 8/8 benign ([`samples/ablation.md`](../source/docs/samples/ablation.md)) |
 | `pnpm ablation:exhaustive` | Node, pnpm | 36,168 runs over 38 cases, HARM 0 |
+| `pnpm repro` | Node, pnpm | One command for the failures: harmful runs, false blocks, errors and time per request for each design, both exhaustive sweeps (HARM 0), bugs 45 and 58 replayed with fixed inputs and seeds, each `STILL OPEN`, and fixed bug 111 (fast-check seed `1270267317`) as a regression check, `FIXED`. Writes `results/repro.{md,json}`; 1.5–3.5 min on 16 cores, depending on load |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | a git checkout | `git diff -- docs/samples` stays empty (§4) |
 | `node packages/ablation/scripts/live-gaps.ts` | Node, pnpm | 0 HARM on all three LG cases (§3) |
 | `node packages/ablation/scripts/layer-cost.ts` | Node, pnpm | About 11 ms per request (§5) |
