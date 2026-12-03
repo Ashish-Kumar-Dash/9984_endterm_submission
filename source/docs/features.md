@@ -310,8 +310,8 @@ The 3,110-attack injection campaign is committed and summarised in
   `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
   a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
   gateway), and how many session permissions are live (the revoke kit is asked for only then). A wallet that reads only through
-  the gateway, and a live exit kit (its revoke is broadcast through chain access), are On this computer only when chain
-  access is.
+  the gateway is On this computer only when chain access is; a live exit kit only when both are, since the revoke is
+  sent by your wallet, through the RPC it uses.
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
