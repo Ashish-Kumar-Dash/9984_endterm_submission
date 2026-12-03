@@ -21,15 +21,15 @@ export function PrivacyReceipt({ events }: { events: readonly unknown[] }) {
           <ul className="flex flex-col gap-2">
             {r.parties.map((p, i) => (
               <li key={i} className="min-w-0 break-words">
-                <p className={`font-medium ${p.stopped ? 'text-ok' : 'text-ink'}`}>{p.who}{p.route ? <span className="font-normal text-ink-2"> · {p.route}</span> : null}</p>
+                <p className={`font-medium ${p.stopped ? 'text-ok' : 'text-ink'}`}>{p.who}{p.route ? <span className="font-normal text-ink-3"> · {p.route}</span> : null}</p>
                 <p className="text-ink-2">Saw: {p.saw.join('; ')}</p>
-                <p className="text-ink-2">Why: {p.why}</p>
+                <p className="text-ink-3">Why: {p.why}</p>
               </li>
             ))}
           </ul>
         )}
-        {r.local.length > 0 && <p className="text-ink-2">Stayed on this computer: {r.local.join(', ')}.</p>}
-        <p className="text-ink-2">Tor: {r.tor === 'unused' ? 'not needed, nothing went to an outside party' : r.tor === 'on' ? 'on for everything that went out' : r.tor === 'partly' ? 'on for some of it (see each line)' : 'off, so each party above saw your IP address'}.</p>
+        {r.local.length > 0 && <p className="text-ink-3">Stayed on this computer: {r.local.join(', ')}.</p>}
+        <p className="text-ink-3">Tor: {r.tor === 'unused' ? 'not needed, nothing went to an outside party' : r.tor === 'on' ? 'on for everything that went out' : r.tor === 'partly' ? 'on for some of it (see each line)' : 'off, so each party above saw your IP address'}.</p>
       </div>
     </details>
   );
