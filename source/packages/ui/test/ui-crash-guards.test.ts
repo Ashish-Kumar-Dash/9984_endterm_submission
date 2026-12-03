@@ -34,4 +34,39 @@ describe('UI crash guards', () => {
     act(() => root.unmount());
     vi.restoreAllMocks();
   });
+
+  it('the chat renders with Quote, and selecting reply text offers it while user text does not', async () => {
+    const { Thread } = await import('../app/Chat.tsx');
+    // jsdom has no layout: scrolling the chat column is a no-op here.
+    Element.prototype.scrollTo ??= () => {};
+    const turn = { id: 't1', segments: [{ text: 'send 1 ETH', pasted: false }], events: [], view: null, running: false, error: 'The address is new to you.' };
+    const quotes: string[] = [];
+    const noop = () => {};
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(createElement(Thread, {
+      turns: [turn], selected: null, session: null, onSelect: noop, onAct: noop, onAnswerHash: noop, onAnswerFx: noop,
+      onAnswerClarification: noop, onSuggest: noop, onConnect: noop, onLocal: noop, onQuote: (q: string) => quotes.push(q),
+    } as never)));
+    const select = (node: Node) => act(() => {
+      const r = document.createRange();
+      r.selectNodeContents(node);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    const quoteButton = () => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Quote'));
+    const reply = [...host.querySelectorAll('[data-quotable] *')].find((e) => e.textContent === 'The address is new to you.')!;
+    select(reply);
+    expect(quoteButton()).toBeDefined();
+    act(() => quoteButton()!.click());
+    expect(quotes).toEqual(['> The address is new to you.\n']);
+    const user = [...host.querySelectorAll('p')].find((e) => e.textContent === 'send 1 ETH')!;
+    select(user);
+    expect(quoteButton()).toBeUndefined();
+    act(() => root.unmount());
+    host.remove();
+  });
 });

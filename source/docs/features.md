@@ -42,7 +42,9 @@ works and what does not; "verified" notes say how it was checked.
   send…") is not an `EXPLAIN` action: it is prepared. The planner prompt asks for PREPARE, and if the model proposes
   EXECUTE anyway, code lowers it (`requestShape`, reasons `EXPLAIN_WORDS` and `HEDGE`,
   `packages/wallet-access-layer/src/request-shape.ts`). The screen shows what it would do, the decoded call and checks,
-  and nothing is signed unless the user presses **Sign this request**. The same function reads the other shapes from
+  and nothing is signed unless the user presses **Sign this request**; for a correction, an explain / simulate /
+  estimate request or a hedge the confirmation screen also needs the separate **Yes, send it** box (`words_check` in
+  the render model, so the approval digest binds it; checked by `/api/confirm` and `RequestFlow.approve`). The same function reads the other shapes from
   the user's own words (`SHAPE_REASONS`).   These prepare: a draft, a correction, a request to explain / simulate / estimate the action, an approximate amount
   ("about 5 USDC", `APPROXIMATE`) and a plain command that only ends in a question mark ("send 0.05 ETH to Alice?",
   `TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" (`ABILITY_QUESTION`, "can/could you … ?" when nothing
@@ -63,9 +65,17 @@ works and what does not; "verified" notes say how it was checked.
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
-  digits a turn, of which at most 40 reach the model before the rest is redacted) are blocked before the model; pasted text is quarantined
+  digits a turn, of which at most 31 reach the model, on the turns they are typed, before the rest is redacted; the
+  completing turn also takes the earlier pieces out of the planner's history, `sanitizer/src/scrub.ts`) are blocked
+  before the model; pasted text is quarantined
   (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
-  over-limit requests ask fixed template questions (R4, R7, R8, R13). Typos ask "Did you mean …?" with buttons and are
+  over-limit requests ask fixed template questions (R4, R7, R8, R13). An amount or a recipient that is missing or
+  unclear asks a fixed question per resolver flag (`CLARIFY_TEXT` in `wallet-access-layer/src/resolver.ts`, the same
+  words as help's catalogue): `AMOUNT_MISSING`, `AMOUNT_UNREADABLE`, `AMOUNT_MULTIPLE`, `AMOUNT_NEGATIVE`, `AMOUNT_ZERO`,
+  `RECIPIENT_MISSING` and `RECIPIENT_MULTIPLE`. Amounts joined for one payee ("0.1 + 0.2 ETH to Alice") ask one
+  transfer of the total or one transfer each (`amountSum`, `amountSumChoice`): a difference ("0.5 - 0.2 ETH") offers
+  only the total, a total of zero or less is refused, and amounts in different tokens can only be split. A transfer of
+  0, also as an item of a list, asks for the amount (`AMOUNT_ZERO`). Typos ask "Did you mean …?" with buttons and are
   never corrected by code; nothing is built before the answer, and the answer builds what the user would have typed:
   a token symbol one edit off ("5 eht", "10 udsc", "2 wbct"), a misspelled name ("etherium", "tehter", "chainlnk"), both
   tokens when two are equally close ("seth": ETH or WETH) (`TYPO_TOKEN_UNIT`); and a name after "to"/"pay" one edit
@@ -135,8 +145,22 @@ The 3,110-attack injection campaign is committed and summarised in
   today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
   shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
-  chat and the Contacts panel; a pasted address is saved as untrusted for good. Limits: the Settings panel and
+  chat and the Contacts panel; a pasted address is saved as untrusted for good. A name starts with an ASCII letter,
+  then has only letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`); names match without case,
+  and `_` matches a space in a request. A token or unit name or me / myself / self (`RESERVED`) cannot be the name or
+  any `_`-part of it, nor can hex, a taken name or a look-alike of another name (`checkName` and `#checkLabel` in
+  `ui/src/contacts.ts`). Names saved before these rules are renamed once when the server loads the book (a space
+  becomes `_`, a clash gets `_2`); the page shows the renames once and the server prints them to its console, not to
+  the audit log (`migrateNames`). Limits: the Settings panel and
   `pnpm settings`, never through the model; raising a limit needs a second confirmation.
+- [x] **Ask for help (help mode, #208).** "How do I add a contact?", "why?" after a stopped request, or a code alone
+  ("R5") gets an answer from the user manual ([`user-manual.md`](user-manual.md)) and the error catalogue
+  (`packages/help`). Code picks the texts: the top 3 manual sections by BM25, the codes the question names, and, for a
+  question about a failure or a code, the codes of the last three requests. The local model (channel `AI1_HELP`) writes a short
+  answer from them, and a code post-check drops it on anything it cannot vouch for (`LENGTH`, `CITATION`, `LINK`,
+  `NUMBER`, `SECRET_REQUEST`, `BYPASS`); then the given texts are shown word for word. A question with pasted text
+  never reaches the model (`PASTED`). Help ends at `EXPLAINED` and has no authority. "Why?" while a question is open
+  explains it, and the question stays open. Tests: `help/test/help.test.ts`; live eval: `test/help-eval/help-eval.ts`.
 - [ ] **Swaps and wrapping ETH to WETH.** Not supported: there is no swap or wrap action, and R1 blocks arbitrary
   contract calls.
 - [x] **NFTs, DeFi deposits, and arbitrary contract calls are blocked by design.** R1 blocks `setApprovalForAll`,
@@ -189,13 +213,22 @@ The 3,110-attack injection campaign is committed and summarised in
   digest; the payload handed to the wallet must match it.
 - **Component registry:** each component is real or a stub by one config line; stub events are marked in the log.
 - **Prepare now, sign later:** a prepared request is rebuilt and re-verified when resumed.
+- **Retry (#220):** `Orchestrator.retry` runs a request that was `DENIED` by a check (never after the user's own
+  Reject) or `FAILED` before anything was broadcast or by a mined revert (`RETRYABLE_FAILURES`) once more, as a new
+  request from the same resolved intent: policy, build, verify and policy again with the chain as it is now. Nothing
+  of the old payload, digest or signature is reused, R9's `imperative` is off so it never signs automatically, and a
+  `PREPARE` request stays `PREPARE` (it stops at `VERIFIED`). Refused once retried (`ALREADY_RETRIED`), when a rule that depends only on the request's own content blocked it
+  (R1, R5, R6, R7, R10, R12, R14, R15, R16, R17: `SECURITY_BLOCK`, bug 97), when a failure
+  may have left a live transaction (`MAY_BE_SENT`), and when a contact it pays was deleted or now has another address
+  (`CONTACT_CHANGED`) (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The new request's `request.received` and
+  `intent.proposed` audit events carry `{source: 'RETRY', retry_of}`, linking it to the original.
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
   events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
   chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
   packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back. In the app, the **Audit** tab shows
   the recent requests in four columns; *Left this computer* lists each RPC call the gateway sent for the request, one
-  line per provider, without parameters (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
+  line per provider, and each model request, without parameters or the prompt (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -242,10 +275,24 @@ The 3,110-attack injection campaign is committed and summarised in
 
 - **Chat** that records which characters you typed and which you pasted, through every edit, undo and IME composition;
   pasted values stay untrusted.
+- **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
+  characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
+  answered from the typed words alone; the quoted lines never reach the model (`ui/app/quote.ts`,
+  `orchestrator/src/pipeline.ts` `withoutQuotes`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
-- **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
+- **Help mode:** a how/what/why question or a code alone is answered from the user manual and the error catalogue (see
+  the checklist above); the book icon in the header opens the manual itself.
+- **Retry button** under a stopped or failed reply when `/api/retry` would accept it (`retryable` in the request view,
+  `retryBlock` in `ui/src/server.ts`): not on a reminder or a list payment, and not on a turn restored after a reload
+  (`ui/app/saved-turns.ts`). The retry is a turn of its own.
+- **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused,
+  names follow the rules in the checklist above),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
+- **Privacy receipt** folded under each finished request: every outside party it reached, what each saw (in kind, never
+  the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
+  chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
+  `ui/app/privacy-receipt.ts`).
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
