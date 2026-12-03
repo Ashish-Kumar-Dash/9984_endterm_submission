@@ -118,8 +118,15 @@ model_hash: sha256:${validHash}
       resolveModelProfileWithHash('qwen3-1.7b', { ggufPath: filePath, expectedHash: '1'.repeat(64) }),
     ).toThrow(ModelHashMismatchError);
 
-    // Built-in qwen3-4b-2507 has a pinned hash, so a non-matching GGUF is refused even without expectedHash
-    expect(() => resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath })).toThrow(ModelHashMismatchError);
+    // Built-in qwen3-4b-2507 carries the reference build's digest. Another build (another publisher's Q4_K_M, the
+    // model chosen in Docker) is used and reported, not refused: only a pin the user set is enforced.
+    const other = resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath });
+    expect(other.verified).toBe(false);
+    expect(other.profile.model_hash).toBe(sha256);
+    expect(other.referenceMismatch).toEqual({ reference: '85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9', actual: sha256 });
+    // The user's own pin for that file wins over the reference.
+    expect(resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath, expectedHash: sha256 }).verified).toBe(true);
+    expect(() => resolveModelProfileWithHash('qwen3-4b-2507', { ggufPath: filePath, expectedHash: '3'.repeat(64) })).toThrow(ModelHashMismatchError);
 
     const yamlProfile = parseModelProfileYaml(`
 id: custom
@@ -149,14 +156,14 @@ model_hash: ${sha256}
     expect(cfg.modelHash).toBe(sha256);
     expect(cfg.profile?.model_hash).toBe(sha256);
 
-    // Default qwen3-4b-2507 profile refuses a non-matching GGUF even without ACL_LLAMA_MODEL_SHA256
-    expect(() =>
+    // Default qwen3-4b-2507 profile: another build starts, with its own digest (and a warning), not a refusal.
+    expect(
       llmConfigFromEnv({
         ACL_LLM_PROVIDER: 'llamacpp',
         ACL_LLM_API_KEY: 'test-key',
         ACL_LLAMA_MODEL: filePath,
-      }),
-    ).toThrow(ModelHashMismatchError);
+      }).modelHash,
+    ).toBe(sha256);
 
     expect(() =>
       llmConfigFromEnv({
@@ -168,12 +175,23 @@ model_hash: ${sha256}
       }),
     ).toThrow(ModelHashMismatchError);
 
+    // No pin and no file on this machine (the model runs elsewhere): nothing to check, so no refusal.
+    expect(
+      llmConfigFromEnv({
+        ACL_LLM_PROVIDER: 'llamacpp',
+        ACL_LLM_API_KEY: 'test-key',
+        ACL_MODEL_PROFILE: 'qwen3-1.7b',
+        ACL_LLAMA_MODEL: path.join(dir, 'does-not-exist.gguf'),
+      }).modelHash,
+    ).toBeUndefined();
+    // With a pin, the file must be there to check it.
     expect(() =>
       llmConfigFromEnv({
         ACL_LLM_PROVIDER: 'llamacpp',
         ACL_LLM_API_KEY: 'test-key',
         ACL_MODEL_PROFILE: 'qwen3-1.7b',
         ACL_LLAMA_MODEL: path.join(dir, 'does-not-exist.gguf'),
+        ACL_LLAMA_MODEL_SHA256: sha256,
       }),
     ).toThrow(/Model file not found/);
 
