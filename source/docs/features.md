@@ -147,6 +147,9 @@ The 3,110-attack injection campaign is committed and summarised in
   apostrophe match, so the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
   question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
   reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
+  "What is my wallet address?" is answered the same way with the connected account, with no chain read; "what is
+  bob's balance?" gets a short reply that the app reads only your own account (`accountQuestion`,
+  `startAccountAnswer`). "Send to my address" still goes to the pipeline.
 - [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
   status are in the History panel. Allowances are not shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the

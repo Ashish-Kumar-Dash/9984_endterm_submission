@@ -76,7 +76,7 @@ import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, modelAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
-import { balanceQuestion, type BalanceAsk } from './balance-question.ts';
+import { accountQuestion, balanceQuestion, type AccountAsk, type BalanceAsk } from './balance-question.ts';
 import { independenceCheck } from '../app/independence.ts';
 
 /**
@@ -850,7 +850,7 @@ interface Job extends StoppableJob {
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
   /** A typed balance question answered from the chain (balance-question.ts): what was asked, then the read. */
-  balance?: { assets: string[] | null; account: string | null; rows?: BalanceRow[]; failed?: true };
+  balance?: { assets: string[] | null; account: string | null; rows?: BalanceRow[]; failed?: true; kind?: AccountAsk };
 }
 type Segment = { text: string; pasted: boolean };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
@@ -1009,7 +1009,7 @@ function view(job: Job) {
       fx_question: null,
       pending_clarification: null,
       queue: null,
-      balance_answer: job.running ? null : { account: b.account, rows: b.rows ?? null, failed: b.failed === true, network: network.name },
+      balance_answer: job.running ? null : { account: b.account, rows: b.rows ?? null, failed: b.failed === true, network: network.name, ...(b.kind ? { kind: b.kind } : {}) },
     };
   }
   if (job.reminderSaved || job.reminderCancelled) {
@@ -1543,6 +1543,19 @@ function startBalanceAnswer(o: Orchestrator, text: string, ask: BalanceAsk): str
       job.balance!.failed = true;
     })
     .finally(() => { busy = false; job.running = false; });
+  return jobId;
+}
+
+/**
+ * "what is my address?" or "what is bob's balance?" (accountQuestion): answered from what the server already holds, the
+ * connected account, with no model, no chain read and nothing to sign. So the privacy receipt has nothing to list.
+ */
+function startAccountAnswer(o: Orchestrator, text: string, kind: AccountAsk): string {
+  const jobId = randomUUID();
+  const job: Job = { o, logicalRequestId: jobId, eventOffset: 0, segments: [], documents: [], running: false, balance: { assets: [], account, rows: [], kind } };
+  addJob(jobId, job);
+  log.append({ request_id: jobId, event: 'request.received', data: { text_hash: log.textHash(text) } });
+  log.append({ request_id: jobId, event: 'balance.answered', data: { assets: [], kind } });
   return jobId;
 }
 
@@ -2334,6 +2347,8 @@ async function handler(path: string, body: string): Promise<Reply> {
       ? balanceQuestion(text, Object.values(network.registryTokens).map((t) => t.symbol))
       : null;
     if (asked) return withAdmission(() => ({ status: 200, body: { request_id: startBalanceAnswer(o, text, asked) } }));
+    const accountAsk = !continueJob && freshDocIds.length === 0 && input.segments.every((s) => !s.pasted) ? accountQuestion(text) : null;
+    if (accountAsk) return withAdmission(() => ({ status: 200, body: { request_id: startAccountAnswer(o, text, accountAsk) } }));
     // "why?" while a question is open: answered by help, and the question stays open for the next reply.
     const keepPending = openQuestion && isAboutPending(text);
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
