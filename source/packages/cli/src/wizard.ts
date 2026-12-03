@@ -295,17 +295,42 @@ export async function runDockerControlMenu(
   }
 }
 
+function dockerStatusHint(docker: EnvReport['docker']): string {
+  const distro = process.env.WSL_DISTRO_NAME ?? 'your WSL distro';
+  switch (docker.reason) {
+    case 'wsl_integration_disabled':
+      return `Docker Desktop WSL integration is disabled for ${distro}. Enable it in Docker Desktop -> Settings -> Resources -> WSL Integration, then press Enter.`;
+    case 'permission_denied':
+      return 'Docker socket permission denied in WSL. Run `sudo usermod -aG docker $USER && newgrp docker`, then press Enter.';
+    case 'compose_missing':
+      return 'Docker daemon is running, but `docker compose` is missing. Install `docker-compose-plugin` (or update Docker Desktop), then press Enter.';
+    case 'daemon_stopped':
+      return docker.wsl
+        ? 'Docker daemon is not running. Start Docker Desktop on Windows (or `sudo service docker start` inside WSL), then press Enter.'
+        : 'Docker daemon is not running. Start Docker Desktop, then press Enter.';
+    default:
+      return 'Docker is not available. Install or start Docker, then press Enter.';
+  }
+}
+
 export async function runDoctorScreen(appRoot: string, waitForKey = false): Promise<EnvReport> {
   const r = await detectEnvironment(appRoot);
   setStepContext({ subtitle: 'Environment & Hardware Diagnostics' });
   const mark = (ok: boolean, warn = false) => (ok ? green('✓') : warn ? yellow('!') : red('✗'));
+  const via = r.docker.viaWindowsInterop ? ' (Windows interop)' : '';
   const dockerLabel = !r.docker.installed
     ? 'not installed (optional)'
     : r.docker.containerRunning
-      ? 'installed · mp2-acl running'
+      ? `installed${via} · mp2-acl running`
       : r.docker.running
-        ? 'installed · daemon running'
-        : 'installed · daemon stopped';
+        ? `installed${via} · daemon running`
+        : r.docker.reason === 'wsl_integration_disabled'
+          ? 'installed · WSL integration disabled'
+          : r.docker.reason === 'permission_denied'
+            ? 'installed · socket permission denied'
+            : r.docker.reason === 'compose_missing'
+              ? 'installed · compose plugin missing'
+              : `installed${via} · daemon stopped`;
   const gitLabel = r.git.isRepo
     ? `${r.git.branch ?? 'HEAD'}${r.git.aheadOfMain > 0 ? ` (+${r.git.aheadOfMain} ahead of main)` : ''}${r.git.dirty ? ' · uncommitted changes' : ''}`
     : 'not a git checkout';
@@ -406,7 +431,7 @@ export async function runFirstTimeSetup(appRoot: string): Promise<void> {
         report = await detectEnvironment(appRoot);
       }
       if (!report.docker.running) {
-        const retry = await confirm('Docker daemon is not running. Start Docker Desktop, then retry check?', true);
+        const retry = await confirm(dockerStatusHint(report.docker), true);
         if (!retry) continue;
         report = await detectEnvironment(appRoot);
         if (!report.docker.running) continue;
@@ -686,7 +711,7 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
           cur = await detectEnvironment(appRoot);
         }
         if (!cur.docker.running) {
-          await confirm('Docker daemon is not running. Start Docker Desktop, then retry.', true);
+          await confirm(dockerStatusHint(report.docker), true);
           continue;
         }
         const wantGguf = await confirm('Mount a GGUF model in Docker? (No = Stub mode)', true);
@@ -805,7 +830,7 @@ export async function runMainMenu(appRoot: string): Promise<void> {
         continue;
       }
       if (!report.docker.running) {
-        await confirm('Docker daemon is not running. Start Docker Desktop, then press Enter.', true);
+        await confirm(dockerStatusHint(report.docker), true);
         continue;
       }
       await runDockerControlMenu(appRoot, report.docker.bin ?? 'docker', net, v.ACL_LLAMA_MODEL);
@@ -817,7 +842,7 @@ export async function runMainMenu(appRoot: string): Promise<void> {
 
     if (mode === 'docker') {
       if (!report.docker.running) {
-        await confirm('Docker daemon is not running. Start Docker Desktop, then press Enter.', true);
+        await confirm(dockerStatusHint(report.docker), true);
         continue;
       }
       const dockerBin = report.docker.bin ?? 'docker';
