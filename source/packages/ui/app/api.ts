@@ -145,6 +145,8 @@ export interface View {
   cross_turn_secret?: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
+  /** The yes-or-no answer to "can you send…?" (BUGS #110). A yes offers "Initiate payment" (initiate) until pressed. */
+  readiness?: { ready: boolean; answer: string; initiated: boolean } | null;
   pending_clarification: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;
@@ -452,6 +454,8 @@ export function api(token: string) {
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
     answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
+    /** "Initiate payment" on a yes to "can you send…?": a fresh request with the same words, ending on the confirm screen. */
+    initiate: (request_id: string) => post<{ request_id: string }>('initiate', { request_id }),
     /** Trusted UI click on a clarification candidate button. */
     answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidate_id: string) =>
       post<{ request_id: string }>('answer-clarification', { request_id, slot, candidate_id }),
