@@ -449,8 +449,9 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
   text, a PDF with no visible text at all, or an uploaded image without a QR code sets `NO_TEXT_LAYER`.
 - **Text:** one visible block per non-empty line.
 - **Image** (`src/qr.ts`): a PNG or JPEG (up to 16 megapixels) holding a QR code becomes one visible block with the
-  QR's text (light-on-dark codes too), so a payment QR goes through the same checks as a pasted address: a bare address
-  is an unlabelled payee (R13 asks first), an `ethereum:` link gets the EIP-681 checks, a secret blocks it. Only the
+  QR's text (light-on-dark codes too), so a payment QR goes through the same checks as any untrusted document: its
+  address needs an explicit confirmation (R3), an `ethereum:` link gets the EIP-681 checks, a secret blocks it. A
+  payment QR has no pay-to wording, so its address counts as labelled (no `P2_PAYEE_UNLABELLED`). Only the
   first QR is read and other text in the image is not; an image with no readable QR is refused (`no_qr_code`).
 - **Secrets in a document:** what blocks chat blocks the document (`SECRET_BLOCKED`: no blocks at all). A 32-byte value,
   a partial seed phrase or an xpub is replaced in the block (`SECRET_REDACTED`), because a document has nobody to ask.
