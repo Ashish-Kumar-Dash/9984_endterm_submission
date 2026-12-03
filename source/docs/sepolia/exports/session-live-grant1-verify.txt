@@ -1,0 +1,12 @@
+PASS  grant decoded: 0x6f3e1e03f10c1aa387cd88eeabbcc9fe1393573d495bdc290f7c4cd4d3efc724: ETH 0.001 per 86400 s, start 2026-12-02T20:24:00.000Z, expiry 2026-12-09T20:24:00.000Z, delegator 0xBfD2Ea0248ad1E29f108949757628668b72e47D1, delegate 0x7Cbc2dE1F7C5B90a1042D1772526AC03A8a8f07a, recipient none on chain, extra caveats [NonceEnforcer]
+PASS  grant signature: the delegator account accepts the delegation signature (ERC-1271)
+PASS  grant caveats: NativeTokenPeriodTransferEnforcer, ExactCalldataEnforcer, TimestampEnforcer, NonceEnforcer
+PASS  revoke 0xbfcb684fe04a769d53344e9b9a854648b13e9a28dfea2f448f78c20bda165a35: success, disableDelegation from 0xbfd2ea0248ad1e29f108949757628668b72e47d1 in block 12261158
+PASS  disabled now: disabledDelegations / NonceEnforcer say disabled
+PASS  control: 1 wei redemption: succeeds at block 12261157
+PASS  forced over-limit redemption: 0.001000000000000001 ETH reverts (Execution reverted with reason: NativeTokenPeriodTransferEnforcer:transfer-amount-exceeded.) at block 12261157
+INFO  recipient not on chain: 1 wei to 0x5310e083cc907bCCfbe06710606E9D853F95947e succeeds at block 12261157 (the app's binding to 0x9FE20917295041A2162915bB07d901895aCbf402 is app-only)
+PASS  period cap held: 0 redemption(s) since block 12259158; most in one period 0 ETH, cap 0.001
+PASS  nothing after revoke: 0 redemption(s) after block 12261158
+
+ALL PASS
