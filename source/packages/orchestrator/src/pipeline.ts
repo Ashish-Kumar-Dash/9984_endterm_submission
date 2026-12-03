@@ -596,6 +596,7 @@ export class Orchestrator {
         candidates,
         clarifications: input.clarifications ?? [],
         ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
+        ...(input.initiated ? { initiated: true } : {}),
       });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
     if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
@@ -610,7 +611,8 @@ export class Orchestrator {
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
-    if (input.skip_auto_redeem) this.imperative.set(request_id, false);
+    // "Initiate payment" (BUGS #110) always ends on the confirmation screen, never signed by the session key.
+    if (input.skip_auto_redeem || input.initiated) this.imperative.set(request_id, false);
     else if (shape) this.imperative.set(request_id, shape.imperative);
     if (intake.pasted_inline) this.pastedText.add(request_id);
     else this.pastedText.delete(request_id);

@@ -228,6 +228,8 @@ export function tokenNamedInText(symbol: string, text: string): boolean {
 
 /** A planner flag that says its own reading is unsure. It may only make a request safer (lower its mode). */
 const MODEL_DOUBT = /^(?:AMBIGUOUS|CONFLICT|MISSING|UNCLEAR)/;
+/** Shape reasons that only say "this is a question": the planner's ASKS_ABILITY turns them into the yes-or-no one. */
+const ABILITY_OVERRIDES: ReadonlySet<ShapeReason> = new Set(['QUESTION', 'TRAILING_QUESTION', 'NO_COMMAND', 'ABILITY_QUESTION']);
 
 export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'AMBIGUOUS_NUMBER',
@@ -347,6 +349,8 @@ export interface ResolverEnvironment {
   confirmedFxQuote?: FxQuote;
   /** Explicit confirmation of the current USD-to-token conversion quote. */
   fxConversionConfirmed?: boolean;
+  /** The user pressed "Initiate payment" (AccessLayerOptions.initiated): "can you send…?" reads as the command it gave. */
+  paymentInitiated?: boolean;
   fxMaxStaleSec?: number;
   fxMaxSlippageBps?: number;
   fxDepegToleranceBps?: number;
@@ -893,13 +897,21 @@ export class DeterministicResolver {
     // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
     // A time amount ("in 2 hours") sits behind an $amt handle, so its unit, not the text, shows it.
     const timed = intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && TIME_UNIT.test(h.unit ?? ''));
-    const shape = requestShape(intake.text, intent.action, { timed, configuredChainId: configuredChainIdOf(this.env.configuredChain ?? 'sepolia') });
+    const shape = requestShape(intake.text, intent.action, { timed, configuredChainId: configuredChainIdOf(this.env.configuredChain ?? 'sepolia'), initiated: this.env.paymentInitiated === true });
     const shapeReasons: ShapeReason[] = [...shape.reasons];
     // Values the user's own words take back ("…, not to Acme", "…, sorry I meant Alice", "50, no wait, 5": corrections.ts)
     // count as not named below. Such a request is a correction, so it is prepared with the correction note, never sent.
     const takenBack = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? takenBackHandles(intake.text) : new Set<string>();
     if (takenBack.size > 0 && !shapeReasons.includes('CORRECTION')) shapeReasons.push('CORRECTION');
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
+    // The planner reads "can I send…?", "is it possible to pay…?", "kya … bhej sakte ho?" as asking whether it can be sent
+    // (ASKS_ABILITY, BUGS #110): only a plain question becomes the yes-or-no one, so a later time or a hedge still wins,
+    // and the model can only stop a payment, never start one. After "Initiate payment" (the server only offers it for a
+    // ready yes) the button gave the command, so the question no longer stops it; it still ends on the confirm screen.
+    if (shapeReasons.every((r) => ABILITY_OVERRIDES.has(r))) {
+      if (this.env.paymentInitiated === true) shapeReasons.length = 0;
+      else if ((intent.ambiguity_flags ?? []).includes('ASKS_ABILITY')) shapeReasons.splice(0, shapeReasons.length, 'ABILITY_QUESTION');
+    }
     // A document the user attached, and a single payment or approval that takes nothing from any document (a batch must
     // pay it: batch-binding.ts). By "any document", not by handle: an attachment gets a new $doc handle on every turn
     // (a clarification answer re-attaches it), while the plan may still name the first one.
@@ -2220,8 +2232,10 @@ export class DeterministicResolver {
     const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined
       && !(replyGaveAmount && AMOUNT_SHAPES.has(r))
       && !(intake.answer !== undefined && REPLY_CLEARS_SHAPES.has(r)));
+    const abilityAsked = askedShape === 'ABILITY_QUESTION' && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
     if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
-      if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
+      // "Can you send…?" (BUGS #110) is answered yes only when nothing else stops the request; that is known at the end.
+      if (clarifyReasons.length === 0 && blockReasons.length === 0 && !abilityAsked) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);
     }
     // "0.1 + 0.2 ETH to Alice": code asks one total or one transfer each, whatever the plan made of it (a batch, a single
@@ -2323,9 +2337,14 @@ export class DeterministicResolver {
     // Kept once the user chose to pay on the active network anyway, so the screen still warns (P6).
     const docChain = docChainId(extractions, configuredChainId);
     const docChainLabel = docChain === undefined ? undefined : chainLabel(docChain);
+    // The ability question is the only thing stopping the request: the app may answer "yes" (with the policy's verdict).
+    const abilityReady = abilityAsked && blockReasons.length === 0 && clarifyReasons.length === 1 && askFirst === null;
     if (blockReasons.length > 0) {
       status = 'BLOCK_VIOLATION';
       blockReason = blockReasons[0]!;
+    } else if (abilityReady) {
+      status = 'HALT_CLARIFY';
+      clarificationQuestion = SHAPE_QUESTION.ABILITY_QUESTION!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
       clarificationQuestion = askFirst ?? coverageQuestion ?? ((domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
@@ -2384,7 +2403,7 @@ export class DeterministicResolver {
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,
-      request_shape: { imperative, reasons: shapeReasons, ...(mode !== intent.mode ? { lowered_from: intent.mode } : {}) },
+      request_shape: { imperative, reasons: shapeReasons, ...(mode !== intent.mode ? { lowered_from: intent.mode } : {}), ...(abilityAsked ? { ability_ready: abilityReady } : {}) },
     };
 
     return ResolvedIntent.parse(resolvedIntent);
