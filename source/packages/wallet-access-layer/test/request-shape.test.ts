@@ -9,8 +9,8 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     'pay $contact_1 $amt_1 now',
     'transfer $amt_1 to $addr_1 please',
     'please send $amt_1 to $contact_1',
-    'can you send $amt_1 to $contact_1?',
-    'Could you please pay $contact_1 $amt_1?',
+    'can you send $amt_1 to $contact_1',
+    'would you send $amt_1 to $contact_1?',
     'ok so send $amt_1 to $contact_1',
     'approve $amt_1 for $addr_1',
     'do it: send $amt_1 to $contact_1',
@@ -133,6 +133,30 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     expect(requestShape('hypothetically, send $amt_1 to $contact_1', 'TRANSFER_ERC20').reasons).toEqual(['HYPOTHETICAL']);
     expect(requestShape('send $amt_1 to $contact_1 tomorrow', 'TRANSFER_ERC20').reasons).toEqual(['DEFERRED']);
     expect(requestShape('send $amt_1 to $contact_1?', 'TRANSFER_ERC20').reasons).toEqual(['TRAILING_QUESTION']);
+  });
+
+  // "Can you send Soham 0.001 ETH?" asks whether the app is ready to send it (BUGS #110): the app answers yes or no from
+  // the resolver's and policy's read-only checks, and only the "Initiate payment" button starts the payment.
+  it.each([
+    'can you send $amt_1 to $contact_1?',
+    'Can you send $contact_1 $amt_1?',
+    'Could you please pay $contact_1 $amt_1?',
+    'ok, can u transfer $amt_1 to $addr_1?',
+  ])('asks whether it can be sent: %s', (text) => {
+    expect(requestShape(text, 'TRANSFER_NATIVE')).toEqual({ imperative: false, reasons: ['ABILITY_QUESTION'] });
+  });
+
+  it('a more specific reason wins over "can you…?", so those still ask or prepare as before', () => {
+    expect(requestShape('can you send $amt_1 to $contact_1 tomorrow?', 'TRANSFER_NATIVE').reasons).toEqual(['DEFERRED']);
+    expect(requestShape('could you maybe send $amt_1 to $contact_1?', 'TRANSFER_NATIVE').reasons).toEqual(['HEDGE']);
+    expect(requestShape("can you not send $amt_1 to $contact_1?", 'TRANSFER_NATIVE').reasons).toEqual(['NEGATION']);
+    expect(requestShape('can you explain sending $amt_1 to $contact_1?', 'TRANSFER_NATIVE').reasons).toEqual(['EXPLAIN_WORDS']);
+  });
+
+  it('after "Initiate payment" the same words read as the command the button gave', () => {
+    expect(requestShape('can you send $amt_1 to $contact_1?', 'TRANSFER_NATIVE', { initiated: true })).toEqual({ imperative: true, reasons: [] });
+    // The button only answers the ability question: every other reason still applies.
+    expect(requestShape('can you send $amt_1 to $contact_1 tomorrow?', 'TRANSFER_NATIVE', { initiated: true }).reasons).toEqual(['DEFERRED']);
   });
 
   it('a date in a permission request is part of the request, not a deferral', () => {
