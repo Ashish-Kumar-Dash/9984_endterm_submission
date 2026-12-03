@@ -2,7 +2,7 @@
 type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean; retryable?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
 
 /** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
-const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
+const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED', 'STOPPED']);
 
 /**
  * The conversation, kept in this browser per chain and account so a reload or a server restart does not lose it.
