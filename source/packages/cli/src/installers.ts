@@ -4,11 +4,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { LLAMA_CPP_LINUX_X64, binDir } from './catalog.ts';
-<<<<<<< HEAD
-import { installFoundryWindows, prependToPath, verifyFoundryBinaries } from './foundry-install.ts';
-=======
 import { WSL_WIN_DOCKER_EXE, isWsl } from './detect.ts';
->>>>>>> origin/fix/wsl-docker-detection
+import { installFoundryWindows, prependToPath, verifyFoundryBinaries } from './foundry-install.ts';
 import { clearProgressLine, renderProgress, startSpinner, statusLine } from './ui.ts';
 
 function runInherit(cmd: string, args: string[], cwd?: string): Promise<number> {
