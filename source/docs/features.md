@@ -96,8 +96,8 @@ The 3,110-attack injection campaign is committed and summarised in
   the pipeline derives `within_delegation_scope` from it (`orchestrator/src/pipeline.ts`; the `null` in `server.ts` is
   only the default), `orchestrator/src/real.ts` builds `GRANT_PERMISSION` and `REVOKE_PERMISSION`, and `AUTO_REDEEM` signs
   through the session key (`server.ts`, `o.autoRedeem`). `orchestrator/test/session-permissions-anvil.test.ts` runs the
-  whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
-  path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
+  whole lifecycle with the real contracts and signer process. Run live with a real MetaMask on Sepolia (ETH, ERC-7715:
+  [`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md)), including an automatic payment by the session key. Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
   plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
   amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks

@@ -346,9 +346,13 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 5. **MetaMask on its own RPC bypasses the gateway's broadcast gate.** MetaMask refuses to switch its built-in Sepolia to
    the gateway from the page, so the user has to edit it by hand. "Only through this computer's gateway" in Settings
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
-6. **Session permissions** have been tested only with a stubbed wallet and the real contracts' bytecode, not with a real
-   MetaMask on Sepolia. MetaMask's periodic permissions cannot name a recipient, so on that path the recipient is
-   enforced by this app only. The limit and expiry are on chain.
+6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
+   on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
+   automatic in-limit payment signed by the session key with no MetaMask window, over-limit and other-recipient payments
+   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 103, 104 and 106. MetaMask's
+   periodic permissions cannot name a recipient: a forced redemption to another address inside the cap succeeds on chain
+   (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
+   over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.
 7. **Closed: the Sepolia `OutcomeAssertions` bytecode now matches this source.** The old deployment was built from an older
    source. It was redeployed on 2026-12-03 from the pinned build (solc 0.8.38) to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
    `node packages/assertions/scripts/check-deployment.ts` compares the on-chain code with `forge inspect` byte for
