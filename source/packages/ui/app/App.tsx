@@ -224,7 +224,7 @@ export function App() {
     }
   }, [turnsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (session?.from && loadedKey.current === turnsKey) saveTurns(session.chain_id, session.from, turns);
+    if (session?.from && loadedKey.current === turnsKey) saveTurns(session.chain_id, session.from, turns, session.transcripts === 'ON');
   }, [turns]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pasting the server's link into a tab already on this page changes only the hash, which does not reload it,
   // so the new token would never be read. Reload, and takeToken picks it up.

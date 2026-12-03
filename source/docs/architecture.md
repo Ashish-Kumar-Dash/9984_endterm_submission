@@ -133,7 +133,7 @@ to choose. The choice is not saved: a restart goes back to the configured layer.
 | `NONE` | No backend is active |
 
 `SEPOLIA_RPC_URL` replaces all of this with the user's own node (`USER_NODE`), which then becomes the only upstream. See
-the README, [Run on Sepolia](../README.md#4-run-on-sepolia-the-default).
+the README, [Run on Sepolia](../README.md#run-on-sepolia-the-default).
 
 **Before a broadcast.** The gateway recovers the transaction signer (`recoverTransactionAddress`) and calls `rawTxValidator` (`rawTxValidator` in `packages/egress/src/index.ts`, step 6 of
 the listener, and `RpcBackendManager.dispatch`) for every `eth_sendRawTransaction`; the app passes `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`). A
@@ -195,7 +195,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
 | R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
-| R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
+| R10 | No notes or personal data in calldata: the builder has no free-form field, and the built calldata is checked for text and for the user's own words before signing (`disclosure.ts`) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |

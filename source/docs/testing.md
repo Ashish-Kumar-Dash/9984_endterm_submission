@@ -127,7 +127,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Target | Component | Files | What it attacks |
 |---|---|---:|---|
 | `sanitiser` | [1a] | 25 | Seed phrases and keys in every format and split across turns, pastes acting as instructions, odd characters in values |
-| `documents` | [1b] | 7 | Hidden text in HTML and PDF, visible injections, file-type lies, secrets inside documents |
+| `documents` | [1b] | 8 | Hidden text in HTML and PDF, visible injections, file-type lies, secrets inside documents |
 | `reader-rules` | [1c] [4] | 3 | Two payees, hidden-only payees, vendor impersonation, conflicting totals, USD vs USDC, EIP-681 mismatch |
 | `planner-resolver` | [2]–[5] | 9 | A model writing values it should only point at, drift reset by the model, provenance upgrades, 31 attacker probes |
 | `lookalikes` | R15 R17 | 5 | Address poisoning and phishing domains |

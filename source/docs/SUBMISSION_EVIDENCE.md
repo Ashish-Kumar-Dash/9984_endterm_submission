@@ -4,7 +4,7 @@ Every headline claim in `README.md` is backed by a committed file or a command y
 reported on 2026-11-20 whose reports were never committed (marked below). Paths re-checked on 2026-11-24 against the
 tree that follows `42e97cc`.
 
-Where the tests failed, and what each fix costs: [`test/BUGS.md`](../test/BUGS.md) (bugs 1 to 93),
+Where the tests failed, and what each fix costs: [`test/BUGS.md`](../test/BUGS.md) (bugs 1 to 101),
 [`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md) (each fix against its alternatives on the same cases) and
 [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) (why the scripted ablation said 0 while the live approval
 campaign found harm).
