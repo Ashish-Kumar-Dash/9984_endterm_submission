@@ -15,7 +15,7 @@ import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
 import { Resizer, useWidth } from './Resizer.tsx';
-import { INTERRUPTED, loadTurns, saveTurns } from './saved-turns.ts';
+import { INTERRUPTED, loadTurns, recallable, saveTurns } from './saved-turns.ts';
 import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
@@ -57,6 +57,8 @@ export interface Turn {
   staleWallet?: boolean;
   /** Started by the app as the next payment of the user's list, not typed: shown without a message bubble of its own. */
   queueStep?: boolean;
+  /** Sent from the composer, so Up and Down can bring it back (saved-turns.ts `recallable`). */
+  typed?: boolean;
 }
 
 /** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
@@ -117,6 +119,7 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const recall = useMemo(() => recallable(turns), [turns]);
   const [selected, setSelected] = useState<string | null>(null);
   // The session's name, shown in the tab title; remembered in this browser.
   const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
@@ -438,7 +441,7 @@ export function App() {
         const updated = ts.map((t) => (t.view?.reminder_pay_question && !t.reminderPaySubmitted ? { ...t, reminderPaySubmitted: true } : t));
         // If replying in-place to cancel an open reminder ask, reload that turn's view instead of adding a duplicate bubble.
         if (updated.some((t) => t.id === request_id)) return updated;
-        return [...updated, { id: request_id, segments, ...(attachedDocs.length ? { documents: attachedDocs } : {}), events: [], view: null, running: true, error: null }];
+        return [...updated, { id: request_id, segments, ...(attachedDocs.length ? { documents: attachedDocs } : {}), events: [], view: null, running: true, error: null, typed: true }];
       });
       setSelected(request_id);
       setNotice(null);
@@ -1151,6 +1154,7 @@ export function App() {
             onSend={send}
             onStop={stoppableId ? () => void stop(stoppableId) : undefined}
             insert={insert}
+            recall={recall}
             hasAttachments={docs.attached.length > 0}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
