@@ -66,6 +66,10 @@ describe('event lines', () => {
     expect(describeEvent(ev('egress', { kind: 'request', methods: ['eth_call'], tor: true }))).toBe('RPC eth_call via Tor');
     expect(describeEvent(ev('egress', { purpose: 'broadcast', tx_hash: '0x' + 'ab'.repeat(32) }))).toBe('Broadcast 0xabababab…abab');
   });
+
+  it('names a model request as one, not as an RPC call', () => {
+    expect(describeEvent(ev('egress', { kind: 'model', methods: ['model request'], tor: false }))).toBe('Model request');
+  });
 });
 
 describe('ordered pipeline progression', () => {

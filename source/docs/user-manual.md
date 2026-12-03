@@ -129,7 +129,8 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, in MetaMask open the network menu, choose Edit on Sepolia, add the RPC URL http://127.0.0.1:8545 and select it. MetaMask does not let a web page change its built-in Sepolia.
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it, encrypted. Changing this starts a new conversation.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
-- Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it. The Audit tab keeps the full record.
+- The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
+- Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
 
 ## history: History, Session and the trace
 
