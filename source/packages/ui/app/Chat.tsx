@@ -1247,7 +1247,7 @@ export function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedW
       {taint && (
         <label className="flex min-h-11 items-start gap-3 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
-          <span>Part of this came from pasted text or a document. I checked the recipient myself.</span>
+          <span>{rm.fields.some((f) => f.untrusted) ? 'Part of this came from pasted text or a document. I checked the recipient myself.' : 'I checked every character of the address myself.'}</span>
         </label>
       )}
 

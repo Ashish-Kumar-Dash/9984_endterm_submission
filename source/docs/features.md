@@ -103,8 +103,8 @@ The 3,110-attack injection campaign is committed and summarised in
   the pipeline derives `within_delegation_scope` from it (`orchestrator/src/pipeline.ts`; the `null` in `server.ts` is
   only the default), `orchestrator/src/real.ts` builds `GRANT_PERMISSION` and `REVOKE_PERMISSION`, and `AUTO_REDEEM` signs
   through the session key (`server.ts`, `o.autoRedeem`). `orchestrator/test/session-permissions-anvil.test.ts` runs the
-  whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
-  path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
+  whole lifecycle with the real contracts and signer process. Run live with a real MetaMask on Sepolia (ETH, ERC-7715:
+  [`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md)), including an automatic payment by the session key. Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
   plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
   amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
@@ -175,7 +175,7 @@ The 3,110-attack injection campaign is committed and summarised in
 | R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
-| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token) | block |
+| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token). Near tier: 4–5 characters shared with a known address asks for the explicit confirmation and names the address it resembles (bug 93, 103) | block; near tier: explicit confirm |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
 | R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
@@ -207,7 +207,8 @@ The 3,110-attack injection campaign is committed and summarised in
   is fixed per action, so nothing extra can ride along (R10).
 - **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
   The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
-  otherwise the screen says "Simulation-only". In the UI that wallet is a MetaMask account already switched to a smart
+  otherwise the screen says "Simulation-only", or "Simulation not run" when pre-sign simulation was skipped (the
+  default on public RPCs, `pipeline.ts` `renderModelFor`). In the UI that wallet is a MetaMask account already switched to a smart
   account (MetaMask: account details, "Switch to smart account"; EIP-5792 atomic `supported`). Its requests go out as
   one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
   account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks
