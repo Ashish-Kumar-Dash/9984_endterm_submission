@@ -597,8 +597,10 @@ export class Orchestrator {
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
     // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
+    // Both help routes look at the typed words only: a quote (the UI's Quote, "> " lines) is not part of the question.
+    const help = withoutQuotes(intake, input.segments ?? []);
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
-    const codeOnly = helpable && intake.handles.length === 0 && isCodeQuestion(intake.text);
+    const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);
     let { intent, resolved } = codeOnly
       ? helpRoute(request_id)
       : await c.understand(intake, {
@@ -613,7 +615,7 @@ export class Orchestrator {
     // The backup route for a help question ("how do I…?"): it only replaces a plan that asked, did nothing, or only
     // explains (mode EXPLAIN never signs) something other than a transaction or a signature, so it never overrides an action.
     const placed = intent.mode === 'EXPLAIN' ? ['EXPLAIN_TX', 'EXPLAIN_SIGNATURE', 'NONE'].includes(intent.action) : intent.mode !== 'CLARIFY' && intent.action !== 'NONE';
-    if (codeOnly || (helpable && !placed && isHelpQuestion(intake.text, intake.handles.length))) {
+    if (codeOnly || (helpable && !placed && isHelpQuestion(help.text, help.handles.length))) {
       this.log.append({ request_id, event: 'intent.help_routed', data: codeOnly ? { from: 'CATALOGUE_CODE' } : { from_mode: intent.mode, from_action: intent.action } });
       ({ intent, resolved } = helpRoute(request_id));
     }
@@ -634,7 +636,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), withoutQuotes(intake, input.segments ?? []));
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), help);
   }
 
   /**

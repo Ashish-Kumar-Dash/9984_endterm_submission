@@ -180,7 +180,7 @@ const unlabelledPayee = (pi: PolicyInput) =>
   (pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE') && pi.recipient !== null && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_PAYEE_UNLABELLED');
 const r13: Rule = (pi) => [
   ...(pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []),
-  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', 'The document does not say this address is the one to pay.')] : []),
+  ...(unlabelledPayee(pi) ? [fire('R13', 'HALT_CLARIFY', 'Nothing marks this address as the one to pay.')] : []),
 ];
 
 const r14: Rule = (pi) =>
@@ -242,7 +242,7 @@ function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
 
 const TITLE = new Map<string, string>(INVARIANTS.map((i) => [i.id, i.title]));
 
-const UNLABELLED_PAYEE_QUESTION = 'The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay.';
+const UNLABELLED_PAYEE_QUESTION = 'Nothing marks this address as the one to pay. Check it with the sender, then tell me who to pay.';
 
 /** Fixed clarification text, in the order the question is chosen. */
 const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
