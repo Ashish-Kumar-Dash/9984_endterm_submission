@@ -140,12 +140,15 @@ says so; as with batching, the upgrade is the user's choice in MetaMask's own se
 
 Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
 (`buildDisableCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
-`disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen should also work for an ERC-7715
-grant (not yet tried against a real MetaMask). A revoke made outside the app is noticed before the session key signs:
-`autoRedeem` reads `disabledDelegations(hash)` on chain (`isDisabledOnChain`, `pipeline.ts`) and stops the automatic
-payment when it is true, and an unreadable chain counts as disabled. The permission is still *listed* as live here until
-the user revokes it in the app, so the list can show a permission the chain no longer honours (see *Differences from
-the plan*).
+`disabledDelegations(hash)` is true. After a revoke is mined, K6 reads again for up to 30 s
+(`waitUntilDisabled`), since a provider can be a block behind the receipt (bug 109, seen live). Revoking in MetaMask's
+own permissions screen should also work for an ERC-7715 grant (not tried). MetaMask adds a `NonceEnforcer` caveat to
+every ERC-7715 grant, so raising the user's nonce there revokes all of them at once; `isDisabledOnChain` checks both
+`disabledDelegations(hash)` and that nonce (bugs 106, 107). A revoke made outside the app is noticed before the session
+key signs: `autoRedeem` reads it on chain and stops the automatic payment, and an unreadable chain counts as disabled.
+The permission is still *listed* as live here until the user presses Revoke in the app; for a delegation the chain
+already has disabled, that marks it revoked and sends nothing (`ALREADY_REVOKED_ON_CHAIN`), since `disableDelegation`
+would revert.
 
 **Revoking without the app.** `disableDelegation` takes the whole delegation struct, not its hash, and the struct is
 kept only in the encrypted vault, so a user could not build the call from what the app showed. Settings > *Save revoke
@@ -290,7 +293,10 @@ Found running the app on Anvil with Qwen3-4B (fixed, each with a test):
 - With `SESSION_AUTO` saved, the settings API asked about the delegation before the server knew the account, and the
   server crashed at start. The first snapshot now fails closed.
 
-Not run: Sepolia with a real MetaMask (README known limits). On the test laptop's CPU the 4B planner took 145 s for
+Run live on Sepolia with a real MetaMask, ETH only (2026-12-02/03,
+[`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md); runbook and the chain check
+`packages/ui/scripts/verify-session-live.ts` in [`sepolia/SESSION_LIVE_TEST.md`](sepolia/SESSION_LIVE_TEST.md)): an
+automatic payment by the session key, over-limit and other-recipient payments that asked, revoke. On the test laptop's CPU the 4B planner took 145 s for
 "revoke the session permission", over the 120 s default timeout; the Settings Revoke button does not use the model.
 
 What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops

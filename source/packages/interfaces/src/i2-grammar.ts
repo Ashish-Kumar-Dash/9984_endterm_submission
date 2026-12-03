@@ -18,6 +18,8 @@ const WORDS = '[a-z]{2,12}([ -][a-z]{2,12}){0,5}';
 export const PLANNER_AMBIGUITY_FLAGS = [
   'MISSING_RECIPIENT', 'MISSING_AMOUNT', 'MISSING_ASSET', 'MISSING_UNIT', 'MISSING_SPENDER', 'MISSING_PERIOD',
   'AMBIGUOUS_RECIPIENT', 'AMBIGUOUS_AMOUNT', 'AMBIGUOUS_ASSET', 'CONFLICTING_VALUES', 'UNSUPPORTED_ACTION', 'MULTIPLE_ACTIONS',
+  // Not an ambiguity: the user asks whether a payment can be made ("can I send…?"); the app answers yes or no (BUGS #110).
+  'ASKS_ABILITY',
 ] as const;
 /** Periods the resolver's parsePeriodToSeconds accepts without digits from the model. */
 export const PLANNER_PERIODS = ['hour', 'day', 'week', 'month'] as const;
