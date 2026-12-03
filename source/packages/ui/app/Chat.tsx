@@ -8,7 +8,7 @@ import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { formatSize, previewOf } from './documents-api.ts';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
+import { activityOf, describe, DIGEST_GRID, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
 import { useStageProgression } from './useStageProgression.ts';
 import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
@@ -1467,8 +1467,10 @@ export function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedW
 
       <div className="border-t border-line bg-raised/60 px-5 py-4">
         <p className="text-xs text-ink-3">Approval digest. The wallet gets exactly the payload bound to it.</p>
-        <p className="mt-2 grid grid-cols-4 gap-x-3 gap-y-1 font-mono text-[13px] sm:grid-cols-8" aria-label={`Digest ${pending.digest}`}>
-          {groups.map((g, i) => <span key={i} className={i === 0 ? 'rounded bg-accent px-1 text-on-accent' : 'px-1 text-ink-2'}>{g}</span>)}
+        {/* As many columns as the chat column fits (not the window: a wide window can hold a narrow chat), never
+            narrower than a chunk, so the 8-character groups wrap whole instead of overlapping. */}
+        <p className={DIGEST_GRID} aria-label={`Digest ${pending.digest}`}>
+          {groups.map((g, i) => <span key={i} className={`whitespace-nowrap ${i === 0 ? 'rounded bg-accent px-1 text-on-accent' : 'px-1 text-ink-2'}`}>{g}</span>)}
         </p>
       </div>
 

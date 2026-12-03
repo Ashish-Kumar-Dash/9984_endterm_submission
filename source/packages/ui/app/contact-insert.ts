@@ -16,15 +16,13 @@ export function withName(text: string, name: string): string {
   return `${head}${name} `;
 }
 
-/** Input types that are a key typed by the user (a paste, a drop or an IME commit never swap the space). */
-const TYPED = new Set(['insertText', 'insertLineBreak']);
-
 /**
- * The text after the next edit, given the name's trailing space at index `at`: when that edit only types a space or
- * punctuation right after it, the space goes and the typed character takes its place. Any other edit, a pasted
- * character included, is left as it is: replacing the space with pasted text would mark the edit around the name pasted.
+ * The text after the next edit, given the name's trailing space at index `at`: when that edit adds one space or
+ * punctuation character right after it, however it arrived (a key, a paste, an IME commit or autocomplete), the space
+ * goes and the character takes its place. The edit keeps its own provenance: a pasted comma stays pasted, and the word
+ * rule (provenance.ts `effectiveMask`) does not spread a trailing pasted comma onto the typed name before it.
  */
-export function dropAutoSpace(prev: string, next: string, at: number, inputType: string | undefined): string {
-  const typedAfter = TYPED.has(inputType ?? '') && prev.length === at + 1 && prev[at] === ' ' && next.length === prev.length + 1 && next.startsWith(prev);
-  return typedAfter && JOINS.test(next[at + 1]!) ? `${prev.slice(0, at)}${next[at + 1]}` : next;
+export function dropAutoSpace(prev: string, next: string, at: number): string {
+  const addedAfter = prev.length === at + 1 && prev[at] === ' ' && next.length === prev.length + 1 && next.startsWith(prev);
+  return addedAfter && JOINS.test(next[at + 1]!) ? `${prev.slice(0, at)}${next[at + 1]}` : next;
 }

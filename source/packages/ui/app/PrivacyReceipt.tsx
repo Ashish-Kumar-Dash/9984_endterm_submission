@@ -1,5 +1,5 @@
 import { CaretDown, ShieldCheck } from '@phosphor-icons/react';
-import { privacyReceipt, receiptSummary } from './privacy-receipt.ts';
+import { privacyReceipt, receiptSummary, torLine } from './privacy-receipt.ts';
 
 /**
  * "Privacy receipt", folded under each finished request: who outside this computer the request reached, what each saw,
@@ -29,7 +29,7 @@ export function PrivacyReceipt({ events }: { events: readonly unknown[] }) {
           </ul>
         )}
         {r.local.length > 0 && <p className="text-ink-3">Stayed on this computer: {r.local.join(', ')}.</p>}
-        <p className="text-ink-3">Tor: {r.tor === 'unused' ? 'not needed, nothing went to an outside party' : r.tor === 'on' ? 'on for everything that went out' : r.tor === 'partly' ? 'on for some of it (see each line)' : 'off, so each party above saw your IP address'}.</p>
+        <p className="text-ink-3">Tor: {torLine(r)}.</p>
       </div>
     </details>
   );

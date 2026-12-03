@@ -224,7 +224,8 @@ the console still prints every call).
 the chat: who (provider and role, Helios and its upstream, MetaMask's RPC, a remote model, the public chain), what it
 saw in kind ("your address (a balance read)", "the ENS name you looked up", "your IP address" when Tor did not carry
 it), why the app asked (resolve a name, price the amount, cross-check, send the transaction), and whether Tor was on,
-off or on for part of it. Local work (the model on this computer, a local chain) is listed as staying here, and a
+off or on for part of it. Local work (the model on this computer, a local chain, a transaction mined on the local test chain: `chain_id` 31337 on
+the `on_chain` event) is listed as staying here, and a
 request that reached no outside party says "nothing left this machine" (`packages/ui/app/privacy-receipt.ts`; tests:
 `packages/ui/test/privacy-receipt.test.ts`, `privacy-receipt-screen.test.ts`). Model requests were not recorded per
 request before: the model is called directly, not through the gateway. Each live model request is now written as an
