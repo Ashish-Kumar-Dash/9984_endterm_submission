@@ -133,6 +133,20 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
     outside party.` (`packages/ui/app/PrivacyReceipt.tsx`, `privacy-receipt.ts`). A mined Anvil transaction is not this
     case: the receipt lists the public chain for it.
 
+### 11. Balance Question and Independence Check
+- **Input 1:** `what is my USDC balance?`
+  - **Expected Screen:** `EXPLAINED` with the exact amount (for example `12.5 USDC`, never rounded) and `Read from
+    <network> just now for 0x…. No model saw this question, and nothing was signed.` The pipeline panel shows `Balance
+    read from the chain (USDC), no model`. `how do I check my balance?` still gets a help answer (step 8).
+- **Input 2:** Open Settings (the gear). **Independence check** is the first section.
+  - **Expected Screen (Option A, Anvil test account, `llama-server` running):** `4 of 4 run only on this computer.`:
+    Language model, Chain access (RPC), Wallet and Exit kit are all `On this computer`. With stubbed components (no
+    model) it is `3 of 4`: Language model shows `Not running`.
+  - **Expected Screen (Option B, Sepolia, default settings):** `2 of 4`: Chain access is `Outside service` (public
+    Sepolia providers) and Wallet is `Partly outside` (MetaMask's own RPC), each with `To remove it:` (your own node in
+    `SEPOLIA_RPC_URL`; MetaMask through `http://127.0.0.1:8545` with the strict gateway route). After a session
+    permission is granted, Exit kit asks to save the revoke kit.
+
 ---
 
 ## If something is down

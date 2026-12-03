@@ -13,6 +13,7 @@ import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
 import { PrivacyReceipt } from './PrivacyReceipt.tsx';
 import { quotableSelection, quoteText } from './quote.ts';
+import { balanceReply } from './balance-answer.ts';
 
 /** Messages flip up into place from a slight 3D tilt. MotionConfig (main.tsx) drops the movement under reduced motion. */
 const enter = {
@@ -483,6 +484,19 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
         </div>
       );
     case 'EXPLAINED': {
+      if (v.balance_answer) {
+        const { lines, note } = balanceReply(v.balance_answer);
+        return (
+          <div className="space-y-2">
+            {lines.length > 0 && (
+              <ul className="space-y-0.5 font-mono text-[15px] tabular-nums text-ink">
+                {lines.map((l) => <li key={l}>{l}</li>)}
+              </ul>
+            )}
+            <p className="text-[12.5px] text-ink-3">{note}</p>
+          </div>
+        );
+      }
       if (v.reminder_cancelled) {
         return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
       }
