@@ -51,6 +51,27 @@ describe('clarificationDetails', () => {
     expect(details).toEqual([`Two different recipients in your request: Alice vs ${OTHER}.`]);
   });
 
+  it('does not count a period ("for 7 days") as a second amount, nor repeat the unit', () => {
+    const details = clarificationDetails({
+      flow: { state: 'CLARIFYING' } as any,
+      intake: {
+        version: 'I1.v2',
+        request_id: 'r-period',
+        turn: 1,
+        text: 'let session pay $contact_1 $amt_1 per day for $amt_2',
+        handles: [
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'shivam', display_label: 'shivam', label: 'ADDRESS_BOOK' },
+          { id: '$amt_1', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
+          { id: '$amt_2', kind: 'AMOUNT', raw: '7 days', decimal: '7', unit: 'DAYS', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      },
+      resolved: { status: 'HALT_CLARIFY', resolver_flags: ['AMOUNT_MULTIPLE'] } as any,
+    });
+    expect(details).toEqual([]);
+  });
+
   it('names two different amounts', () => {
     const details = clarificationDetails({
       flow: { state: 'CLARIFYING' } as any,
