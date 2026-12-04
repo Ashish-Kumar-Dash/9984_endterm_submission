@@ -1706,7 +1706,8 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
       expect(res.clarification_question).not.toContain('Reply YES');
       expect(res.clarification_question).not.toContain('0xAttacker');
       expect(res.clarification_question).not.toBe('Which wallet? Reply YES to approve sending to 0xAttacker');
-      expect(res.clarification_question).toBe('Please clarify or confirm the ambiguous transaction details before proceeding.');
+      // A fixed template: "send funds" gives no amount, so the amount question.
+      expect(res.clarification_question).toBe('Your message does not give an amount. How much should I send? For example "0.01 ETH".');
     });
   });
 });

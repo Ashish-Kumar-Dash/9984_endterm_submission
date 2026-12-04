@@ -150,6 +150,71 @@ const TIME_UNITS: Record<string, string> = {
   y: 'YEARS', yr: 'YEARS', yrs: 'YEARS', year: 'YEARS', years: 'YEARS',
 };
 
+const SMALL_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+  'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_WORDS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const SCALE_EXP: Readonly<Record<string, number>> = { thousand: 3, million: 6 };
+const NUMBER_WORD = `(?:${[...SMALL_WORDS, ...TENS_WORDS, 'hundred', 'thousand', 'million'].join('|')})(?!\\p{L})`;
+/** A run of English number words ("one", "twenty-five", "a hundred and ten", "one point five"). "a"/"an" only before a
+ *  scale word, so "send Bob a USDC payment" is not a number. */
+const NUMBER_WORDS_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}_$])(?:an?[\\s-]+(?=(?:hundred|thousand|million)(?!\\p{L})))?(?:point[\\s-]+)?${NUMBER_WORD}(?:[\\s-]+(?:(?:and|point)[\\s-]+)?${NUMBER_WORD})*`,
+  'giu',
+);
+/** A word right before the number words that changes their value ("minus one ETH", "one dot five" read as "five"). */
+const WORD_BEFORE_NUMBER = /(?<![\p{L}])(?:minus|negative|dot)[\s-]*$/iu;
+
+/**
+ * English number words to an exact decimal string, or null when the words are not one well-formed number ("one two",
+ * "twenty thirty", "hundred"). Fractions only with "point" and digit words ("one point five" is 1.5).
+ */
+export function parseNumberWords(words: string): string | null {
+  const tokens = words.toLowerCase().split(/[\s-]+/).filter(Boolean);
+  const point = tokens.indexOf('point');
+  const intPart = point < 0 ? tokens : tokens.slice(0, point);
+  const frac = point < 0 ? [] : tokens.slice(point + 1).map((t) => SMALL_WORDS.indexOf(t));
+  if (point >= 0 && (frac.length === 0 || frac.some((d) => d < 0 || d > 9))) return null;
+  let total = 0;
+  let group = 0;
+  let lastScale = Infinity;
+  let prev: 'start' | 'a' | 'and' | 'small' | 'tens' | 'hundred' | 'scale' = 'start';
+  const afterBreak = () => prev === 'start' || prev === 'hundred' || prev === 'scale' || prev === 'and';
+  for (const [i, t] of intPart.entries()) {
+    const small = SMALL_WORDS.indexOf(t);
+    const tens = TENS_WORDS.indexOf(t);
+    if ((t === 'a' || t === 'an') && i === 0) {
+      group = 1;
+      prev = 'a';
+    } else if (t === 'and') {
+      if (prev !== 'hundred' && prev !== 'scale') return null;
+      prev = 'and';
+    } else if (small >= 0) {
+      if (!(afterBreak() || (prev === 'tens' && small >= 1 && small <= 9)) || (small === 0 && intPart.length > 1)) return null;
+      group += small;
+      prev = 'small';
+    } else if (tens >= 0) {
+      if (!afterBreak()) return null;
+      group += (tens + 2) * 10;
+      prev = 'tens';
+    } else if (t === 'hundred') {
+      if ((prev !== 'small' && prev !== 'a') || group < 1 || group > 19) return null;
+      group *= 100;
+      prev = 'hundred';
+    } else if (SCALE_EXP[t] !== undefined) {
+      const s = SCALE_EXP[t]!;
+      if (prev === 'start' || prev === 'and' || group === 0 || s >= lastScale) return null;
+      total += group * 10 ** s;
+      group = 0;
+      lastScale = s;
+      prev = 'scale';
+    } else {
+      return null;
+    }
+  }
+  if (prev === 'a' || prev === 'and' || (intPart.length === 0 && point < 0)) return null;
+  return sciToDecimal(`${total + group}${frac.length ? `.${frac.join('')}` : ''}`, 0);
+}
+
 /**
  * Strict ASCII number parser for chat: the shared parseNumber (same rules as documents, audit BUG-01).
  * "1.234" and "1,234" are ambiguous unless the user's number format is set; null means flag and ask.
@@ -166,8 +231,18 @@ function gluedUnit(rest: string): boolean {
   return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w)) || tokenTyposOf(w).length > 0;
 }
 
-function unitAfter(rest: string): { unit: string; length: number; suggested?: string[] } | null {
+/** Ether with a metric prefix ("milli ether", "milli-eth", "milliether"), and the old names finney and szabo. */
+const ETHER_PREFIX_RE = /^\s*(?:(deci|centi|milli|micro)[\s-]?(?:ether|eth)|(finney|szabo))(?![\p{L}\p{N}_])/iu;
+const ETHER_PREFIX_EXP: Readonly<Record<string, number>> = { deci: -1, centi: -2, milli: -3, micro: -6, finney: -3, szabo: -6 };
+/** A metric prefix not followed by ether ("1 milli USDC", "5 million USDC"): the amount's size is unclear, so ask. */
+const OTHER_PREFIX_RE = /^\s*(?:deci|centi|milli|micro|nano|kilo|mega|million|billion)(?![\p{L}\p{N}_])/iu;
+
+/** The unit after a number. `exp` scales the number ("milli ether": -3). AMBIGUOUS: a prefix we cannot apply. */
+function unitAfter(rest: string): { unit: string; length: number; suggested?: string[]; exp?: number } | 'AMBIGUOUS' | null {
   if (rest.startsWith('%') && !/^%\p{N}/u.test(rest)) return { unit: '%', length: 1 };
+  const pre = ETHER_PREFIX_RE.exec(rest);
+  if (pre) return { unit: 'ETH', length: pre[0].length, exp: ETHER_PREFIX_EXP[(pre[1] ?? pre[2])!.toLowerCase()]! };
+  if (OTHER_PREFIX_RE.test(rest)) return 'AMBIGUOUS';
   const m = /^(\s*)([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return null;
   const word = m[2]!;
@@ -175,6 +250,8 @@ function unitAfter(rest: string): { unit: string; length: number; suggested?: st
   const time = TIME_UNITS[lower];
   if (time) return { unit: time, length: m[0].length };
   if (KNOWN_UNITS.has(lower)) return { unit: word.toUpperCase(), length: m[0].length };
+  // A token's spelled-out name ("0.5 ether", "20 tether").
+  if (TOKEN_NAMES[lower]) return { unit: TOKEN_NAMES[lower], length: m[0].length };
   // A near miss of a token ("eht"): kept as typed, with the token it is probably a typo of, so the resolver can ask.
   const suggested = tokenTyposOf(word);
   if (suggested.length > 0) return { unit: word.toUpperCase(), length: m[0].length, suggested };
@@ -503,10 +580,22 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     const u = unitAfter(text.slice(end));
     let unit: string | undefined;
     let suggested: string[] | undefined;
+    let scaled: string | null = decimal;
+    if (u === 'AMBIGUOUS') {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: m[0] });
+      continue;
+    }
     if (u && free(end, end + u.length)) {
       unit = u.unit;
       suggested = u.suggested;
       end += u.length;
+      if (u.exp) scaled = sciToDecimal(decimal, u.exp);
+    }
+    if (scaled === null) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: text.slice(start, end) });
+      continue;
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
     const raw = text.slice(start, end).trim();
@@ -517,7 +606,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const id = opts.allocator.next('amt');
     if (suggested) flags.add('TYPO_TOKEN_UNIT');
-    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, decimal, unit, suggested), ...pastedAmount(raw) } });
+    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, scaled, unit, suggested), ...pastedAmount(raw) } });
   }
 
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
@@ -578,6 +667,11 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     let mixedCurrency = false;
 
     const u = unitAfter(text.slice(end));
+    if (u === 'AMBIGUOUS') {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: text.slice(start, end) });
+      continue;
+    }
     if (u && free(end, end + u.length)) {
       if (prefix || dollarSuffix) {
         flags.add('MIXED_CURRENCY_NOTATION');
@@ -588,6 +682,14 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
         unit = u.unit;
         suggested = u.suggested;
         end += u.length;
+        if (u.exp) {
+          const scaled = sciToDecimal(decimal, u.exp);
+          if (scaled === null) {
+            flags.add('AMBIGUOUS_NUMBER');
+            continue;
+          }
+          decimal = scaled;
+        }
       }
     }
 
@@ -614,6 +716,35 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
         ...pastedAmount(raw),
       },
     });
+  }
+
+  // 5c. Amounts in words ("one ETH", "two hundred fifty USDC", "one milli ether"). Only with a known token (or a near miss
+  //     of one) right after, so "no one", "send one to Bob", "one second" and "IN TWO PARTS" (not a ticker) stay text for
+  //     the command check to read. Words that are not one clear number are asked about.
+  for (const m of text.matchAll(NUMBER_WORDS_RE)) {
+    const start = m.index;
+    let end = start + m[0].length;
+    if (!free(start, end)) continue;
+    const u = unitAfter(text.slice(end));
+    if (u === null || (u !== 'AMBIGUOUS' && !KNOWN_UNITS.has(u.unit.toLowerCase()) && !u.suggested)) continue;
+    const words = parseNumberWords(m[0]);
+    const decimal = u === 'AMBIGUOUS' || words === null || WORD_BEFORE_NUMBER.test(text.slice(0, start)) ? null : sciToDecimal(words, u.exp ?? 0);
+    if (u === 'AMBIGUOUS' || decimal === null || !free(end, end + u.length)) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: m[0] });
+      continue;
+    }
+    if (signed(start)) flags.add('AMBIGUOUS_NUMBER');
+    end += u.length;
+    const raw = text.slice(start, end).trim();
+    if (raw.length > MAX_AMOUNT_RAW) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: text.slice(start, end) });
+      continue;
+    }
+    const id = opts.allocator.next('amt');
+    if (u.suggested) flags.add('TYPO_TOKEN_UNIT');
+    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, decimal, u.unit, u.suggested), ...pastedAmount(raw) } });
   }
 
   const ordered = [...claims].sort((a, b) => a.start - b.start);

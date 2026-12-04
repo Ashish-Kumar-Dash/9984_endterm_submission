@@ -675,6 +675,8 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
   [/^AMBIGUOUS_.*AMOUNT/, CLARIFY_TEXT.AMOUNT_MULTIPLE],
+  // The model gave no usable plan (often a timeout while it was busy): say so, not the generic question.
+  [/^LLM_FAILURE$/, 'The model could not read this request (no answer in time, or an unusable one), so nothing was prepared. Please send it again.'],
 ];
 
 /** Whether the words put a minus sign right before this amount handle ("send -$amt_1"; the handle holds the unsigned value). */
@@ -804,6 +806,11 @@ function clarificationTemplate(
   }
   const names = intake.handles.flatMap((h: Handle) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   if (names.length > 1) return `Which contact did you mean: ${names.join(', ')}?`;
+  // A payment with no amount we could read ("send some ether to Bob"): say what is missing instead of the generic text.
+  const payment = isTransfer || /\b(?:send|pay|transfer)\b/i.test(intake.text);
+  if (payment && !resolved.amount && !resolved.batch?.length && !intake.handles.some((h: Handle) => h.kind === 'AMOUNT')) {
+    return CLARIFY_TEXT.AMOUNT_MISSING;
+  }
   return 'Please clarify or confirm the ambiguous transaction details before proceeding.';
 }
 

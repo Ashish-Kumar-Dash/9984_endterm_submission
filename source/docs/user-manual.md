@@ -35,6 +35,7 @@ changes. Steps are written as bullets.
 ## send-eth: Sending ETH
 
 - Type for example: send 0.001 ETH to Alice, or send 0.001 ETH to 0x… with the full address.
+- The amount can be in words when the token follows (send two ETH to Alice), and ETH can be given in smaller units: one milli ether is 0.001 ETH, and finney also works. Write a million in digits: the app asks about "5 million USDC".
 - The app checks the request and shows the confirmation screen (Review before signing). Check the recipient and the amount, then press Sign, or Reject.
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
