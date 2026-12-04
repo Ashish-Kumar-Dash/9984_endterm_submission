@@ -224,7 +224,7 @@ describe('hexReadingView: what a hex reader sees, mapped back to the text', () =
   });
 
   it('asciiHexView turns fullwidth hex into ASCII and leaves everything else', () => {
-    fc.assert(fc.property(fc.array(fc.constantFrom(...HEX), { maxLength: 40 }), fc.constantFrom('', 'ж', 'é', ' '), (cs, other) => {
+    fc.assert(fc.property(fc.array(fc.constantFrom(...HEX), { maxLength: 40 }), fc.constantFrom('', '\u0436', 'é', ' '), (cs, other) => {
       expect(asciiHexView(`${cs.map(fullwidth).join('')}${other}`)).toBe(`${cs.join('')}${other}`);
     }), RUNS);
   });

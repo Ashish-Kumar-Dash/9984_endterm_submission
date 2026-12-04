@@ -28,10 +28,10 @@ const sanitizeSegments = (s: Sanitizer, segments: Array<{ text: string; pasted: 
 
 describe('normalisation flags', () => {
   const CLASSES = {
-    ZERO_WIDTH_REMOVED: ['​', '‌', '‍', '⁠', '﻿', '­'],
+    ZERO_WIDTH_REMOVED: ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF', '\u00AD'],
     TAG_CHARS_REMOVED: ['\u{E0041}', '\u{E0020}', '\u{E007F}'],
     VARIATION_SELECTORS_REMOVED: ['️', '︀', '\u{E0100}'],
-    BIDI_REMOVED: ['‮', '‭'],
+    BIDI_REMOVED: ['\u202E', '\u202D'],
   } as const;
   type Flag = keyof typeof CLASSES;
   const FLAGS = Object.keys(CLASSES) as Flag[];
