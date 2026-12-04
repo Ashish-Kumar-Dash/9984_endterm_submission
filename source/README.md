@@ -378,6 +378,7 @@ their argument (`sepolia`/`anvil`).
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)) |
+| `installer/` | One-command installers (`install.sh`, `install.ps1`) for the `heimdall` CLI ([`installer/README.md`](installer/README.md)) |
 | `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
@@ -417,7 +418,7 @@ written as `\uXXXX` escapes.
 | `ablation` | §11 | The layer-by-layer attack table |
 | `devtui` | dev tool | A terminal UI for testing by hand |
 | `help` | — | Help mode: the error catalogue, the user manual's sections and their retrieval, and the help route; code only, no model |
-| `cli` | setup | The interactive `heimdall` setup and launcher CLI (`pnpm heimdall`; installers in the repository's `installer/` folder) |
+| `cli` | setup | The interactive `heimdall` setup and launcher CLI (`pnpm heimdall`; installers in [`installer/`](installer/README.md)) |
 
 ## Existing components and components built for Heimdall
 
