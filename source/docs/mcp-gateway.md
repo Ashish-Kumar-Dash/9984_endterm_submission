@@ -1,6 +1,6 @@
 # Using `@acl/mcp-gateway` with Claude Code, Cursor, and Codex
 
-`@acl/mcp-gateway` is a **zero-authority MCP stdio server** that lets external AI coding agents (Claude Code, Cursor, Codex) propose Ethereum transfers to the local Heimdall access layer without holding keys, approving transactions, or signing.
+`@acl/mcp-gateway` is a **zero-authority MCP stdio server** that lets external AI coding agents (Claude Code, Cursor, Codex) propose Ethereum transfers to the local Heimdall app without holding keys, approving transactions, or signing.
 
 Every proposal enters the orchestrator tagged as `AGENT_PROPOSED` (`untrusted: true`), passes deterministic validation (`@acl/sanitizer`, `@acl/lookalike`, `@acl/policy`, `@acl/builder`, `@acl/verifier`), and stops at `AWAITING_CONFIRM` until **the user** explicitly confirms or rejects it in the `@acl/ui` web interface.
 

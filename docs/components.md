@@ -16,7 +16,7 @@ service in the request path: everything runs on the user's machine or is a third
 [Eligibility gate](#eligibility-gate-no-team-held-keys-no-unchecked-server-signing)).
 
 **Contents:** [Eligibility gate](#eligibility-gate-no-team-held-keys-no-unchecked-server-signing) ·
-[Existing components](#1-existing-components-used) · [Components built for Heimdall](#2-components-built-for-heimdall-the-access-layer) ·
+[Existing components](#1-existing-components-used) · [Components built for Heimdall](#2-components-built-for-heimdall) ·
 [Signers](#3-the-signers-and-their-limits) · [The model's limits](#4-the-model-what-it-sees-what-it-can-do-what-it-can-never-do) ·
 [Prior art](#5-published-designs-this-builds-on)
 
@@ -55,7 +55,7 @@ third party that the user can replace.
 
 ---
 
-## 2. Components built for Heimdall (the access layer)
+## 2. Components built for Heimdall
 
 All of these are TypeScript packages in `packages/`. They run on the user's computer. Numbers in brackets are the pipeline
 stages from [`source/docs/architecture.md`](../source/docs/architecture.md).
