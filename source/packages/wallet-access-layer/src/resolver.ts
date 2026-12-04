@@ -675,6 +675,8 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
   [/^AMBIGUOUS_.*AMOUNT/, CLARIFY_TEXT.AMOUNT_MULTIPLE],
+  // The model gave no usable plan (often a timeout while it was busy): say so, not the generic question.
+  [/^LLM_FAILURE$/, 'The model could not read this request (no answer in time, or an unusable one), so nothing was prepared. Please send it again.'],
 ];
 
 /** Whether the words put a minus sign right before this amount handle ("send -$amt_1"; the handle holds the unsigned value). */
