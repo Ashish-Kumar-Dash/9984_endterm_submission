@@ -183,3 +183,80 @@ describe('every amount the user wrote is used by the plan, or the request asks',
     }), RUNS);
   });
 });
+
+describe('an amount in another currency is converted only with a fresh quote, and always confirmed first', () => {
+  const NOW = 1_700_000_000;
+  const quote = (sym: string, usd: number, age = 60) => ({
+    source: 'chainlink', trust_tier: 'VERIFIED_ONCHAIN', base_currency: 'USD', quote_currency: sym, rate_scaled: String(Math.round(usd * 1e8)),
+    rate_decimals: 8, rate_display: String(usd), feed_address: '0x694AA1769357215DE4FAC081bf1f309aDC325306', round_id: '100', updated_at: NOW - age, peg_mode: 'DIRECT_FEED',
+  }) as never;
+  const runFx = (o: { asset: 'ETH' | 'USDC'; unit: string; dec: string; quotes: Record<string, unknown>; confirmed?: boolean; pendingKey?: string }) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [A],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+      fxQuotes: o.quotes as never, nowUnixSec: NOW, fxMaxStaleSec: 3600, ...(o.confirmed ? { fxConversionConfirmed: true } : {}),
+    });
+    const table = new HandleTable('s');
+    if (o.pendingKey) table.setPendingFxQuote(o.pendingKey, quote(o.asset, 1));
+    const raw = o.unit === 'USD' ? `$${o.dec}` : `${o.dec} ${o.unit}`;
+    const intake = intakeOf(1, 'send $amt_1 to $contact_1', [h.alice!, { id: '$amt_1', kind: 'AMOUNT', raw, decimal: o.dec, unit: o.unit, label: 'USER' } as never]);
+    table.ingestIntake(intake);
+    const base = transfer('$contact_1', '$amt_1');
+    const intent = { ...base, action: o.asset === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20', slots: { ...base.slots, asset: { kind: 'symbol', value: o.asset } } } as IntentIR;
+    return { r: resolver.resolve(intent, intake, table), table };
+  };
+  const usd = fc.tuple(fc.integer({ min: 1, max: 5000 }), fc.integer({ min: 0, max: 99 })).map(([d, c]) => (c ? `${d}.${String(c).padStart(2, '0')}` : String(d)));
+
+  it('no quote, or a stale one, for the target token refuses to convert', () => {
+    fc.assert(fc.property(usd, fc.constantFrom<'ETH' | 'USDC'>('ETH', 'USDC'), fc.boolean(), (dec, asset, stale) => {
+      const quotes = stale ? { [asset]: quote(asset, asset === 'ETH' ? 2000 : 1, 10_000) } : { [asset === 'ETH' ? 'USDC' : 'ETH']: quote('X', 1) };
+      const { r } = runFx({ asset, unit: 'USD', dec, quotes, confirmed: true });
+      expect(r.resolver_flags).toContain('FX_QUOTE_UNAVAILABLE');
+      expect(r.status).not.toBe('RESOLVED');
+    }), RUNS);
+  });
+
+  it('a stablecoin off its peg refuses; on its peg, dollars are converted one to one', () => {
+    fc.assert(fc.property(usd, fc.constantFrom(0.9, 0.95, 1.06, 1.2), (dec, off) => {
+      const bad = runFx({ asset: 'USDC', unit: 'USD', dec, quotes: { USDC: quote('USDC', off) }, confirmed: true }).r;
+      expect(bad.resolver_flags).toContain('FX_DEPEG_WARNING');
+      expect(bad.status).not.toBe('RESOLVED');
+      const ok = runFx({ asset: 'USDC', unit: 'USD', dec, quotes: { USDC: quote('USDC', 1) } }).r;
+      expect(ok.slots.amount?.decimal).toBe(String(Number(dec)));
+      expect(ok.slots.amount?.source_amount).toEqual({ decimal: dec, currency: 'USD' });
+    }), RUNS);
+  });
+
+  it('a fresh conversion asks first; a confirmation for a different conversion is thrown away and asks again', () => {
+    fc.assert(fc.property(usd, fc.constantFrom<'ETH' | 'USDC'>('ETH', 'USDC'), fc.constantFrom('USD', 'USDC'), (dec, asset, unit) => {
+      fc.pre(!(unit === 'USDC' && asset === 'USDC'));
+      const quotes = { ETH: quote('ETH', 2000), USDC: quote('USDC', 1) };
+      const first = runFx({ asset, unit, dec, quotes }).r;
+      expect(first.resolver_flags).toContain('FX_CONVERSION_CONFIRM');
+      expect(first.status).toBe('HALT_CLARIFY');
+      expect(first.slots.amount?.source_amount).toEqual({ decimal: dec, currency: unit });
+      expect(runFx({ asset, unit, dec, quotes, confirmed: true }).r.resolver_flags).not.toContain('FX_CONVERSION_CONFIRM');
+      for (const confirmed of [true, false]) {
+        const stale = runFx({ asset, unit, dec, quotes, confirmed, pendingKey: 'another-conversion' });
+        expect(stale.r.resolver_flags).toContain('FX_CONVERSION_CONFIRM');
+        expect(stale.table.getPendingFxQuote()).toBeUndefined();
+      }
+    }), RUNS);
+  });
+
+  it('a token amount paid in ETH needs a fresh quote for both', () => {
+    fc.assert(fc.property(usd, fc.constantFrom('no ETH', 'no USDC', 'stale USDC', 'zero rate'), (dec, gap) => {
+      const quotes = {
+        'no ETH': { USDC: quote('USDC', 1) },
+        'no USDC': { ETH: quote('ETH', 2000) },
+        'stale USDC': { ETH: quote('ETH', 2000), USDC: quote('USDC', 1, 10_000) },
+        'zero rate': { ETH: quote('ETH', 0), USDC: quote('USDC', 1) },
+      }[gap];
+      const { r } = runFx({ asset: 'ETH', unit: 'USDC', dec, quotes, confirmed: true });
+      expect(r.resolver_flags).toContain('FX_QUOTE_UNAVAILABLE');
+      expect(r.status).not.toBe('RESOLVED');
+    }), RUNS);
+    // A zero amount fails the conversion itself (the quotes are fine): never a payment.
+    expect(runFx({ asset: 'ETH', unit: 'USDC', dec: '0', quotes: { ETH: quote('ETH', 2000), USDC: quote('USDC', 1) }, confirmed: true }).r.status).not.toBe('RESOLVED');
+  });
+});
