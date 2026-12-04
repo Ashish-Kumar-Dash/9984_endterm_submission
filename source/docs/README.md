@@ -41,7 +41,6 @@ commit that doc gives. Docs that carry their own verification note (for example 
 | [`dev-trace.md`](dev-trace.md) | The developer trace page (`ACL_DEV_UI=1`) |
 | [`worked-example-send.md`](worked-example-send.md) | One "send 0.05 ETH to Alice" request traced through every stage |
 | [`demo-script.md`](demo-script.md) | Demo walkthrough (the architecture diagram is in [`../../diagram/`](../../diagram/)) |
-| [`sepolia/DEMO_SEPOLIA.md`](sepolia/DEMO_SEPOLIA.md) | Live Sepolia demo script |
 | [`sepolia/TRANSACTIONS.md`](sepolia/TRANSACTIONS.md) | Every real Sepolia transaction the team sent, with hashes, checked on chain |
 
 ## Security, privacy, evidence
