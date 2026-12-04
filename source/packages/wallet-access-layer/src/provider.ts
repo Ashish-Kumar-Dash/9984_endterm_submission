@@ -86,5 +86,7 @@ export function resolveProvider(settings: ProviderSettings): ResolvedProvider {
     throw new Error('Security violation (§5.15): llama-server apiKey is mandatory for surface hardening');
   }
   if (kind === 'ollama' && !model) throw new Error('Model provider "ollama" needs a model name (e.g. qwen3:4b)');
-  return { kind, endpoint: chatEndpoint(url), ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}), leavesDevice: false };
+  // Ollama's own /api/chat: its OpenAI-compatible route ignores num_ctx, so a long prompt would be cut to the default 4096.
+  const endpoint = kind === 'ollama' ? `${url.origin}/api/chat` : chatEndpoint(url);
+  return { kind, endpoint, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}), leavesDevice: false };
 }

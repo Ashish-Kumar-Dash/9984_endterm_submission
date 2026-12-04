@@ -61,7 +61,7 @@ open page reloads onto it. Refused (409) while a request runs.
 - `pnpm llama` finds llama-server through `ACL_LLAMA_SERVER`, winget's install folder, or PATH. It passes
   `--device none -ngl 0` (CPU only) unless the Settings panel's model-compute choice (`src/model-compute.ts`) or
   `ACL_LLAMA_GPU=on` selects a GPU, and `--jinja` so the model's own chat template applies.
-- Other settings: `ACL_LLM_THINKING` (off), `ACL_LLM_TIMEOUT_MS` (120000), `ACL_LLAMA_THREADS` (half the logical
+- Other settings: `ACL_LLM_THINKING` (off), `ACL_LLM_TIMEOUT_MS` (300000), `ACL_LLAMA_THREADS` (half the logical
   cores), `ACL_LLAMA_CTX` (8192), `ACL_CAST_PATH` (the verifier's K1 second decoder; found in ~/.foundry/bin
   otherwise). A variable set in the shell wins over `.env`.
 - `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` runs the spine with no model.
