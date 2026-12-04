@@ -1,4 +1,4 @@
-# Architecture: the access layer as built
+# Architecture: Heimdall as built
 
 This document describes the code as it is. Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
