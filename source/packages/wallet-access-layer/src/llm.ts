@@ -73,7 +73,7 @@ export interface LLMRuntimeConfig {
   /**
    * false turns off a thinking model's hidden reasoning before it answers (Qwen3, Qwen3.5). The output schema already
    * holds the answer, and on a CPU the reasoning is most of the latency (about 10x on Qwen3-1.7B). Sent as
-   * `reasoning_effort: "none"` to Ollama and remote providers, and as `chat_template_kwargs.enable_thinking` to
+   * `think: false` to Ollama, `reasoning_effort: "none"` to remote providers, and as `chat_template_kwargs.enable_thinking` to
    * llama-server. Unset sends nothing, so the model's own default applies.
    */
   thinking?: boolean;
@@ -175,6 +175,10 @@ interface BuiltRequest {
   jsonSchema: Record<string, unknown>;
 }
 
+/** Room for the ~4k-token planner prompt plus its answer; Ollama's default is 4096 below 24 GB of VRAM. */
+const OLLAMA_NUM_CTX = 8192;
+const OLLAMA_KEEP_ALIVE = '30m';
+
 export class HardenedLLMClient {
   private readonly config: {
     mode: LLMRuntimeMode;
@@ -274,15 +278,29 @@ export class HardenedLLMClient {
     const { messages, aliases } = this.strict
       ? aliasForRemote(request.messages, request.sensitiveTerms ?? [])
       : { messages: request.messages, aliases: [] as AliasEntry[] };
-    const body = JSON.stringify({
-      ...(this.provider.model ? { model: this.provider.model } : {}),
-      messages,
-      temperature: temp,
-      seed,
-      stream: false,
-      response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema: jsonSchema } },
-      ...this.thinkingFields(),
-    });
+    const body = JSON.stringify(
+      this.provider.kind === 'ollama'
+        ? {
+            model: this.provider.model,
+            messages,
+            stream: false,
+            format: jsonSchema,
+            // The planner prompt alone is ~4k tokens: Ollama's 4096 default (any machine without a big GPU) cuts it.
+            options: { temperature: temp, seed, num_ctx: OLLAMA_NUM_CTX },
+            // Ollama unloads after 5 idle minutes, and reloading plus re-reading the prompt costs minutes on a CPU.
+            keep_alive: OLLAMA_KEEP_ALIVE,
+            ...this.thinkingFields(),
+          }
+        : {
+            ...(this.provider.model ? { model: this.provider.model } : {}),
+            messages,
+            temperature: temp,
+            seed,
+            stream: false,
+            response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema: jsonSchema } },
+            ...this.thinkingFields(),
+          },
+    );
     return { body, messages, aliases, temp, seed, schemaName, jsonSchema };
   }
 
@@ -290,6 +308,7 @@ export class HardenedLLMClient {
     const t = this.config.thinking;
     if (t === undefined) return {};
     if (this.provider.kind === 'llamacpp') return { chat_template_kwargs: { enable_thinking: t } };
+    if (this.provider.kind === 'ollama') return t ? {} : { think: false };
     return t ? {} : { reasoning_effort: 'none' };
   }
 
@@ -476,7 +495,7 @@ export class HardenedLLMClient {
       }
 
       const respJson: any = await resp.json();
-      rawText = respJson.choices?.[0]?.message?.content ?? '';
+      rawText = (this.provider.kind === 'ollama' ? respJson.message?.content : respJson.choices?.[0]?.message?.content) ?? '';
       ok = true;
     } finally {
       clearTimeout(timeout);
@@ -527,7 +546,7 @@ export class HardenedLLMClient {
  *   ACL_LLM_PROVIDER=llamacpp|ollama   ACL_LLM_URL=http://127.0.0.1:11434   ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
  *   ACL_LLM_API_KEY=...                (llama-server only)
  *   ACL_LLM_THINKING=on|off            (default off: on a CPU the hidden reasoning is most of the latency)
- *   ACL_LLM_TIMEOUT_MS=120000          (default 120 s, sized for a 4B model on a laptop CPU)
+ *   ACL_LLM_TIMEOUT_MS=300000          (default 300 s: a cold 4B model on a laptop CPU took ~155 s for one ~4k-token planner call)
  *
  * Always local only: a server has no screen to show the remote-egress preview on, so a remote provider is refused.
  */
@@ -537,7 +556,7 @@ export function llmConfigFromEnv(
 ): LLMRuntimeConfig {
   const kind = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() as ProviderKind;
   const thinking = (env.ACL_LLM_THINKING ?? 'off').trim().toLowerCase();
-  const timeoutMs = Number(env.ACL_LLM_TIMEOUT_MS ?? 120_000);
+  const timeoutMs = Number(env.ACL_LLM_TIMEOUT_MS ?? 300_000);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error(`ACL_LLM_TIMEOUT_MS must be a positive number of milliseconds`);
 
   const profileTarget = overrides.profile ?? overrides.profileId ?? (env.ACL_MODEL_PROFILE?.trim() || 'qwen3-4b-2507');

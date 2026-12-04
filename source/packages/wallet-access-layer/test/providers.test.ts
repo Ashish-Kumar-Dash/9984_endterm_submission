@@ -42,7 +42,7 @@ describe('provider setting', () => {
 
   it('runs Ollama locally only, with a model name and no key', () => {
     expect(resolveProvider({ kind: 'ollama', model: 'qwen3:4b' })).toMatchObject({
-      endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
+      endpoint: 'http://127.0.0.1:11434/api/chat',
       leavesDevice: false,
     });
     expect(() => resolveProvider({ kind: 'ollama' })).toThrow(/model name/);
@@ -180,9 +180,20 @@ describe('local providers', () => {
 
   it('Ollama sends its model name and no Authorization header', async () => {
     const calls = stubFetch();
-    await new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:4b' } }).complete({ messages: [{ role: 'user', content: 'hi' }], schema: Out });
-    expect(calls[0]!.url).toBe('http://127.0.0.1:11434/v1/chat/completions');
-    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({ model: 'qwen3:4b' });
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ message: { content: JSON.stringify({ ok: true }) } }), { status: 200 });
+    });
+    const res = await new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:4b' } }).complete({ messages: [{ role: 'user', content: 'hi' }], schema: Out });
+    expect(res.data).toEqual({ ok: true });
+    expect(calls[0]!.url).toBe('http://127.0.0.1:11434/api/chat');
+    // Ollama's own API: the OpenAI-compatible route ignores num_ctx, so a ~4k-token prompt was cut to 4096.
+    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({
+      model: 'qwen3:4b',
+      format: { type: 'object' },
+      options: { num_ctx: 8192 },
+      keep_alive: '30m',
+    });
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
@@ -202,13 +213,14 @@ describe('thinking switch', () => {
   it('sends nothing unless set, so the model default applies', () => {
     const b = body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' } }));
     expect(b).not.toHaveProperty('reasoning_effort');
+    expect(b).not.toHaveProperty('think');
     expect(b).not.toHaveProperty('chat_template_kwargs');
   });
 
   it('turns reasoning off on Ollama and llama-server in their own words', () => {
-    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: false })).reasoning_effort).toBe('none');
+    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: false })).think).toBe(false);
     expect(body(new HardenedLLMClient({ apiKey: 'k', thinking: false })).chat_template_kwargs).toEqual({ enable_thinking: false });
-    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: true }))).not.toHaveProperty('reasoning_effort');
+    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: true }))).not.toHaveProperty('think');
   });
 });
 
@@ -220,7 +232,7 @@ describe('planner grammar (D-020)', () => {
     let body = '';
     vi.stubGlobal('fetch', async (_u: string, init: { body: string }) => {
       body = init.body;
-      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+      return new Response(JSON.stringify({ message: { content: '{}' } }));
     });
     try {
       await new IntentCompiler(client, new HandleTable('s')).compileIntent({
@@ -233,7 +245,8 @@ describe('planner grammar (D-020)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-    const schema = JSON.parse(body).response_format.json_schema.schema;
+    // Ollama's own API takes the schema as `format`.
+    const schema = JSON.parse(body).format;
     expect(schema).toEqual(intentGrammarSchema());
     expect(JSON.stringify(schema.properties.slots.properties.subject)).toContain('(hash|doc)');
     expect(schema.properties.slots.required).toEqual(Object.keys(schema.properties.slots.properties));

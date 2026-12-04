@@ -560,7 +560,7 @@ Holds every handle with value, kind, provenance, `pasted`, `selected_by`, corrob
   encountered an error. Please clarify your request."
 
 **Model client** (`llm.ts`, `HardenedLLMClient`): OpenAI-compatible chat completions with `response_format` JSON schema,
-temperature and seed from the profile, a timeout (`ACL_LLM_TIMEOUT_MS`, default 120 s), and zod validation of every answer.
+temperature and seed from the profile, a timeout (`ACL_LLM_TIMEOUT_MS`, default 300 s), and zod validation of every answer.
 Modes `LIVE`, `RECORD` and `REPLAY` (fingerprint = profile, model hash, messages, temperature, seed, schema).
 
 **Providers** (`provider.ts`): `llamacpp` (default, 127.0.0.1:8080, API key mandatory), `ollama` (local, no key), `remote`
