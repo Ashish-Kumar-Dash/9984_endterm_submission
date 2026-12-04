@@ -32,6 +32,8 @@ export const AUDIT_EVENTS = [
   // Scheduled payment reminder lifecycle and local MCP transaction-explainer bridge events.
   'reminder.proposed', 'reminder.created', 'reminder.saved', 'reminder.updated', 'reminder.pay_started', 'reminder.snoozed', 'reminder.dismissed',
   'mcp.explain_tx',
+  // A typed balance question answered from a chain read, with no model or plan (ui/src/balance-question.ts, D-044).
+  'balance.answered',
   // The user pressed Stop while the request was still being worked out: its result was dropped, nothing was signed.
   'request.stopped',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',

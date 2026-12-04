@@ -107,11 +107,11 @@ describe('validation', () => {
 describe('privacy level', () => {
 
   it('transcript retention sets whether the audit log keeps raw text', () => {
-    expect(auditLogOptions(DEFAULT_PRIVACY)).toEqual({ keepRawText: false });
-    expect(auditLogOptions({ ...DEFAULT_PRIVACY, transcripts: 'ON' })).toEqual({ keepRawText: true });
+    expect(auditLogOptions(DEFAULT_PRIVACY)).toEqual({ keepRawText: true });
+    expect(auditLogOptions({ ...DEFAULT_PRIVACY, transcripts: 'OFF' })).toEqual({ keepRawText: false });
   });
 
-  it('the defaults keep everything on this machine and keep no transcripts', () => {
-    expect(DEFAULT_PRIVACY).toEqual({ model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'OFF' });
+  it('the defaults keep everything on this machine and keep transcripts', () => {
+    expect(DEFAULT_PRIVACY).toEqual({ model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'ON' });
   });
 });

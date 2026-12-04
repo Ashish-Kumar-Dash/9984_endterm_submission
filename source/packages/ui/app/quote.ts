@@ -25,6 +25,19 @@ export function addQuote(prev: Draft, quote: string): Draft {
   return applyEdit(prev, `${prev.text}${sep}${quote}`, 'pasted', prev.text.length);
 }
 
+/**
+ * Marks the pasted segments the Quote button put in the box (`quote: true`), so the pipeline can tell a quote from
+ * other pasted text without guessing from "> " lines. A segment counts only when it is pasted and its text lies inside
+ * one of `quotes` (the texts addQuote inserted since the last send). Text typed or pasted with a leading ">" is not a
+ * quote. The marker adds no trust: a quoted segment stays pasted.
+ */
+export function markQuotes<S extends { text: string; pasted: boolean }>(segments: readonly S[], quotes: readonly string[]): (S & { quote?: true })[] {
+  return segments.map((s) => {
+    const body = s.text.trim();
+    return s.pasted && body !== '' && quotes.some((q) => q.includes(body)) ? { ...s, quote: true as const } : s;
+  });
+}
+
 type SelectionLike = Pick<Selection, 'isCollapsed' | 'rangeCount' | 'anchorNode' | 'focusNode' | 'toString'>;
 
 /**

@@ -3,6 +3,8 @@
  * one line per provider, so a dozen reads to the same node read as one line. Pure, for the tests.
  */
 
+import { isLocalTestChain } from './privacy-receipt.ts';
+
 type Item = Record<string, unknown>;
 
 const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
@@ -52,12 +54,14 @@ export function disclosedLines(items: readonly unknown[]): string[] {
     if (!raw || typeof raw !== 'object') continue;
     const item = raw as Item;
     if (Array.isArray(item.public_fields)) {
-      lines.push(`Public on chain: ${list(item.public_fields).join(', ')}${str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : ''}`);
+      const tx = str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : '';
+      lines.push(isLocalTestChain(item) ? `Mined on the local test chain, not public${tx}` : `Public on chain: ${list(item.public_fields).join(', ')}${tx}`);
       continue;
     }
     if (str(item.purpose) === 'broadcast' && !str(item.where)) {
       const tx = str(item.tx_hash) ? ` (tx ${short(str(item.tx_hash)!)})` : '';
-      if (item.by === 'wallet') lines.push(`Broadcast by MetaMask, through the RPC MetaMask is set to${tx}`);
+      if (item.by === 'wallet' && item.wallet_route !== 'gateway') lines.push(`Broadcast by MetaMask, through the RPC MetaMask is set to${tx}`);
+      else if (item.by === 'wallet') lines.push(`Broadcast by MetaMask through this app's gateway (route checked)${tx}; where it went is listed here`);
       else if (item.by === 'app') lines.push(`Broadcast by this app through the gateway${tx}; the provider is listed here`);
       // Rows written before this change (2026-11-21): `via` came from the setting, not from the route the request took.
       else lines.push(`Broadcast${tx}${str(item.via) ? ` (setting at the time: ${str(item.via)})` : ''}`);

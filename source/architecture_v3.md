@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. The short current map is [`docs/architecture.md`](docs/architecture.md). Where the v2.1 design (removed; in git history)
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
@@ -417,7 +417,7 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
 
 - **Limits** (`DEFAULT_LIMITS`): 10 MB, 20 pages, 10 s, 512 MB of memory, 200,000 characters, 5,000 blocks. The UI caps
   uploads at 5 MB.
-- **Type** comes from the bytes (`src/raw.ts`, `sniffType`), never the name: PDF, HTML (tags anywhere), text; images and
+- **Type** comes from the bytes (`src/raw.ts`, `sniffType`), never the name: PDF, HTML (tags anywhere), text, image;
   binaries are refused.
 - **Sandbox** (`src/sandbox.ts`, `src/child.ts`): a separate Node process with `--permission --allow-fs-read=<repo>`
   (no writes, no child processes, no workers, no native addons), `--disallow-code-generation-from-strings`, a memory cap,
@@ -446,8 +446,13 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
   drawn inside a clipping path of no area or away from the text (`pdf:clipped`), or a position that could not be
   computed. Annotations,
   form fields, the Info dictionary and XMP metadata become hidden blocks. A page that paints an image but has no visible
-  text, a PDF with no visible text at all, or an uploaded image sets `NO_TEXT_LAYER`.
+  text, a PDF with no visible text at all, or an uploaded image without a QR code sets `NO_TEXT_LAYER`.
 - **Text:** one visible block per non-empty line.
+- **Image** (`src/qr.ts`): a PNG or JPEG (up to 16 megapixels) holding a QR code becomes one visible block with the
+  QR's text (light-on-dark codes too), so a payment QR goes through the same checks as any untrusted document: its
+  address needs an explicit confirmation (R3), an `ethereum:` link gets the EIP-681 checks, a secret blocks it. A
+  payment QR has no pay-to wording, so its address counts as labelled (no `P2_PAYEE_UNLABELLED`). Only the
+  first QR is read and other text in the image is not; an image with no readable QR is refused (`no_qr_code`).
 - **Secrets in a document:** what blocks chat blocks the document (`SECRET_BLOCKED`: no blocks at all). A 32-byte value,
   a partial seed phrase or an xpub is replaced in the block (`SECRET_REDACTED`), because a document has nobody to ask.
 
@@ -485,7 +490,7 @@ role resolved; else `NONE_FOUND`. With `NO_TEXT_LAYER`, nothing resolves (the vi
 **Fallback:** `extractFromDocument()` (`src/index.ts`) runs this with no model at all; attackgen and the developer TUI
 call it. In the app the reader reaches the same `decide()` without labels when it has no model or the model fails
 (§6.4). Two earlier limits
-are closed in code: with near-duplicate contact names ("shivam" and "shivam2") only the best-matching contact names the
+are closed in code: with near-duplicate contact names ("morgan" and "morgan2") only the best-matching contact names the
 vendor, so the weaker match no longer blocks a correct invoice (`rules.ts`, P5); and a `P4_EIP681_MISMATCH` records
 which fields the link disagrees about (`rule_fields`), asks about those, and clears once each has been answered
 (`wallet-access-layer/src/accessLayer.ts`).
@@ -797,7 +802,7 @@ settings store assigned. The clarification question is the first of R13, R7, R5,
 
 | Rule | Question                                                                            |
 | ---- | ----------------------------------------------------------------------------------- |
-| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." |
+| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "Nothing marks this address as the one to pay. Check it with the sender, then tell me who to pay." |
 | R7   | "A value is different from what you said earlier. Which one should be used?"        |
 | R5   | `r5Question`: for a pasted approval, "This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address."; otherwise "<address> is an unknown spender: it is not on your allowlist. Check the address before you approve it." |
 | R8   | `r8Question`: "Please check …" naming the missing slots and the conflicting fields in fixed words (`R8_PARTS`, `SLOT_PARTS`); "Some details are missing or conflicting. Please provide them." when it can name none |
@@ -1273,7 +1278,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 **Precision and UX:**
 
-8. **Closed: near-duplicate contact names** ("shivam" and "shivam2") no longer block a correct invoice: only the
+8. **Closed: near-duplicate contact names** ("morgan" and "morgan2") no longer block a correct invoice: only the
    best-matching contact names the vendor (`candidates/src/rules.ts`, P5; §5.3).
 9. **R8 clarification questions** (`policy.ts`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
 10. **"First time" means not a contact and not paid before from this account:** the app passes the counterparties of

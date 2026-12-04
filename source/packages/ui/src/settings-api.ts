@@ -71,7 +71,7 @@ export interface SettingsApiOptions {
   delegation?: () => { live: boolean; reason: string | null };
 }
 
-/** The safe defaults: confirm everything, the suggested limits per token, local model, direct broadcast, no transcripts. */
+/** The safe defaults: confirm everything, the suggested limits per token, local model, direct broadcast, transcripts kept. */
 export function defaultSettings(tokens: readonly TokenChoice[]): UserSettings {
   return UserSettings.parse({
     version: 'US.v1',

@@ -126,7 +126,8 @@ describe('help post-check: only whole given sentences are exempt (review 2026-11
 
 describe('help answers never show handles', () => {
   it('turns each handle into a generic word, never its value', () => {
-    expect(withoutHandles("Type 'send $amt_1 ETH to $contact_1' or pay $addr_2 for $days_1 days.")).toBe("Type 'send <amount> ETH to <contact>' or pay <address> for <value> days.");
+    expect(withoutHandles("Type 'send $amt_1 ETH to $contact_1' or pay $addr_2 for $days_1 days.")).toBe("Type 'send the amount ETH to your contact' or pay the address for the value days.");
+    expect(withoutHandles("$contact_1 was saved from pasted text.")).not.toMatch(/[<>]/);
   });
 });
 
