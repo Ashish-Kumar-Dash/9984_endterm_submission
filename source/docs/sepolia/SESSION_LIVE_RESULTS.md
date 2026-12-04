@@ -1,4 +1,4 @@
-# Session permissions with a real MetaMask on Sepolia: results (2026-12-02/03)
+# Session permissions with a real MetaMask on Sepolia: results
 
 The run described in [`SESSION_LIVE_TEST.md`](SESSION_LIVE_TEST.md): the user clicking in the app and in MetaMask, the
 app on Sepolia (`pnpm --filter @acl/ui app sepolia`, Qwen3-4B on Ollama), the checks read back from the chain by
@@ -94,7 +94,7 @@ Details in [`test/BUGS.md`](../../test/BUGS.md).
 
 ## Clean up
 
-- The first grant (refused by the app, bug 106) is still live in MetaMask until it expires on 2026-12-09. The app never
+- The first grant (refused by the app, bug 106) stays live in MetaMask until it expires, seven days after it was granted. The app never
   stored it, so the session key never redeems it.
 - The session key holds what is left of its 0.005 ETH gas (Settings > *Return its ETH to my account*).
 - Both grants the app stored are revoked on chain.

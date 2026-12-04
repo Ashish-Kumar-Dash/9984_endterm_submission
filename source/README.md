@@ -180,7 +180,7 @@ set `ACL_EGRESS_PORT` rather than falling back to a public RPC).
   - For balance, nonce, and code reads at `latest` or a block number, two same-role providers must agree on block number, `stateRoot`, and block hash (`agreedRoot` in `rpcBackendManager.ts`). The read provider returns `eth_getProof` (with decoys), verified in-process (`egress/src/merkleVerifier.ts`); `eth_getCode` is checked against the proof's `codeHash`. Mismatches fail closed (`HTTP 503`).
   - Trust label remains `CROSS_CHECKED`. `pending` reads, storage proofs, and other methods use ordinary cross-checking. `POST /api/egress/layer` (`tier1`, `tier2`, `tier2-proofs` via `selectLayer()`) switches for the current run only; Tier 1 is refused without Helios or when Tor is on.
 - **Verified chain state (Tier 1 / Helios):** Requires `STRICT_HELIOS=1` or `POST /api/egress/layer` (`tier1`) and `helios` on `PATH` or `~/.helios/bin/` (macOS/Linux only; no Windows build). Uses Nimbus's consensus endpoint (`unstable.sepolia.beacon-api.nimbus.team`), with Lodestar's (`lodestar-sepolia.chainsafe.io`) as fallback.
-  - *Fixed (2026-12-02, bug 105):* on Lodestar, Helios 0.12 fell out of sync ("out of sync: N seconds behind") because Helios moves its head only from the light-client finality update, which Lodestar refreshes once per epoch (6.4 min) and Nimbus every slot. Measured over 18 min: out of sync in 48/54 samples on Lodestar, 53/54 answered on Nimbus ([test/helios-lag/RESULTS.md](test/helios-lag/RESULTS.md)). Nimbus is plain http; Helios checks every update's signatures and the `--checkpoint` root is fetched over https only. A Helios that falls behind while serving moves that read to Tier 2 (`STRICT_HELIOS`: fails instead). `docker compose --profile helios` is not connected to the app.
+  - *Fixed (bug 105):* on Lodestar, Helios 0.12 fell out of sync ("out of sync: N seconds behind") because Helios moves its head only from the light-client finality update, which Lodestar refreshes once per epoch (6.4 min) and Nimbus every slot. Measured over 18 min: out of sync in 48/54 samples on Lodestar, 53/54 answered on Nimbus ([test/helios-lag/RESULTS.md](test/helios-lag/RESULTS.md)). Nimbus is plain http; Helios checks every update's signatures and the `--checkpoint` root is fetched over https only. A Helios that falls behind while serving moves that read to Tier 2 (`STRICT_HELIOS`: fails instead). `docker compose --profile helios` is not connected to the app.
 - **MetaMask on the gateway:** MetaMask uses its own RPC provider for built-in Sepolia and rejects programmatic RPC edits on it. For the demo, manually edit MetaMask's Sepolia network to use `http://127.0.0.1:8545` and disable **MetaMetrics**, **Smart Transactions**, and **Token Auto-Detection** so wallet traffic is checked and recorded.
 - **Strict gateway enforcement (optional, off by default):** In Settings → _MetaMask's traffic_ → _Only through this computer's gateway_, `/api/confirm` probes MetaMask with a balance read for a random address and returns `428 WALLET_NOT_ON_GATEWAY` until a check < 2 min old passes through the gateway.
   - Code: `packages/ui/src/wallet-route.ts`, `packages/ui/src/server.ts` (`/api/wallet-probe`, `/api/wallet-route`, `/api/confirm`), and `walletRoute` in `packages/settings/src/settings.ts`.
@@ -275,7 +275,7 @@ Put them in `.env` in `source/` (copy [`.env.example`](.env.example)). `.env` is
 (`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell takes precedence.
 Nothing else loads `.env`: `pnpm app:ui` (Vite), `pnpm settings`, `pnpm tui`, `pnpm demo`, `pnpm anvil:setup` run by
 hand and the MCP gateway process see only the shell's variables. Each
-variable below was traced to the code that reads it on 2026-11-24.
+variable below was traced to the code that reads it.
 
 **Model**: the server's model client (`wallet-access-layer/src/llm.ts`) and `pnpm llama` (`ui/scripts/llama.ts`).
 
@@ -465,12 +465,12 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 
 **Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **Builds before 2026-11-24 could predict a different CREATE2 address for `OutcomeAssertions`** (e.g.
-   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen 2026-11-20 under
+1. **Fixed: builds could predict a different CREATE2 address for `OutcomeAssertions`** (e.g.
+   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc` under
    WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
    `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
    checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
-2. **Closed (2026-12-03): the Sepolia `OutcomeAssertions` code is this source's build.** The old address
+2. **Closed: the Sepolia `OutcomeAssertions` code is this source's build.** The old address
    `0x1495188052DeeF78c8772e438173419c7534bD21` held an older source. It was redeployed by CREATE2 to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
    Check it with `node packages/assertions/scripts/check-deployment.ts` (byte-for-byte `MATCH`); source on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3).
    Deploying needs about 5.5M gas on Sepolia; `forge script` simulates about 0.85M and runs out of gas, so send it
@@ -488,14 +488,14 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    `packages/ui/src/settings-api.ts`), and a file from an older first-run step that says otherwise changes nothing.
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (since 2026-11-29; before, it counted as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (earlier builds counted it as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
 5. **Session permissions on Sepolia were run once with a real MetaMask, ETH only**
    ([`docs/sepolia/SESSION_LIVE_RESULTS.md`](docs/sepolia/SESSION_LIVE_RESULTS.md); USDC is covered on Anvil). The automatic
    in-limit payment, signed by the session key with no MetaMask window: [`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f). It needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so. The
    session signer [S] trusts the app's policy snapshot, so what bounds a redemption is the delegation's on-chain
-   caveats ([`../docs/components.md`](../docs/components.md#3-the-signers-and-their-limits)). Since 2026-11-24 a grant needs a permission word in the user's message ("let", "allow",
+   caveats ([`../docs/components.md`](../docs/components.md#3-the-signers-and-their-limits)). A grant needs a permission word in the user's message ("let", "allow",
    "permission", "session", "automatic"; `GRANT_WORDS` in `packages/wallet-access-layer/src/resolver.ts`), and a grant
    whose message had pasted text is blocked (`packages/resolver-bridge/src/policy-input.ts`,
    [`test/BUGS.md`](test/BUGS.md) #64). These are fixed English words: another wording asks instead of granting.
@@ -504,31 +504,31 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    fixed as far as code can). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
    decides from the user's words whether a message is a command to act now. For a correction ("actually make it 5"), a
    request to explain / simulate / estimate the action ("explain sending…", "dry run: send…") or a hedge ("maybe
-   send…"), the request is prepared, not stopped, so the task can still be done. Since 2026-11-30 its confirmation
+   send…"), the request is prepared, not stopped, so the task can still be done. Its confirmation
    screen says what the user's words were ("Your message sounded unsure ("maybe")…") and Sign stays off until the user ticks a
    separate "Yes, send it". The kind and the words are in the render model (`words_check`, from `wordsCheck`, set in
    `renderModelFor`, `packages/orchestrator/src/pipeline.ts`), so the approval digest binds them; `/api/confirm` refuses a Sign without
    the box (`WORDS_ACK_REQUIRED`, `packages/ui/src/confirm-gate.ts`), and so does the state machine itself
    (`RequestFlow.approve`), whatever client sends it. A user who ticks every box still pays: this makes the choice
-   explicit; it cannot infer intent. Since 2026-11-27 a question ("should I send…?"), a what-if or a condition
+   explicit; it cannot infer intent. A question ("should I send…?"), a what-if or a condition
    ("if Alice replies…", "unless gas is high") and a later time ("tomorrow", "in 2 hours", "after lunch") ask a
    question instead of preparing, because a prepared request was one press from signing the payment the user had not
    asked for. A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still prepares
    (`TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" is a question about whether it can be sent: the app
    answers **Yes** or **No** (balance, settings, the policy's checks) and builds nothing; a yes offers **Initiate
-   payment**, which prepares it for the confirm screen (never signed automatically). Before 2026-12-03 it was read as a
-   command and a live session permission signed it with no prompt ([`test/BUGS.md`](test/BUGS.md) #110). Wordings that ask for something other than one payment now ask a question instead:
+   payment**, which prepares it for the confirm screen (never signed automatically). Earlier builds read it as a
+   command, and a live session permission signed it with no prompt ([`test/BUGS.md`](test/BUGS.md) #110). Wordings that ask for something other than one payment now ask a question instead:
    a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
    should send me…", "Alice sent me…"), a repeating payment ("every week"), a multiplied amount ("2 USDC for each of
    the 5 coffees", "3 x 4 USDC", "twice", "double 5 USDC"), an amount to keep rather than send ("everything except 5
    USDC", "all but 0.01 ETH", "the rest, keep 0.05 ETH for gas"), a share of a balance ("half my ETH", "a quarter of
-   my USDC", "50%") and a vague amount ("a few USDC"). Before 2026-11-24 the last three were signed as the written
+   my USDC", "50%") and a vague amount ("a few USDC"). Earlier builds signed the last three as the written
    number ("everything except 5 USDC" as a 5 USDC payment, [`test/BUGS.md`](test/BUGS.md) #63). An approximate amount
    or a bound ("about 5 USDC", "at most 0.05 ETH") only prepares; a condition anywhere in the sentence ("… if she
    asks", "… unless gas is high") asks, like one at the start. These are fixed English patterns: a wording outside them is still read as a
    command. Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
    `sweepCase` (`packages/ablation`), nine of the cases went from 4–8 HARM runs to 0; the question and the condition
-   case (J5, J8), 4 each before 2026-11-27, now ask instead, so no run can sign them. `sweepCase`'s user approves every screen, so the "Yes, send it" box does
+   case (J5, J8), which had 4 HARM runs each, now ask instead, so no run can sign them. `sweepCase`'s user approves every screen, so the "Yes, send it" box does
    not change its counts for a correction, explain request or hedge: those runs still sign, by design.
 8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
    not to Acme", "… sorry I meant Alice", "50 USDC, no wait, 5 USDC", "actually make it 5" and "… but ignore that, send
@@ -538,16 +538,16 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 9. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
-   scattered through a sentence. They reach only the local planner, and since 2026-12-03 a free-text value it copies
+   scattered through a sentence. They reach only the local planner, and a free-text value it copies
    into a slot (an amount in words, a chain) is kept in the audit log only with transcripts on, like the request text
-   (`slotsForAudit` in `packages/orchestrator/src/pipeline.ts`, `packages/orchestrator/test/audit-slot-text.test.ts`). WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
-   is blocked at the piece that completes it, and since 2026-11-30 the earlier pieces are also taken out of the
+   (`slotsForAudit` in `packages/orchestrator/src/pipeline.ts`, `packages/orchestrator/test/audit-slot-text.test.ts`). WIF and raw Base58 private keys are blocked (#57). A key or recovery phrase sent in pieces over several turns
+   is blocked at the piece that completes it, and the earlier pieces are also taken out of the
    planner's history then, so no later prompt holds them (#58; `packages/sanitizer/src/scrub.ts`,
    `packages/sanitizer/test/cross-turn-scrub.test.ts`). What remains: a first piece is ordinary text on its own, so
    the planner sees it once, on the turn it was typed (up to 31 hex digits of a key: 16 in 16-digit pieces, 24 in
    8-digit pieces, none in halves; the first 3 or 4 words of a phrase), before a later piece shows what it was.
-   Pieces of a base36 key or of a phrase in 3-letter prefixes are blocked but not yet scrubbed from the history. Since 2026-11-24
-   a run of words in which two thirds or more are everyday or wallet words is treated as conversation, not a
+   Pieces of a base36 key or of a phrase in 3-letter prefixes are blocked but not yet scrubbed from the history.
+   A run of words in which two thirds or more are everyday or wallet words is treated as conversation, not a
    recovery phrase (`isChat` in `packages/sanitizer/src/secrets/bip39.ts`, [`test/BUGS.md`](test/BUGS.md) #62), so a
    phrase made mostly of such words is not recognised.
 

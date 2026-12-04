@@ -1,7 +1,7 @@
 # Session permissions with a real MetaMask on Sepolia: runbook
 
 How to run the session-permission flow ([`../session-permissions.md`](../session-permissions.md)) end to end against a
-real MetaMask on Sepolia, and check the result from the chain. What the run of 2026-12-02/03 found is in
+real MetaMask on Sepolia, and check the result from the chain. What the recorded run found is in
 [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md).
 
 The user clicks in the app and in MetaMask. Everything else (starting the app, reading the chain, the checks) can be

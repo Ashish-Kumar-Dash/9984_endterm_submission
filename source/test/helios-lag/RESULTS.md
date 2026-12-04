@@ -1,4 +1,4 @@
-# Helios Tier 1 "out of sync": cause and measurements (2026-12-02)
+# Helios Tier 1 "out of sync": cause and measurements
 
 ## Result
 
@@ -29,7 +29,7 @@ earlier probe (`D:/mp2/wt-sepolia-verify/helios-0.12.0.log`, 300 s) shows the sa
 - So it does not depend on checkpoint age or the execution upstream: both runs shared them. The consensus endpoint is
   the only difference.
 
-## Helios 0.12.1 (2026-11-25)
+## Helios 0.12.1
 
 No change here. Its commits are OP Stack (jovian/karst forks, gossip length), Linea deprecation, the verifiable API
 deprecation and EVM memory budgets. No file under `ethereum/src/consensus.rs`, `ethereum/src/rpc`,

@@ -1,6 +1,6 @@
 # Session permissions: design note
 
-Status: **built** (2026-11-17). The user chose the recommended option for every decision below (DPAPI key file;
+Status: **built**. The user chose the recommended option for every decision below (DPAPI key file;
 the enforcers in the table; both grant paths; Settings gated on a live delegation; the app offers to fund the session
 key). Closes README "Known limits" item 2. What was built, and what running it found, is at the end.
 
@@ -18,7 +18,7 @@ the payload, the verifier decodes it twice, the user approves one digest, K6 che
 uses the session key only where R9 says `ALLOW_AUTO`, and the chain's caveat enforcers cap the damage if the session
 key leaks.
 
-## What exists today (checked 2026-11-20)
+## What exists
 
 | Piece | Where | State |
 |---|---|---|
@@ -30,7 +30,7 @@ key leaks.
 | Presets `CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO` | `packages/ui/src/settings-api.ts` | Offered while a delegation is live; without one a saved preset acts as `CONFIRM_ALL`, and the panel says why |
 | `GRANT_PERMISSION` / `REVOKE_PERMISSION` | `interfaces/src/invariants.ts`, `orchestrator/src/pipeline.ts` | Built. No model slots (`slots: []`): code builds the scope from the request (`grantScope`), and the builder makes the payload |
 
-## What is on Sepolia (checked 2026-11-17)
+## What is on Sepolia
 
 Addresses from `documents/Deployments.md` in MetaMask's Delegation Framework repository (not in this repo; v1.3.0, deterministic CREATE2, Sepolia
 listed). Each was then checked with `eth_getCode` against `ethereum-sepolia-rpc.publicnode.com`:
@@ -255,14 +255,14 @@ Differences from the plan above:
   with no prompt, so it may not exceed the hard cap the user set for that token (`GRANT_ABOVE_LIMIT`), and a token with
   no limit set cannot be granted at all (`GRANT_NO_LIMIT`). A grant has no `amount`, so R4 never saw the cap before.
   Nor may it add up to more than the user's daily limit in a day (`GRANT_ABOVE_DAILY_LIMIT`, `grantPerDay`): the cap
-  times the periods that start in a day, 24 for an hourly grant, 1 for a daily or longer one. Before 2026-12-03 an hourly
+  times the periods that start in a day, 24 for an hourly grant, 1 for a daily or longer one. Without this check, an hourly
   grant at the hard cap let the chain release 24 times the daily limit per day, which the app's own daily check never
   sees. Like the app's daily limit, this counts per calendar day, so a window across midnight can see two days' worth.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
 - **Liveness: the vault lists it, the chain decides.** A permission is live when the vault has it as `ACTIVE`, it is
   not past its expiry, and its delegate is this account's session key (`delegation` in `packages/ui/src/server.ts`).
-  Decision 4's chain read is built where it matters since 2026-11-27: `autoRedeem` asks `disabledDelegations(hash)`
+  Decision 4's chain read is built where it matters: `autoRedeem` asks `disabledDelegations(hash)`
   before the session key signs anything with no prompt, and stops the payment when it is true (an unreadable chain
   counts as disabled, so nothing is signed unchecked; `session-permissions-anvil.test.ts` step 6 disables a live
   delegation behind the app's back and checks that nothing is paid). What is still vault-only: the list of live permissions and the
@@ -272,13 +272,13 @@ Differences from the plan above:
 - **What is left this period comes only from the enforcer.** `withinDelegationScope` asks the period enforcer's
   `getAvailableAmount`; when that cannot be read the transfer is outside the delegation and the wallet asks. There is
   no fallback to a sent-this-period figure from the vault. `autoRedeem` asks again just before [S] signs.
-- **A grant needs a permission word in the user's own message** (added 2026-11-24). A plan of `GRANT_PERMISSION`
+- **A grant needs a permission word in the user's own message**. A plan of `GRANT_PERMISSION`
   is accepted only when the typed text has a word such as "let", "allow", "permission", "authorise", "grant",
   "session", "automatic" or "without asking", and no revoke word (`GRANT_WORDS`, `actionInWords` in
   `packages/wallet-access-layer/src/resolver.ts`). Otherwise the request stops with a question
   (`ACTION_NOT_IN_REQUEST`): "pay Alice 10 USDC a day" no longer becomes a 30-day permission. Ending one needs a
   revoke or stop word.
-- **A grant whose message had pasted text is blocked** (added 2026-11-24, `test/BUGS.md` #64). A short paste stays in
+- **A grant whose message had pasted text is blocked** (`test/BUGS.md` #64). A short paste stays in
   the user's words, so its cap, period and expiry were labelled as typed. The bridge now marks such a grant as coming
   from extracted content (`grantPasted` in `packages/resolver-bridge/src/policy-input.ts`), and R6 blocks it. A pasted
   revoke is still allowed, since it only narrows.
@@ -295,7 +295,7 @@ Found running the app on Anvil with Qwen3-4B (fixed, each with a test):
 - With `SESSION_AUTO` saved, the settings API asked about the delegation before the server knew the account, and the
   server crashed at start. The first snapshot now fails closed.
 
-Run live on Sepolia with a real MetaMask, ETH only (2026-12-02/03,
+Run live on Sepolia with a real MetaMask, ETH only (
 [`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md); runbook and the chain check
 `packages/ui/scripts/verify-session-live.ts` in [`sepolia/SESSION_LIVE_TEST.md`](sepolia/SESSION_LIVE_TEST.md)): an
 automatic payment by the session key with no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f)), over-limit and other-recipient payments that asked, revoke. On the test laptop's CPU the 4B planner took 145 s for

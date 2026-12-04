@@ -8,7 +8,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 
 - **Status.** Accepted and implemented on `main` (`pasted` and `limits.token` in `packages/interfaces/src/policy-input.ts`).
 
-- **Problem.** §5.7 R9 and v2.1 M3 say a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
+- **Problem.** R9 requires that a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
   from transaction history is the main address-poisoning path. `PolicyInput` has no field for this, so the policy engine
   cannot see it, and the C4 kit cannot test it. A pasted address with label `USER` could reach ALLOW_AUTO when this was raised.
 - **Proposal.** Add `pasted: z.boolean()` to `Labelled`. R9 requires `pasted === false` on every sensitive slot. Add a
@@ -20,7 +20,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 ### 2. Carry the look-alike match
 
 - **Status.** Not implemented: `lookalike_of_known` is still a boolean in `policy-input.ts`.
-- **Problem.** v2.1 M9 says the R15 message must name the known address it resembles and link the address-book screen.
+- **Problem.** The R15 message should name the known address it resembles and link the address-book screen.
   `PolicyInput.lookalike_of_known` is a boolean, so the engine can only say "looks like a known address".
 - **Proposal.** Replace it with `lookalike: z.strictObject({ slot: z.enum(['recipient', 'spender']), known_address: Address, contact_label: z.string().nullable() }).nullable()`.
   The label is the user's own address-book text, so it is safe to show.
@@ -28,7 +28,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 
 ### 3. Pasted text left in the typed words (`pasted_text`, I1 `pasted_inline`)
 
-- **Status.** Implemented on `main` (2026-11-24, bug 56). Both fields are optional, so existing producers are unchanged.
+- **Status.** Implemented on `main` (bug 56). Both fields are optional, so existing producers are unchanged.
 - **Problem.** A short paste with no paste signal stays in the user's words. The planner reads it as theirs, and only
   addresses, ENS names and amounts in it are marked `pasted`: a saved contact name is not. A pasted "send 0.05 ETH to
   Alice" therefore passed every R9 slot check and could be signed by the session key with no prompt.
@@ -90,7 +90,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 - **Impact.** `policy-input.ts`, `rules.ts`, `invariants.ts` (R18, docs regenerated), `@acl/policy`, the bridge's
   `PolicyContext.user_preferences`, the orchestrator's `Settings.preferences`, `schemas/policy.PolicyInput.schema.json`.
 
-## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 108), 2026-12-03
+## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 108)
 
 - **Problem.** In the live MetaMask session test on Sepolia, R9 refused to auto-sign a payment inside the session
   grant only because its recipient was a contact saved from a paste (`ADDRESS_BOOK_FROM_EXTERNAL`). Yet the user had
@@ -107,7 +107,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
   `schemas/policy.PolicyInput.schema.json`, `@acl/policy` R9, the bridge, the orchestrator. Optional, so existing
   producers and the C4 arbitraries are unchanged. Raised by H2 for the deadline; please review this commit separately.
 
-## Submit segments `quote` marker (UI → orchestrator), raised by H2, 2026-12-04
+## Submit segments `quote` marker (UI → orchestrator), raised by H2
 
 - **Status.** Implemented on `fix/privacy-proposals`.
 - **Problem.** The help route left out a quoted reply by guessing: any pasted segment whose lines all start with ">"

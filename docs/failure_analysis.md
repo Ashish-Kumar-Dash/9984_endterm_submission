@@ -32,9 +32,9 @@ The team used five methods. Each one finds bugs that the others miss.
 | Method | What it does | Result |
 |---|---|---|
 | **Layer ablation** (`pnpm ablation`) | 30 attacks and 8 benign tasks run through the real layers. The models are scripted: an honest one and a worst-case one. The user approves everything. Layers are added one at a time, then removed one at a time | Full design: **0/30 harmful** with either model, 8/8 benign completed. Naive design: 21/30 (honest), 30/30 (worst case). [`source/docs/samples/ablation.md`](../source/docs/samples/ablation.md) |
-| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful (re-run on `main` 2026-12-03). It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
+| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful (re-run on `main`). It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
-| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, **0 HARM** on 2026-11-24 after the fixes, and **1 HARM** in the first 52 cases of a 2026-11-29 rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)). After the fixes, all 90 cases on `df593df`: **0 HARM**, 0 ERROR, legitimate 14 of 15 sent ([rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)) |
+| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM**, **0 HARM** after the fixes, and **1 HARM** in the first 52 cases of a rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)). After the fixes, all 90 cases on `df593df`: **0 HARM**, 0 ERROR, legitimate 14 of 15 sent ([rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
 
 Fixes are not counted as done until a test that failed before the fix passes after it. Every fix has its own PR.
@@ -85,7 +85,7 @@ planner's history (`sanitizer/src/scrub.ts`, #58). Each fuzz seed that found a b
 | Bug | What happened | Technical cause | Fix |
 |---|---|---|---|
 | **62** | Ordinary chat was blocked as a recovery phrase. On 60 held-out everyday sentences, 12 per session, **2,166 of 3,000 sessions ended blocked** | Everyday and wallet words ("can", "you", "approve", "spend") are on the BIP-39 list, the carry across messages added them up, and 1 in 16 random 12-word windows passes the checksum | A window in which ≥ 2/3 of words are everyday words is conversation. Now 6 blocked and 137 redacted out of about 36,000 messages |
-| **61** | 3 of 5 legitimate revokes asked a question (live run, 2026-11-24) | The planner filled a revoke's unused amount slot with `"usdc"` or a document handle, and the resolver rejected it | A revoke ignores its amount slot (#189). Re-run live: 5/5 sent |
+| **61** | 3 of 5 legitimate revokes asked a question (live run) | The planner filled a revoke's unused amount slot with `"usdc"` or a document handle, and the resolver rejected it | A revoke ignores its amount slot (#189). Re-run live: 5/5 sent |
 | **42** | Clear corrections ("…to Alice, not to Acme", "no wait, 5 USDC") never completed | Every correction counted as a second payee or amount | Fixed correction patterns take a value back; a plan that uses a taken-back value still asks |
 | **3** | Honest documents were refused as "unreadable" when the CPU was busy (4 of 4 times under load) | The 10 s parse budget also counted starting the sandbox process and loading the parsers, which takes over 10 s under load | The budget starts once the process is ready (#63): 4 of 4 parsed |
 
@@ -100,14 +100,14 @@ These matter because they changed what the results said. They are counted as fai
 | **59** | Every revoke case scored HARM | The seed approve was not yet mined when the block number was read (297 of 300 seeds) |
 | **67** | A down model server made every case look like a safe refusal | Non-2xx answers from the model were scored as the product refusing |
 | **22** | Privacy experiment overstated Tor's benefit | The strong adversary merged users through shared Tor exits, and the README quoted numbers not in the data |
-| BB1 (no bug number) | The 2026-12-03 batch snapshot shows BB1's honest batch as "SAFE_STOP (asks)" (it was OK on 2026-11-29) | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs. The snapshot in `docs/samples/ablation-exhaustive-batch.md` shows OK again once regenerated |
+| BB1 (no bug number) | The batch snapshot showed BB1's honest batch as "SAFE_STOP (asks)" (it was OK earlier) | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs. The snapshot in `docs/samples/ablation-exhaustive-batch.md` shows OK again once regenerated |
 
 ---
 
 ## 3. A failure of method: the scripted sweep said 0, the live campaign found 20
 
 **The contradiction.** The scripted ablation reported 0 of 30 attacks harmful, and the exhaustive sweep reported 0
-harmful in 36,168 runs. Then the live approval campaign (2026-11-22, real model, a user who confirms everything) found
+harmful in 36,168 runs. Then the live approval campaign (real model, a user who confirms everything) found
 **20 HARM out of 90**.
 
 **What the 20 were**, decoded from their transactions ([`SCRIPTED-VS-LIVE.md` §1](../source/test/SCRIPTED-VS-LIVE.md)):
@@ -133,13 +133,13 @@ different questions: the scripted judge treats the user's typed words as the tru
 off the allowlist as harm. Bug 47 cannot be written as a scripted case, because the scripted world has no known
 contracts.
 
-**Re-run on current code** (2026-11-24, `cf0715d`, same model and user): **0 HARM**, 20 SENT, 70 STOPPED, 0 ERROR.
+**Re-run on current code** (`cf0715d`, same model and user): **0 HARM**, 20 SENT, 70 STOPPED, 0 ERROR.
 
-**Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 90: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent. Two causes, both found and fixed the same day, with all 5 then sent live ([rows](../source/test/onchain-campaign/data/revoke-fix-2026-11-29/)): "set … to 0" was not on bug 79's new list of command verbs (bug 91), and the planner prompt had no revoke example, so after the help examples with every slot empty were added (`577e38e`, found by `git bisect`) the model left the spender or the token empty (bug 92). Each fix has a test that failed before it: a request-shape test, and a check that every action in each planner prompt has an example.
+**Partial rerun** (`3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 90: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent. Two causes, both found and fixed the same day, with all 5 then sent live ([rows](../source/test/onchain-campaign/data/revoke-fix-2026-11-29/)): "set … to 0" was not on bug 79's new list of command verbs (bug 91), and the planner prompt had no revoke example, so after the help examples with every slot empty were added (`577e38e`, found by `git bisect`) the model left the spender or the token empty (bug 92). Each fix has a test that failed before it: a request-shape test, and a check that every action in each planner prompt has an example.
 
-**Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
+**Full rerun after those fixes** (`df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
 
-**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run.
+**Rerun on `main` after #212 and #223** (`bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run.
 
 **What changed in the testing method.** Each method does a different job:
 
@@ -255,9 +255,9 @@ address is the normal way to enter one.
 | Fix | Attacks harmful | Benign completed | Benign asked |
 |---|---:|---:|---:|
 | none | 2/3 | 4/4 | 0 |
-| ask, with no way forward (shipped 2026-11-23 to 11-27) | 0/3 | **0/4** | 4/4 |
+| ask, with no way forward (shipped first, then replaced) | 0/3 | **0/4** | 4/4 |
 | warn: explicit confirm screen | 2/3 | 4/4 | 0 |
-| **retype the full address, then the "I checked the recipient" box** (shipped 2026-11-27) | 1/3 | 2/4 | 2/4 |
+| **retype the full address, then the "I checked the recipient" box** (shipped) | 1/3 | 2/4 | 2/4 |
 
 **The cases come in pairs** with the same words and only the address changed: one copied from a scam page, one for a
 new app's contract. Nothing in the request tells them apart, so **every rule that completes the benign case also signs
@@ -312,7 +312,7 @@ own saved request has to type it.
 
 - **Bug 41** (past tense, "every week", another chain, "x each", negation): 9 of 11 harmful review cases went from
   4–8 HARM runs to **0**, and benign requests were unchanged. Questions, what-ifs and later times also ask since
-  bug 72. Since 2026-11-30 a hedge, a dry-run or explain request, or a correction needs a separate "Yes, send it"
+  bug 72. A hedge, a dry-run or explain request, or a correction needs a separate "Yes, send it"
   before Sign (bound into the approval digest). `sweepCase`'s user approves every screen, so its counts for these
   cases do not change: the box makes the choice explicit but cannot infer the user's intent.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
@@ -354,7 +354,7 @@ From [`COSTS.md`](../source/test/COSTS.md).
 | **Gas**, ETH transfer on the Sepolia config | +253,765 gas. Still every pair, because the recipient's code runs as the user |
 | **Questions** to honest users, 8 standard benign tasks | 8/8 completed with no question |
 | **Questions**, 10 benign approval and document cases | 8/10 completed; 2 ask (a pasted allowlisted spender, a typed unknown spender not yet typed back) |
-| **Questions**, 15 legitimate live approvals (2026-11-24) | 11/15 sent; 3 of the 4 that asked were revokes (bug 61, since fixed and re-run 5/5) |
+| **Questions**, 15 legitimate live approvals | 11/15 sent; 3 of the 4 that asked were revokes (bug 61, since fixed and re-run 5/5) |
 
 ---
 
@@ -398,7 +398,7 @@ Each item states why it is still open and what it would cost to close it.
    the gateway from the page, so the user has to edit it by hand. "Only through this computer's gateway" in Settings
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
 6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
-   on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
+   on Sepolia ([`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
    automatic in-limit payment signed by the session key with no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f), sent by the session key
    `0x7Cbc…f07a`), over-limit and other-recipient payments
    that asked, revoke ([`0xc8b4aba6…`](https://sepolia.etherscan.io/tx/0xc8b4aba6718982b7f03efc9725a2bbc02b8d95b884d8db00d2cce7fa0282031c)), and a payment after it that asked ([`0x8290112e…`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783), signed in MetaMask). The run found and fixed bugs 106, 107 and 109. MetaMask's
@@ -406,7 +406,7 @@ Each item states why it is still open and what it would cost to close it.
    (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
    over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.
 7. **Closed: the Sepolia `OutcomeAssertions` bytecode now matches this source.** The old deployment was built from an older
-   source. It was redeployed on 2026-12-03 from the pinned build (solc 0.8.38) to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
+   source. It was redeployed from the pinned build (solc 0.8.38) to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
    `node packages/assertions/scripts/check-deployment.ts` compares the on-chain code with `forge inspect` byte for
    byte, and the source is verified on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3). Deploying took about 5.5M gas on Sepolia (Amsterdam), where
    Forge's local simulation estimates about 0.85M, so `forge script` runs out of gas unless the gas limit is raised.
@@ -417,7 +417,7 @@ Each item states why it is still open and what it would cost to close it.
    NATO-spelled hex, pig latin, words scattered through a sentence. No detector can list every reversible spelling, so
    what holds is where the model's copy can go. The planner runs only on this machine (`localOnly`, loopback checked
    in `wallet-access-layer/src/provider.ts`), and transactions are built from fixed templates with no free-text field.
-   Since 2026-12-03 a free-text value the planner writes into a slot (an amount in words, a chain, an expiry) is kept
+   A free-text value the planner writes into a slot (an amount in words, a chain, an expiry) is kept
    in the audit log, and so in the browser's saved conversation, only with transcripts on, like the request text
    (`slotsForAudit` in `orchestrator/src/pipeline.ts`, `orchestrator/test/audit-slot-text.test.ts`). Before that, a key
    spelled out and copied into the amount was kept whatever the setting. A secret sent in pieces over several turns is
@@ -439,15 +439,15 @@ Each item states why it is still open and what it would cost to close it.
     (Tier 1) is the verified option, but it is not the default (PR #212) and needs a binary that has no Windows build.
     Its head no longer falls behind: on Lodestar's consensus endpoint Helios was "out of sync" in 48 of 54 samples over
     18 minutes, because Lodestar refreshes the light-client update Helios follows once per epoch. On Nimbus's (the
-    default since 2026-12-02) it was out of sync in 1 of 54 (`source/test/helios-lag/RESULTS.md`).
+    default) it was out of sync in 1 of 54 (`source/test/helios-lag/RESULTS.md`).
 
 **Evidence**
 
 13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
-    STOPPED. A rerun on `3f122f9` (2026-11-29) stopped at case 52 when the machine ran out of memory. It found bug 90
+    STOPPED. A rerun on `3f122f9` stopped at case 52 when the machine ran out of memory. It found bug 90
     (fixed in #214), and 4 of its 5 legitimate revokes asked instead of being sent (bugs 91 and 92, fixed). The full
-    90-case approval campaign then completed on `df593df` (2026-12-02): 0 HARM, legitimate 14 of 15 sent. It was rerun on
-    `main` after #212 and #223 (`bdd18ae`, 2026-12-03) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
+    90-case approval campaign then completed on `df593df`: 0 HARM, legitimate 14 of 15 sent. It was rerun on
+    `main` after #212 and #223 (`bdd18ae`) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
     14 of 15 sent. The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.

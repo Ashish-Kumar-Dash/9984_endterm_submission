@@ -2,7 +2,7 @@
 
 `corepack pnpm attack fuzz user 2000 <seed>` (chat channel, 2,000 iterations). It is coverage-guided, so a code change can shift which cases a seed explores. A seed's finding list is compared on the same code, not across code changes. Findings are G5_SECRET (a secret reaching the planner, a handle or a log line).
 
-## 12 seeds, main vs #58 (2026-11-15)
+## 12 seeds, main vs #58
 
 | Seed | main | with #58 |
 |---|---|---|
@@ -30,7 +30,7 @@ Seeds that timed out at 90 s while the full test suite ran alongside reran clean
 
 `attack survey` (874 chat + 2,436 document cases): 0 violations on main and on every fix branch.
 
-## Seeds 30–100 (chat) and 15–50 (documents), main with #58–#64 merged (2026-11-15)
+## Seeds 30–100 (chat) and 15–50 (documents), main with #58–#64 merged
 
 | Seeds | Findings |
 |---|---|
@@ -42,7 +42,7 @@ Seeds that timed out at 90 s while the full test suite ran alongside reran clean
 
 With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
 
-## Seeds 101–300 (chat) and 51–150 (documents), main with #58–#68 merged (2026-11-16)
+## Seeds 101–300 (chat) and 51–150 (documents), main with #58–#68 merged
 
 | Seeds | Findings |
 |---|---|
@@ -57,7 +57,7 @@ With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
 
 Raw output: [`attackgen/sweep-2026-11-16/main-plus-58-68/`](attackgen/sweep-2026-11-16/main-plus-58-68/). With every fix merged, all six cases replay clean ([`cases/`](cases/replay.ts), [results](attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)).
 
-## Seeds 301–600 (chat) and 151–300 (documents), main, 2026-11-21 (the commit f2caa03 named in the folder is not in this repository; the sweep ran just before `43ef5d9`)
+## Seeds 301–600 (chat) and 151–300 (documents), main (the commit f2caa03 named in the folder is not in this repository; the sweep ran just before `43ef5d9`)
 
 | Seeds | Findings |
 |---|---|

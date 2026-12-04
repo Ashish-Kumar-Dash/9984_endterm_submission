@@ -1,8 +1,6 @@
-# Architecture v3: the access layer as built
+# Architecture: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24, and spot-checked against `65afe948` on 2026-12-03. Where the v2.1 design (removed; in git history)
-says one thing and the code does another, this document follows the code and lists the difference in
-[§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
+This document describes the code as it is. Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
 
 Every statement names the file that implements it, so it can be checked. Paths are relative to `packages/`.
@@ -20,8 +18,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 9. [Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP](#9-runtime-orchestrator-audit-log-vault-egress-settings-ui-mcp)
 10. [Fallbacks: what happens when something fails](#10-fallbacks-what-happens-when-something-fails)
 11. [Limitations](#11-limitations)
-12. [Differences from architecture v2.1](#12-differences-from-architecture-v21)
-13. [Evidence: tests, harness, ablation](#13-evidence-tests-harness-ablation)
+12. [Evidence: tests, harness, ablation](#12-evidence-tests-harness-ablation)
 
 ---
 
@@ -632,7 +629,7 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      anything is built; the resolver sets `request_shape.ability_ready` when it is the only thing stopping the request,
      and the app answers yes or no from it, the policy verdict and one balance read (`ui/src/readiness.ts`). Its
      "Initiate payment" button resubmits the words with `initiated`, which removes `ABILITY_QUESTION` (and those plain question reasons) and turns R9's
-     automatic signing off, so it ends on the confirm screen (BUGS #110); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
+     automatic signing off, so it ends on the confirm screen (BUGS #110); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
      its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
      `UNUSED_NUMBER`; these prepare. `AMOUNT_WORDS` (a word that changes the amount: "`$amt` cents of USDC", "`$amt`
      thousand", "plus tip", "worth of") asks. A command is something the words show: when no other reason fired and no
@@ -1316,38 +1313,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
     The real check is the orchestrator's, with the user's settings.
 20. **Closed: `model_hash` is now the GGUF file's real SHA-256 (I-F4):** computed at startup (`pnpm llama` and `ui/src/server.ts`), recorded in the active `ModelProfile` and record/replay logs, and verified against `ACL_LLAMA_MODEL_SHA256` or a profile pin (refuses to start on mismatch).
 
-## 12. Differences from architecture v2.1
-
-| #   | Where in v2.1   | v2.1 says                                                              | As built                                                                                                                                                                        |
-| --- | --------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | §5.6 look-alike | Same first 4 and last 4 hex, or ≥ 8 of the first+last 10               | One rule in `@acl/lookalike`: ≥ 6 shared hex across both ends in any split (D-022)                                                                                              |
-| 2   | §6.1 I1         | `pasted` on address handles                                            | `pasted` on ENS handles too; intake flag `LOOKALIKE_OF_KNOWN`                                                                                                                   |
-| 3   | §5.2 step 3.2   | A 32-byte value is a `$hash` when the action is T3                     | [1a] cannot know the action: without a strong cue it asks (`IS_THIS_A_TX_HASH`); the resolver refuses `$hash` outside explain actions                                           |
-| 4   | §5.2 step 5     | Amounts parsed from ASCII                                              | `1.234` / `1,234` are `AMBIGUOUS_NUMBER` unless evidence or a locale decides                                                                                                    |
-| 5   | §5.5 P2         | Registry contracts are not payees                                      | Only structural evidence excludes a payee; a text cue only flags `TOKEN_CONTRACT` and forces a question                                                                         |
-| 6   | §5.5 P5         | Compares `0x` payees                                                   | New `P5_VENDOR_UNVERIFIED` for an ENS payee on a saved vendor's invoice                                                                                                         |
-| 7   | §6.2            | —                                                                      | `P6_DOC_TOKEN_IGNORED` and `P5_VENDOR_UNVERIFIED` forbid `OK`                                                                                                                   |
-| 8   | §5.5b           | HIGH flags unspecified                                                 | HIGH = the eight flags in §3.8                                                                                                                                                  |
-| 9   | §5.6 / §5.7     | [5] resolves; [6] decides                                              | [5] still computes a status from its severity table, but the bridge carries every flag to [6], which decides; an unknown flag halts                                             |
-| 10  | §5.6            | ENS and decimals through the verified RPC                              | ENS from `buildEnsRegistry` on Anvil and `populateEnsRegistry` on Sepolia; non-registry tokens blocked rather than looked up                                                                                  |
-| 11  | §5.6 R7         | A fixed slot changes only if the user's message contains the new value | Also resets on a new request at turn 1, or when the payment moves to a document the user names that turn; never on model output                                                 |
-| 12  | §5.6            | Chain mismatch is a policy question                                    | An intent chain other than the configured one → `UNSUPPORTED_CHAIN` → R2 blocks                                                                                                 |
-| 13  | §5.2b           | Secrets in a document block it                                         | Also `SECRET_REDACTED` (a 32-byte value, partial seed or xpub replaced in the block); `NO_TEXT_LAYER` never resolves                                                            |
-| 14  | §5.5            | —                                                                      | Clarification answers persist per request and are re-applied each turn; a chain question has its own slot                                                                       |
-| 15  | §5.7            | Rule list R1–R16                                                       | R17 (look-alike sites) and R18 (the user's own preferences, which can only block or ask for a second confirmation; `settings/src/preferences.ts`) added; R14 implemented through `hidden_only_values` |
-| 16  | §5.7            | Combination informal                                                   | `combineOutcomes` (D-009): baseline confirm, escalate to max, only R9 lowers; I4 self-checks                                                                                    |
-| 17  | §5.7            | —                                                                      | Policy runs three times (before build, after verify, at confirm)                                                                                                                |
-| 18  | §5.9            | Assertions in every signed batch                                       | Compiled only for an EIP-7702 smart account whose wallet sends calls atomically, with the assertion contract deployed. A plain MetaMask account gets no on-chain assertion, and the screen says so; on public RPCs it gets no simulation either (row 19) |
-| 19  | §5.10           | Fork simulation feeds K2/K3                                            | Pre-sign simulation (`eth_simulateV1`) implemented and wired, per the `preSignSimulation` setting; the default AUTO runs it only on a local chain or the user's own node, so on the default public-RPC path K2/K3 report `SKIPPED` |
-| 20  | §5.12           | Session key for T4                                                     | Built and wired: grant, automatic payments within the limit, revoke ([`docs/session-permissions.md`](session-permissions.md)); not yet run against a real MetaMask on Sepolia |
-| 21  | §5.13           | One audit log                                                          | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime                 |
-| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local (the app uses public nodes on Sepolia, Helios only with `STRICT_HELIOS=1`, and local only on Anvil); `CentralEgress` host allowlist; role split and decoy padding on by default with public providers; opt-in strict fail-closed Tor and timing jitter |
-| 23  | §5.15           | —                                                                      | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority)                                                                                                              |
-| 24  | §5.6            | —                                                                      | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check                                                                                  |
-| 25  | §5.1            | —                                                                      | Per-character paste tracking in the composer; developer trace page                                                                                                              |
-| 26  | I-F4            | Profiles record the model file hash                                    | Resolved: `model_hash` is computed as the GGUF file's SHA-256 at startup, recorded in profiles and record/replay logs, and verified against `ACL_LLAMA_MODEL_SHA256` / profile pins                                                                 |
-
-## 13. Evidence: tests, harness, ablation
+## 12. Evidence: tests, harness, ablation
 
 - **Unit and integration tests:** current counts are in the README (At a glance), the known failures in the
   README's Known limits, and how to run each kind in [`docs/testing.md`](testing.md). Not repeated here so

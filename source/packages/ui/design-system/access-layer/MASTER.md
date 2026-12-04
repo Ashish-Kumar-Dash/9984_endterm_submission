@@ -2,8 +2,8 @@
 
 The generated recommendation below was filtered, not adopted. The UI uses the following:
 
-- **Palette** (styles.css tokens; changed 2026-11-28 at the user's request): light bg soft ivory `#fcfbf5` (was `#fffff0`: too yellow), radial glow centred on the message box, panel `#ffffff`,
-  ink deep emerald `#0d2419`; dark bg `#191a1b` (user's choice), panel `#212324`, raised `#2a2c2e`, ink `#eceeed`. One accent, green `#45c08b` in both
+- **Palette** (styles.css tokens): light bg soft ivory `#fcfbf5`, radial glow centred on the message box, panel `#ffffff`,
+  ink deep emerald `#0d2419`; dark bg `#191a1b`, panel `#212324`, raised `#2a2c2e`, ink `#eceeed`. One accent, green `#45c08b` in both
   themes, always with dark text `#06261b` on it (white would be 2.4:1); `--accent-soft` `#6fd6a8` only for small text on
   the dark manual cover. Status
   ok `#137548`, warn `#8c5600`, bad `#bf2533`. Rejected: the generated gold + purple (AI-purple ban); the first lime
@@ -18,7 +18,7 @@ The generated recommendation below was filtered, not adopted. The UI uses the fo
 - **Dials**: variance 4, motion 6, density 5.
 - **Status colour**: every state is coloured by meaning, green ok / amber attention / red stopped; header chips are tinted
   (`bg-ok/10 text-ok`), selects keep a border.
-- **Depth and motion** (2026-11-28): the light theme lifts white cards off a green-tinted ground with `shadow-card`;
+- **Depth and motion**: the light theme lifts white cards off a green-tinted ground with `shadow-card`;
   `.lift` (3D tip on hover), `.lift-flat` (rise, for cards with buttons) and `.nudge` (rows) live in styles.css; chat
   messages and trace rows enter with a small 3D spring. All of it drops its movement under reduced motion.
 - **User manual**: a magazine bound as a book (Manual.tsx): cover, contents, one spread per chapter (picture page +
@@ -37,7 +37,6 @@ The generated recommendation below was filtered, not adopted. The UI uses the fo
 ---
 
 **Project:** Access Layer
-**Generated:** 2026-11-14 23:02:44
 **Category:** Fintech/Crypto
 **Design Dials:** Variance 4/10 (Balanced / Modern) | Motion 4/10 (Standard) | Density 6/10 (Standard)
 
@@ -220,7 +219,7 @@ gsap.from('.grid-item', { opacity: 0, scale: 0.92, y: 16, duration: 0.4, stagger
 **Framework notes:** grid: 'auto' lets GSAP infer rows/columns from a CSS grid layout for a natural wave stagger
 
 - ✅ Combine with from: 'center' for a bento-grid layout to draw the eye inward first
-- ❌ Don't use back.out on dense data tables; the overshoot reads as sloppy on informational UI
+- ❌ Do not use back.out on dense data tables; the overshoot looks careless on informational UI
 - ⚡ Group DOM writes; avoid interleaving layout reads (getBoundingClientRect) between staggered tweens
 
 ---

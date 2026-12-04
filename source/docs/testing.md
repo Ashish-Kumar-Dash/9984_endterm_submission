@@ -45,7 +45,7 @@ if they differ. After an intended change, rewrite them with
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
 - **Largest suites** by file count: `ui` 48, `wallet-access-layer` 38, `orchestrator` 37, `sanitizer` 29, `egress` 21,
-  `attackgen` 15, `harness` 12 (`*.test.ts` under each package's `test/`, counted 2026-12-03 on `65afe948`).
+  `attackgen` 15, `harness` 12 (`*.test.ts` under each package's `test/`, counted on `65afe948`).
 - **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
   `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
 
@@ -66,7 +66,7 @@ For a full green run, install Foundry and run `forge build` once. Without Foundr
 in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so `verifier/test/batch.test.ts` and the
 other K1 tests still run and pass.
 
-**Tests that used to fail under load** (2026-11-20) and the PR that fixed each. All of them pass in the 2026-11-21 run
+**Tests that used to fail under load** and the PR that fixed each. All of them pass in a run
 with those PRs merged (idle machine; the heavy-load case was not re-run):
 
 | Test | Failure under load | Fixed by |
@@ -124,7 +124,7 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 ## Coverage
 
-`pnpm test:coverage`, 2026-12-03 on `28912024` plus this change, Windows, Foundry on PATH: 292 files, 8,415 tests
+`pnpm test:coverage` on `28912024` plus this change, Windows, Foundry on PATH: 292 files, 8,415 tests
 passed, 6 skipped, 0 failed. Over `packages/*/src`: lines 78.7 %, statements 77.2 %, branches 71.4 %, functions 82.3 %.
 
 | Package | Lines % | Branches % | Functions % | Lines |
@@ -168,7 +168,7 @@ mutated by the C4 kit instead. It runs only those packages' own tests (`vitest.s
 evaluated once at load. On this laptop the verifier alone (1,883 mutants) takes about an hour, so to run one part use
 `pnpm mutate --mutate "packages/verifier/src/**/*.ts"`.
 
-**Verifier** (2026-12-04, `pnpm mutate --mutate "packages/verifier/src/**/*.ts"`, 1,883 mutants, about an hour):
+**Verifier** (`pnpm mutate --mutate "packages/verifier/src/**/*.ts"`, 1,883 mutants, about an hour):
 888 killed, 551 survived, 444 in code the verifier's own tests never run, 0 timed out. Score 47.2 % of all mutants,
 61.7 % of covered ones.
 
@@ -192,7 +192,7 @@ imports the file, across all packages (`vitest related`, 558 tests), and survive
 Not yet rerun the same way: `permission.ts:108` (chain id and delegator of a permission), `simulateAndVerify.ts:173`
 (K2 `FAIL` handling), `riskFlags.ts:114` (wrong-chain flag).
 
-**Sanitizer and resolver, scoped** (2026-12-04, `redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695;
+**Sanitizer and resolver, scoped** (`redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695;
 1,067 mutants): 673 killed, 264 survived, 118 not covered, 12 timed out. Score 64.2 %, 72.2 % of covered ones. The
 laptop slept for 15 minutes during this run, so some of the 12 time-outs (counted as killed) may be the pause, not a
 test.
@@ -276,7 +276,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `forge test --match-contract OutcomeAssertionsGas -vv` | Gas of the on-chain outcome assertions, with and without ([`test/COSTS.md`](../test/COSTS.md)) | Foundry |
 | `node test/api-probe/probe.ts` | 37 hostile requests against the local API and the checking RPC gateway (`startCheckingRpcListener`) | — |
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
-| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 50 of the 3,110 attacks against the real server and model, judged only from the blockchain (the default `--limit` is 20; `--sample rerun` runs the 393-test sample in `samples/rerun.txt`). The script lists 3,342 tests since 232 secret chat tests were added on 2026-11-21 | Anvil, a local model server (llama-server on port 8080 by default; Ollama with `ACL_LLM_PROVIDER=ollama` and `ACL_LLM_URL`) |
+| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 50 of the 3,110 attacks against the real server and model, judged only from the blockchain (the default `--limit` is 20; `--sample rerun` runs the 393-test sample in `samples/rerun.txt`). The script lists 3,342 tests since 232 secret chat tests were added | Anvil, a local model server (llama-server on port 8080 by default; Ollama with `ACL_LLM_PROVIDER=ollama` and `ACL_LLM_URL`) |
 | `node test/onchain-campaign/approval-campaign.ts` | The 90-case approve / revoke campaign against the real server and model ([`reproducing.md`](reproducing.md) §3) | Anvil, `cast`, Ollama |
 | `node test/help-eval/help-eval.ts` | Live eval of help mode: the 75 questions in `test/help-eval/questions.jsonl` (how-to, why-it-failed, codes, and transfers that must not go to help) through the real server, one fresh server per question on a reverted Anvil snapshot. Scores routing, how often the post-check drops an answer and why, and whether the expected manual sections and codes came back; writes `help-eval.jsonl`, `summary.json` and `provenance.json` to `--out` (default `test/help-eval/data/<profile>-<date>`). `--only`, `--limit`, `--profile` | Anvil, llama-server on port 8080 (`ACL_LLM_URL` changes it); ports from `HELP_EVAL_PORT` (default 18655) and the next five |
 | `node scripts/live-words-check.ts ["message" ...]` | Bug 41 live check: does a correction, dry run, explain or hedge typed by the user reach the confirm screen with `words_check`? Prints the sanitised text, the model's plan, the request shape and where each message ended. Reads `.env`, or the file in `ACL_ENV_FILE`. `ACL_PASTED=1` marks the message as pasted; `ACL_PRIOR` is an earlier message whose question is still open, joined as `/api/submit` joins a reply (`ACL_PRIOR_PASTED=1` marks it pasted) | A local model server at `ACL_LLM_URL` |

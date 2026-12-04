@@ -1,11 +1,11 @@
-# Decision log (H1)
+# Decision log
 
-Each entry: context → options considered → decision → consequences. Amends `architecture_v2.md` where noted.
+Each entry: context → options considered → decision → consequences. An entry that changed the original design says so.
 Newest last. Changing a decision means adding a new entry that supersedes the old one, never editing history.
 
 ## D-001 Node.js version: Node 24 LTS primary, CI also on Node 26
-- **Context.** architecture_v2 §15 says Node 22; amendment M1 (architecture.md v2.1) says Node 24. As of 2026-11-07
-  Node 26 is Active LTS (since 2026-10-28), Node 24 is Maintenance LTS until 2028-04-30, Node 22 ends 2027-04-30.
+- **Context.** The original design named Node 22; a later amendment (M1) named Node 24. Node 26 is Active LTS,
+  Node 24 is Maintenance LTS until 2028-04-30, and Node 22 ends on 2027-04-30.
 - **Options.** (a) 22: shortest support, older type stripping. (b) 24: team-agreed (M1), supported well past the event,
   widest native-addon prebuild coverage (matters for the SQLCipher spike). (c) 26: longest support, but native-module
   prebuilds (better-sqlite3-multiple-ciphers) lag new majors, and the team already agreed on 24.
@@ -22,8 +22,8 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Context.** llama-server converts JSON Schema to GBNF but silently skips unsupported features. Known gaps: nested
   `$ref` broken and `$ref`/`$defs` can blow the rule limit and fall back to unconstrained output; properties cannot be
   mixed with `anyOf`/`oneOf` in one type; `minimum`/`maximum` only for integers; patterns must be `^…$`; no
-  `prefixItems`, `patternProperties`, `uri`/`email` formats. A silently-dropped constraint means the model can emit more
-  than we think.
+  `prefixItems`, `patternProperties`, `uri`/`email` formats. A silently dropped constraint means the model can emit more
+  than the schema states.
 - **Decision.** Grammar schemas (IntentIR, reader output) are derived from the zod schemas with all refs inlined, and a
   lint (`lintLlamaGrammarSchema`) fails the build on any construct in the list above. Cross-field refinements are not
   expressible in a grammar; they are re-checked by zod after decoding (the grammar is never the only check, §5.4).
@@ -82,7 +82,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   the others are listed as "also violated". Key: (oracle, field, channel, check bypassed) as in §11.8.
 
 ## D-014 Grammar lint verified against llama.cpp source
-- Checked against `common/json-schema-to-grammar.cpp` (master, 2026-11-07): unsupported regex constructs degrade the
+- Checked against `common/json-schema-to-grammar.cpp` (master): unsupported regex constructs degrade the
   field to "any string" with only a warning; `maxLength` is ignored when a `pattern` is present; class shorthands
   (`\d`, `\w`) are unsupported. `(?:` is accepted on master but not portable to older pins. The lint enforces the
   conservative subset; AI1 re-verifies on the pinned commit.
@@ -95,7 +95,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 ## D-016 Package scope `@acl/*` (supersedes the `@ef/*` scope)
 - **Context.** main used `@ef/*`; AI1/AI2 (PR #2) and H2 (PR #3 and later) use `@acl/*`.
 - **Measured.** Renaming main to `@acl` touches 76 files / 134 references; renaming PR #2 to `@ef` would touch 38 / 88.
-- **Decision.** `@acl`, as a tie-breaker: `@ef` would force renames on two open teammate branches. Root package name `acl`.
+- **Decision.** `@acl`, as a tie-breaker: `@ef` would force renames on two open branches. Root package name `acl`.
 
 ## D-017 pnpm 10.18 (supersedes the pnpm 12 tooling note)
 - **Measured.** pnpm 12.18 aborted with a Rust stack overflow on a fresh install on Windows even with
@@ -139,8 +139,8 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` (now `packages/wallet-access-layer/src/types.ts`) remain until the
   explainer reads I5 directly (AI1 follow-up).
 
-## D-022 Look-alike rule: shared prefix + suffix ≥ 6, any split (amends v2.1 §5.6; AI2 sign-off pending)
-- **Evidence (E1).** v2.1's wording either false-flags 1.5% of new recipients at 1,000 known addresses (positional
+## D-022 Look-alike rule: shared prefix + suffix ≥ 6, any split (amends the original design)
+- **Evidence (E1).** The original wording either false-flags 1.5% of new recipients at 1,000 known addresses (positional
   reading of "≥ 8 of first+last 10") or misses every shape below 4+4 (contiguous reading). PR #2's rule (3+3, or 6
   at one end) misses 2+4 / 4+2 / 2+5 / 5+2, which cost only 16^6–16^7 vanity tries. Sum ≥ 6 flags every shape PR #2
   flagged plus those, at a chance rate of 3.9e-7 per known address (0.04% at 1,000 known addresses).
@@ -236,15 +236,15 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Interface change.** `PolicyInput` gains a required field (owner H1). A branch that also adds fields to
   `PolicyInput` (for example `pasted`, proposal 1 in INTERFACE_CHANGES.md) will conflict on adjacent lines only.
 
-## D-035 Three-Tier RPC Backend Architecture and Trust Taxonomy (§5.14, §5.15, v2.1 M4)
-- **Context.** Component [13] Egress Gateway is the single outbound network boundary for our application and MetaMask's network RPC. The upstream execution layer requires resilient, privacy-preserving, and verified operation across varying network states (Helios verified light client, keyless public Sepolia endpoints, and pure local Anvil offline execution).
+## D-035 Three-Tier RPC Backend Architecture and Trust Taxonomy
+- **Context.** Component [13] Egress Gateway is the single outbound network boundary for the application and MetaMask's network RPC. The upstream execution layer requires resilient, privacy-preserving, and verified operation across varying network states (Helios verified light client, keyless public Sepolia endpoints, and pure local Anvil offline execution).
 - **Options.**
   (a) Hardcode a single Sepolia RPC: brittle, fails whenever public endpoints experience rate limits or downtime (e.g. `rpc.sepolia.org` 404).
   (b) Fan-out queries across multiple providers simultaneously: violates §5.14 privacy principles (leaks query patterns and timing correlations to multiple commercial endpoints).
   (c) Three-tier sequential failover architecture: Tier 1 (Helios verified with consensus proofs), Tier 2 (keyless public Sepolia RPC pool with sequential failover, circuit breakers, and staleness bounds, explicitly tagged UNVERIFIED), Tier 3 (pure local Anvil chainId 31337 tagged LOCAL MODE).
 - **Decision.** Adopt option (c). Implemented in `@acl/egress` as `RpcBackendManager`.
   - **Tier 1 (Helios):** Spawns Helios light client child process verifying execution data with `eth_getProof` upstream pre-flight compatibility check and pinned weak-subjectivity checkpoint. Skips cleanly if binary missing.
-  - **Tier 2 (Keyless Public RPCs):** Sequential single-endpoint failover across verified keyless public endpoints (`ethereum-sepolia-rpc.publicnode.com`, `gateway.tenderly.co/public/sepolia`, `rpc.sepolia.ethpandaops.io`, `1rpc.io/sepolia`; drpc and blockpi were dropped on 2026-11-18 when both started requiring an API key, and 0xrpc on 2026-11-19 when it stopped following the chain). Exposes `trust = "UNVERIFIED"`, `mode = "PUBLIC_RPC"`. Enforces 4s timeouts, exponential backoff with jitter, per-endpoint circuit breaker (3 failures -> 30s cooldown), and staleness detection ($N \le 5$ blocks behind best seen).
+  - **Tier 2 (Keyless Public RPCs):** Sequential single-endpoint failover across verified keyless public endpoints (`ethereum-sepolia-rpc.publicnode.com`, `gateway.tenderly.co/public/sepolia`, `rpc.sepolia.ethpandaops.io`, `1rpc.io/sepolia`; drpc and blockpi were dropped when both started requiring an API key, and 0xrpc when it stopped following the chain). Exposes `trust = "UNVERIFIED"`, `mode = "PUBLIC_RPC"`. Enforces 4s timeouts, exponential backoff with jitter, per-endpoint circuit breaker (3 failures -> 30s cooldown), and staleness detection ($N \le 5$ blocks behind best seen).
   - **Tier 3 (Pure Local Anvil):** Pure local Anvil on `127.0.0.1:<internalPort>`, chainId `31337`, `--hardfork prague`, loading state snapshot. Exposes `mode = "LOCAL_MODE"`, `trust = "LOCAL"`.
   - **Fail Closed:** If no tier passes health checks, fails closed with `{ code: -32000, message: "cannot verify chain state right now" }`.
   - **DLP & URL Redaction:** Outbound bodies are scanned with `@acl/sanitizer`'s `containsSecret` before egress. Logs and error messages never include raw full upstream URLs (masked via `redactUrl`).
@@ -252,7 +252,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   - Downstream consumers receive a typed status object: `{ tier, mode, trust, urlRedacted, healthy, chainId, lastSwitchReason }`.
   - ChainId 31337 ensures Sepolia transactions (chainId 11155111) can never execute against Tier 3 silently.
 
-## D-036 Audit log persists with retention, superseding the per-run log (2026-11-17)
+## D-036 Audit log persists with retention, superseding the per-run log
 - **Context.** The UI server deleted `.demo/ui-audit.db` and minted a throw-away key on every start, so the log lived
   for one server run (`server.ts`, before this entry). The problem-statement rubric scores "users should be able to
   run, **inspect**, and **keep using** the core system", and a log that cannot be read after a restart gives up the
@@ -303,10 +303,10 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Decision.** Strip all bidi controls in `sanitizer`, but ask only on direction overrides (`U+202D`, `U+202E`) (`04988ac`); require every amount–payee pair in a `BATCH` to be fulfilled (`3885f2e`).
 - **Consequences.** Benign RTL requests complete (`6/6`) and `PARTIAL` batch runs drop from `31` to `5`.
 
-## D-041 Decoy cohorts are kept per account, superseding D-039's per-session cohorts (2026-11-21)
+## D-041 Decoy cohorts are kept per account, superseding D-039's per-session cohorts
 - **Context.** D-039 drew a new decoy cohort per session and reported read-node linkability of `0.000` ARI. That number
   held only for a linker that does not intersect batches: intersecting an account's batches across sessions leaves its
-  real address, for 100% of users (`results/linkability.md`, condition E). `05f2907` (2026-11-20) changed the code to one
+  real address, for 100% of users (`results/linkability.md`, condition E). `05f2907` changed the code to one
   cohort of live senders per account, stored across runs; this entry records that and its measured price.
 - **Decision.** One fixed cohort per account (`DecoyPadder.getCohort`, stored in `~/.acl/decoy-cohorts-sepolia.json`);
   `resetSessionCohort` (on account connect) re-reads the store instead of drawing a new cohort. A cohort that had to use
@@ -345,7 +345,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Consequences.** Names are unambiguous in a request and cannot be read as a token, a unit or the user. A name made of
   an ordinary word ("Bill", "Max") is still allowed ([`test/BUGS.md`](../test/BUGS.md), Noted, not fixed).
 
-## D-044 Transcripts are ON by default (2026-12-04)
+## D-044 Transcripts are ON by default
 - **Context.** With transcripts OFF (the default until now) the browser keeps no typed text, so after a reload every
   earlier message shows "Message not kept in this browser" and the conversation cannot be read back.
 - **Decision.** `DEFAULT_PRIVACY.transcripts` is `ON`, and the first-run question defaults to yes. Users who saved `OFF`

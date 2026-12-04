@@ -12,7 +12,7 @@
 ## Interpretation
 The contract deployed at `0x1495188052DeeF78c8772e438173419c7534bD21` on Sepolia has live code (`3,416` bytes) and was compiled with Solc `0.8.37`, whereas the current local `OutcomeAssertions.sol` compiled with Solc `0.8.38` produces `3,425` bytes and differs starting at hex char 15 (9 bytes difference in bytecode, not just the metadata tail). The contract source (`packages/assertions/contracts/*.sol`) was not edited for this check.
 
-## Update 2026-11-24: the compiler is not the only difference
+## The compiler is not the only difference
 
 `forge inspect --use 0.8.37 OutcomeAssertions deployedBytecode` on today's source gives `6,852` hex chars (`3,426` bytes),
 still not the `3,416` bytes on chain. So the deployed code was built from the source before the `UnknownTaskKind` revert
@@ -20,7 +20,7 @@ still not the `3,416` bytes on chain. So the deployed code was built from the so
 `solc_version = "0.8.38"` so local builds agree with each other; the deployed contract needs a redeploy from the pinned
 build, then `SEPOLIA_CONFIG.outcomeAssertionsAddress` updated to the new CREATE2 address.
 
-## Update 2026-12-03: redeployed, and it matches
+## Redeployed, and it matches
 
 Redeployed through the CREATE2 factory from the pinned build (solc 0.8.38, via-IR, 200 runs, cancun) in [`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a).
 The address is `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3`, and `SEPOLIA_CONFIG.outcomeAssertionsAddress` now points there. The on-chain code is

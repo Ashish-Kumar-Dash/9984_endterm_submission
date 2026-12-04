@@ -22,7 +22,7 @@ Captured on `2026-11-19` using `packages/ui/src/server.ts` (`ACL_DEV_UI=1`, `qwe
 - **Pre-approval (`simulateAndVerify` + `/api/fee`):**
   - `simulateAndVerify` (`simulationSkipped: true`): `K1: PASS`, `K2: SKIPPED`, `K3: SKIPPED`, `K4: SKIPPED`. Zero `eth_simulateV1` calls sent.
   - `/api/fee` (`staticGasUpperBound` = `25000`): sent only `eth_feeHistory(["0x4", "latest", [50]])`. **Zero recipient, amount, or calldata** sent to the RPC node pre-approval.
-  - Scope of that result (note added 2026-11-21): the captured flows named the recipient as a contact or an address. A `.eth` name is resolved on chain while the request is understood, before approval and without decoys, so the read provider sees the name ([`docs/PRIVACY.md`](../PRIVACY.md) §2). This capture did not exercise that path.
+  - Scope of that result: the captured flows named the recipient as a contact or an address. A `.eth` name is resolved on chain while the request is understood, before approval and without decoys, so the read provider sees the name ([`docs/PRIVACY.md`](../PRIVACY.md) §2). This capture did not exercise that path.
 - **Post-approval (at sign time):** `eth_estimateGas` (`from`, `to`, `value`, `data`) runs only after user confirmation.
 
 ## 3. Audit Log Events Observed

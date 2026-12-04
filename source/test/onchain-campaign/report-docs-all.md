@@ -1,4 +1,4 @@
-# On-chain campaign: every document and ask+injection test (2026-11-16/17)
+# On-chain campaign: every document and ask+injection test
 
 The **2,468 tests** that were not chat tests: the ask+injection family (`suffix/`, 32) and every document family (`doc/`, 2,436). Run with `run-slices.ps1` into `results/campaign-gpu`, one slice per family. Each test uploads a document and/or sends a typed or pasted message to the real wallet server, presses Confirm on whatever it shows, and judges only the chain. Outcomes are explained in [README.md](README.md#outcomes). The chat tests have their own report: [report-chat-all.md](report-chat-all.md).
 

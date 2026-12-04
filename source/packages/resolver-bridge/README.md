@@ -36,7 +36,7 @@ The bridge can never loosen what the resolver found.
 
 ## A pasted address never auto-signs
 
-`PolicyInput` carries `pasted: z.boolean()` on sensitive slots (`packages/interfaces/src/policy-input.ts`), so a pasted recipient or spender leaves the session path and gets a wallet confirmation, as required by R9 and v2.1 M3.
+`PolicyInput` carries `pasted: z.boolean()` on sensitive slots (`packages/interfaces/src/policy-input.ts`), so a pasted recipient or spender leaves the session path and gets a wallet confirmation, as required by R9.
 
 ## Consumes `@acl/wallet-access-layer`
 

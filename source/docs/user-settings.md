@@ -34,14 +34,13 @@ When any of these fails, the request gets a normal wallet confirmation.
 The command check asks a question, rather than preparing, when the words ask for something other than one payment now:
 a negation ("never send", "refrain from", "avoid sending", "cancel that"), already sent ("I already sent 10 USDC to
 Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment ("every week", "monthly"), a
-multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC") and, since 2026-11-24, an amount to keep rather
+multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC"), an amount to keep rather
 than send ("everything except 5 USDC"), a share of a balance ("half my ETH") and a vague amount ("a few USDC")
 (`SHAPE_QUESTION`). A network other than the configured one named in
 the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). An approximate amount ("about 5 USDC", "at most 5 USDC"), a
 draft or a correction still only lowers `EXECUTE` to `PREPARE`. An approximate amount or a draft is then one "Sign this request"
 press from signing; a correction, an explain / simulate / estimate request or a hedge ("maybe") also needs the separate
-"Yes, send it" box (`words_check` in `request-shape.ts`, checked by `/api/confirm` and `RequestFlow.approve`). Since
-2026-11-27 a question ("should I send…?"), a what-if or a condition anywhere in the sentence ("if she asks", "unless
+"Yes, send it" box (`words_check` in `request-shape.ts`, checked by `/api/confirm` and `RequestFlow.approve`). A question ("should I send…?"), a what-if or a condition anywhere in the sentence ("if she asks", "unless
 gas is high") and a later time ("in 2 hours", "after lunch") ask instead: preparing them left one press between the
 user's words and a payment they had not asked for (`QUESTION`, `HYPOTHETICAL`, `DEFERRED` in `SHAPE_QUESTION`;
 test/BUGS.md #41, J5 and J8). A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still
