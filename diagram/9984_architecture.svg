@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1624 1096" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-title architecture-desc" id="architecture-root">
+<svg viewBox="0 0 1800 1184" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-title architecture-desc" id="architecture-root">
       <title id="architecture-title">Heimdall access layer architecture</title>
       <desc id="architecture-desc">Architecture of the Heimdall access layer: untrusted inputs and a local model only propose; deterministic code on the user's computer sanitises, resolves, checks policy, builds, verifies and binds an approval digest; only the user's wallet or an optional session signer signs; and only checked RPC traffic reaches replaceable third parties and Ethereum Sepolia.</desc>
       <defs>
@@ -58,342 +58,340 @@
   font-display: swap;
   src: url(data:font/woff2;base64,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) format('woff2');
   unicode-range: U+20, U+27-29, U+2b-3b, U+3d, U+41-49, U+4b-59, U+5b, U+5d, U+5f, U+61-69, U+6b-7a, U+b7;
-}
-      #architecture-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
-      #architecture-root .diagram-container { width: 100%; overflow-x: auto; }
-      @media print {
-#architecture-root .diagram-container { overflow-x: visible; }
 }</style>
         <marker id="architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        <marker id="architecture-arrow-start" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         <marker id="architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        <marker id="architecture-arrow-accent-start" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
         <marker id="architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
-        <pattern id="architecture-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/></pattern>
+        <marker id="architecture-arrow-link-start" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        <pattern id="architecture-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/></pattern>
       </defs>
       <rect width="100%" height="100%" fill="#f5f5f5"/>
       <rect width="100%" height="100%" fill="url(#architecture-dots)" opacity="0.55"/>
 
       <!-- Title -->
-      <text x="64" y="44" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">TEAM 9984  ·  ARCHITECTURE  ·  COMPONENTS, SIGNING CONTROLS, INFORMATION FLOWS</text>
-<text x="64" y="80" fill="#2d3142" font-size="28" font-family="'Instrument Serif', 'Noto Serif', serif" letter-spacing="-0.01em">Heimdall: an access layer between a local AI model and your Ethereum wallet</text>
+      <text x="64" y="44" fill="#4f5d75" font-size="9" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">TEAM 9984  ·  ARCHITECTURE  ·  COMPONENTS, SIGNING CONTROLS, INFORMATION FLOWS</text>
+<text x="64" y="82" fill="#2d3142" font-size="30" font-family="'Instrument Serif', 'Noto Serif', serif" letter-spacing="-0.01em">Heimdall: an access layer between a local AI model and your Ethereum wallet</text>
 
       <!-- Tier strip -->
-      <polygon points="8,120 36,120 36,258 22,268 8,258" fill="#2d3142"/><text x="22" y="194" fill="#f5f5f5" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 194)">01 · PROPOSE</text>
-<polygon points="8,260 22,270 36,260 36,798 22,808 8,798" fill="#3d4460"/><text x="22" y="534" fill="#f5f5f5" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 534)">02 · CHECK, BUILD, BIND THE DIGEST</text>
-<polygon points="8,800 22,810 36,800 36,944 8,944" fill="#2d3142"/><text x="22" y="872" fill="#f5f5f5" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 872)">03 · PUBLISH</text>
+      <polygon points="8,120 36,120 36,274 22,284 8,274" fill="#2d3142"/><text x="22" y="200" fill="#f5f5f5" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 200)">01 · PROPOSE</text>
+<polygon points="8,276 22,286 36,276 36,870 22,880 8,870" fill="#3d4460"/><text x="22" y="578" fill="#f5f5f5" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 578)">02 · CHECK, BUILD, BIND THE DIGEST</text>
+<polygon points="8,872 22,882 36,872 36,1040 8,1040" fill="#2d3142"/><text x="22" y="958" fill="#f5f5f5" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 22 958)">03 · PUBLISH</text>
 
       <g transform="translate(40,0)">
       <!-- Zones -->
-      <rect x="24" y="120" width="1208" height="128" rx="8" fill="#2d3142" stroke="rgba(45,49,66,0.24)" stroke-width="0.8" stroke-dasharray="6,3" fill-opacity="0.02"/>
-<rect x="40" y="114" width="284" height="12" rx="2" fill="#f5f5f5"/>
-<text x="48" y="123" fill="#5a6580" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UNTRUSTED  ·  PROPOSES ONLY  ·  NO AUTHORITY</text>
-<rect x="24" y="280" width="1208" height="504" rx="8" fill="#2d3142" stroke="rgba(45,49,66,0.18)" stroke-width="1.2" fill-opacity="0.025"/>
-<rect x="432" y="274" width="200" height="12" rx="2" fill="#f5f5f5"/>
-<text x="440" y="283" fill="#5a6580" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">ACCESS LAYER  ·  YOUR COMPUTER</text>
-<rect x="1288" y="280" width="224" height="384" rx="8" fill="#2d3142" stroke="rgba(45,49,66,0.40)" stroke-width="1.2" fill-opacity="0.035"/>
-<rect x="1304" y="274" width="168" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1312" y="283" fill="#5a6580" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">AUTHORITY  ·  YOURS ALONE</text>
-<rect x="24" y="816" width="1488" height="128" rx="8" fill="#2d3142" stroke="rgba(45,49,66,0.24)" stroke-width="0.8" stroke-dasharray="6,3" fill-opacity="0.02"/>
-<rect x="40" y="810" width="344" height="12" rx="2" fill="#f5f5f5"/>
-<text x="48" y="819" fill="#5a6580" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">THIRD PARTIES  ·  REPLACEABLE  ·  NONE RUN BY THE TEAM</text>
+      <rect x="24" y="120" width="1376" height="144" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.24)" stroke-width="0.8" stroke-dasharray="6,3"/>
+<rect x="40" y="113" width="305" height="14" rx="2" fill="#f5f5f5"/>
+<text x="46" y="123.5" fill="#5a6580" font-size="9" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UNTRUSTED  ·  PROPOSES ONLY  ·  NO AUTHORITY</text>
+<rect x="24" y="296" width="1376" height="560" rx="8" fill="rgba(45,49,66,0.025)" stroke="rgba(45,49,66,0.18)" stroke-width="1.2"/>
+<rect x="40" y="289" width="212" height="14" rx="2" fill="#f5f5f5"/>
+<text x="46" y="299.5" fill="#5a6580" font-size="9" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">ACCESS LAYER  ·  YOUR COMPUTER</text>
+<rect x="1440" y="296" width="256" height="424" rx="8" fill="rgba(45,49,66,0.035)" stroke="rgba(45,49,66,0.40)" stroke-width="1.2"/>
+<rect x="1456" y="289" width="178" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1462" y="299.5" fill="#5a6580" font-size="9" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">AUTHORITY  ·  YOURS ALONE</text>
+<rect x="24" y="896" width="1672" height="144" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.24)" stroke-width="0.8" stroke-dasharray="6,3"/>
+<rect x="40" y="889" width="372" height="14" rx="2" fill="#f5f5f5"/>
+<text x="46" y="899.5" fill="#5a6580" font-size="9" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">THIRD PARTIES  ·  REPLACEABLE  ·  NONE RUN BY THE TEAM</text>
 
       <!-- Arrows (drawn before boxes) -->
-      <path d="M 136,224 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 224,340 H 296" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 356,312 V 224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 412,224 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 632,224 V 324 Q 632,332 640,332 H 792" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 852,312 V 224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 908,224 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 792,364 H 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1128,224 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1128,384 V 404 Q 1128,412 1120,412 H 456 Q 448,412 448,420 V 440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 356,384 V 440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 384,568 V 512" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 472,476 H 544" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 720,476 H 792" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 968,476 H 1040" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1128,512 V 568" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
-<path d="M 296,364 H 268 Q 260,364 260,372 V 696" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 880,696 V 512" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 384,760 V 848" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 472,884 H 792" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 1312,884 H 968" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 1216,452 H 1236 Q 1244,452 1244,444 V 348 Q 1244,340 1252,340 H 1312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1312,364 H 1276 Q 1268,364 1268,372 V 456 Q 1268,464 1260,464 H 1216" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1216,480 H 1312" fill="none" stroke="#bf4520" stroke-width="1.8" marker-end="url(#architecture-arrow-accent)"/>
-<path d="M 1216,500 H 1248 Q 1256,500 1256,508 V 596 Q 1256,604 1264,604 H 1312" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
-<path d="M 1400,384 V 440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<path d="M 1488,464 H 1536 Q 1544,464 1544,472 V 876 Q 1544,884 1536,884 H 1488" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 1488,488 H 1520 Q 1528,488 1528,496 V 732 Q 1528,740 1520,740 H 1216" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow-link)"/>
-<path d="M 1400,640 V 708 Q 1400,716 1392,716 H 1216" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow-link)"/>
+      <path d="M 152,232 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 400,328 V 232" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 464,232 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 712,232 V 344 Q 712,352 720,352 H 888" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 960,328 V 232" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 1024,232 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 1272,232 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 256,356 H 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 888,384 H 536" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 1272,408 V 432 Q 1272,440 1264,440 H 496 Q 488,440 488,448 V 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 400,408 V 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 536,512 H 608" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 816,512 H 888" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 1096,512 H 1168" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 944,552 V 568 Q 944,576 936,576 H 496 Q 488,576 488,568 V 552" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 432,616 V 552" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 1272,552 V 616" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
+<path d="M 1376,488 H 1404 Q 1412,488 1412,480 V 376 Q 1412,368 1420,368 H 1464" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#architecture-arrow-start)" marker-end="url(#architecture-arrow)"/>
+<path d="M 1376,512 H 1464" fill="none" stroke="#bf4520" stroke-width="1.8" marker-end="url(#architecture-arrow-accent)"/>
+<path d="M 1376,536 H 1420 Q 1428,536 1428,544 V 648 Q 1428,656 1436,656 H 1464" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
+<path d="M 1568,408 V 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 328,392 H 304 Q 296,392 296,400 V 760" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 992,760 V 552" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<path d="M 432,832 V 928" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 536,968 H 888" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 1464,968 H 1096" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 1568,696 V 772 Q 1568,780 1560,780 H 1376" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 1672,524 H 1696 Q 1704,524 1704,532 V 804 Q 1704,812 1696,812 H 1376" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow-link)"/>
+<path d="M 1672,500 H 1712 Q 1720,500 1720,508 V 960 Q 1720,968 1712,968 H 1672" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
 
       <!-- Arrow labels -->
-      <rect x="144" y="258" width="52" height="12" rx="2" fill="#f5f5f5"/>
-<text x="170" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RAW TEXT</text>
-<rect x="236" y="320" width="48" height="12" rx="2" fill="#f5f5f5"/>
-<text x="260" y="329" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HANDLES</text>
-<rect x="272" y="258" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="310" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HANDLES ONLY</text>
-<rect x="420" y="258" width="52" height="12" rx="2" fill="#f5f5f5"/>
-<text x="446" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">INTENTIR</text>
-<rect x="592" y="258" width="32" height="12" rx="2" fill="#f5f5f5"/>
-<text x="608" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FILE</text>
-<rect x="768" y="258" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="806" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TEXT WINDOWS</text>
-<rect x="916" y="258" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="954" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CANDIDATE ID</text>
-<rect x="590" y="372" width="84" height="12" rx="2" fill="#f5f5f5"/>
-<text x="632" y="381" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PAYEE · AMOUNT</text>
-<rect x="1136" y="258" width="52" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1162" y="267" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PROPOSAL</text>
-<rect x="838" y="420" width="84" height="12" rx="2" fill="#f5f5f5"/>
-<text x="880" y="429" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT_PROPOSED</text>
-<rect x="280" y="406" width="68" height="12" rx="2" fill="#f5f5f5"/>
-<text x="314" y="415" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POLICYINPUT</text>
-<rect x="392" y="534" width="68" height="12" rx="2" fill="#f5f5f5"/>
-<text x="426" y="543" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YOUR LIMITS</text>
-<rect x="484" y="456" width="48" height="12" rx="2" fill="#f5f5f5"/>
-<text x="508" y="465" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALLOWED</text>
-<rect x="722" y="456" width="68" height="12" rx="2" fill="#f5f5f5"/>
-<text x="756" y="465" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">UNSIGNED TX</text>
-<rect x="978" y="456" width="52" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1004" y="465" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERIFIED</text>
-<rect x="1136" y="534" width="64" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1168" y="543" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">EVERY STEP</text>
-<rect x="176" y="598" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="214" y="607" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENS · PRICES</text>
-<rect x="888" y="598" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="926" y="607" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">K6: MINED TX</text>
-<rect x="392" y="782.0" width="68" height="12" rx="2" fill="#f5f5f5"/>
-<text x="426" y="791.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHECKED RPC</text>
-<rect x="600" y="864" width="64" height="12" rx="2" fill="#f5f5f5"/>
-<text x="632" y="873" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READS · TX</text>
-<rect x="1108" y="864" width="64" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1140" y="873" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READS · TX</text>
-<rect x="1196" y="406" width="40" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1216" y="415" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DIGEST</text>
-<rect x="1276" y="406" width="52" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1302" y="415" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
-<rect x="1264" y="534" width="64" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1296" y="543" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALLOW_AUTO</text>
-<rect x="1408" y="406" width="84" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1450" y="415" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SIGN IN WALLET</text>
-<rect x="1456" y="794" width="80" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1496" y="803" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DEFAULT ROUTE</text>
-<rect x="1318" y="748" width="100" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1368" y="757" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">IF SET TO GATEWAY</text>
-<rect x="1272" y="696" width="56" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1300" y="705" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REDEEM TX</text>
+      <rect x="160.0" y="273" width="53.5" height="14" rx="2" fill="#f5f5f5"/>
+<text x="186.8" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RAW TEXT</text>
+<rect x="314.7" y="273" width="77.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="353.4" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HANDLES ONLY</text>
+<rect x="472.0" y="273" width="53.5" height="14" rx="2" fill="#f5f5f5"/>
+<text x="498.8" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">IntentIR</text>
+<rect x="720.0" y="273" width="29.8" height="14" rx="2" fill="#f5f5f5"/>
+<text x="734.9" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FILE</text>
+<rect x="874.7" y="273" width="77.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="913.4" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TEXT WINDOWS</text>
+<rect x="1032.0" y="273" width="77.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1070.6" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CANDIDATE ID</text>
+<rect x="1280.0" y="273" width="53.5" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1306.8" y="283.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PROPOSAL</text>
+<rect x="268.2" y="349" width="47.6" height="14" rx="2" fill="#f5f5f5"/>
+<text x="292.0" y="359.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HANDLES</text>
+<rect x="667.4" y="377" width="89.2" height="14" rx="2" fill="#f5f5f5"/>
+<text x="712.0" y="387.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PAYEE · AMOUNT</text>
+<rect x="210.7" y="417" width="77.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="249.4" y="427.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENS · PRICES</text>
+<rect x="320.7" y="433" width="71.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="356.3" y="443.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PolicyInput</text>
+<rect x="1104.0" y="433" width="89.2" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1148.6" y="443.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT_PROPOSED</text>
+<rect x="548.2" y="505" width="47.6" height="14" rx="2" fill="#f5f5f5"/>
+<text x="572.0" y="515.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALLOWED</text>
+<rect x="816.3" y="505" width="71.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="852.0" y="515.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">UNSIGNED TX</text>
+<rect x="1105.2" y="505" width="53.5" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1132.0" y="515.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERIFIED</text>
+<rect x="628.8" y="569" width="166.4" height="14" rx="2" fill="#f5f5f5"/>
+<text x="712.0" y="579.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RE-CHECK · AGAIN AT CONFIRM</text>
+<rect x="440.0" y="591" width="71.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="475.7" y="601.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YOUR LIMITS</text>
+<rect x="1280.0" y="577" width="65.4" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1312.7" y="587.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">EVERY STEP</text>
+<rect x="1358.5" y="433" width="107.0" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1412.0" y="443.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DIGEST · APPROVED</text>
+<rect x="1576.0" y="433" width="89.2" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1620.6" y="443.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SIGN IN WALLET</text>
+<rect x="1395.3" y="617" width="65.4" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1428.0" y="627.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALLOW_AUTO</text>
+<rect x="1000.0" y="721" width="77.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1038.6" y="731.2" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">K6: MINED TX</text>
+<rect x="440.0" y="873" width="71.3" height="14" rx="2" fill="#f5f5f5"/>
+<text x="475.7" y="883.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHECKED RPC</text>
+<rect x="679.3" y="961" width="65.4" height="14" rx="2" fill="#f5f5f5"/>
+<text x="712.0" y="971.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READS · TX</text>
+<rect x="1323.3" y="961" width="65.4" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1356.0" y="971.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READS · TX</text>
+<rect x="1576.0" y="729" width="59.5" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1605.7" y="739.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REDEEM TX</text>
+<rect x="1546.5" y="805" width="107.0" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1600.0" y="815.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">IF SET TO GATEWAY</text>
+<rect x="1630.8" y="853" width="83.2" height="14" rx="2" fill="#f5f5f5"/>
+<text x="1672.4" y="863.2" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DEFAULT ROUTE</text>
 
       <!-- Nodes -->
-      <rect x="48" y="152" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="48" y="152" width="176" height="72" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<rect x="56" y="160" width="36" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="74" y="169" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
-<svg x="196" y="159" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0"/><path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/></svg>
-<text x="136" y="190" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your message</text>
-<text x="136" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">typed words + pasted text</text>
-<text x="136" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">may carry a key by mistake</text>
-<rect x="296" y="152" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="296" y="152" width="176" height="72" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<rect x="304" y="160" width="56" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="332" y="169" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODEL [3]</text>
-<svg x="444" y="159" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/></svg>
-<text x="384" y="190" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Planner</text>
-<text x="384" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">local Qwen3-4B, loopback</text>
-<text x="384" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sees handles, never values</text>
-<rect x="544" y="152" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="544" y="152" width="176" height="72" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<rect x="552" y="160" width="36" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="570" y="169" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
-<svg x="692" y="159" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/></svg>
-<text x="632" y="190" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Document</text>
-<text x="632" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PDF · HTML · text</text>
-<text x="632" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">may hide instructions</text>
-<rect x="792" y="152" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="792" y="152" width="176" height="72" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<rect x="800" y="160" width="56" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="828" y="169" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODEL [4]</text>
-<svg x="940" y="159" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/></svg>
-<text x="880" y="190" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Reader</text>
-<text x="880" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">only when rules are unsure</text>
-<text x="880" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">picks a candidate id</text>
-<rect x="1040" y="152" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1040" y="152" width="176" height="72" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<rect x="1048" y="160" width="36" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1066" y="169" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
-<svg x="1188" y="159" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7l5 5l-5 5"/><path d="M12 19l7 0"/></svg>
-<text x="1128" y="190" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Outside AI agent</text>
-<text x="1128" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Claude Code · Cursor · Codex</text>
-<text x="1128" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MCP client, optional</text>
-<rect x="48" y="312" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="48" y="312" width="176" height="72" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<rect x="56" y="320" width="32" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="72" y="329" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[1a]</text>
-<svg x="196" y="319" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/></svg>
-<text x="136" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sanitiser</text>
-<text x="136" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">blocks keys + seed phrases</text>
-<text x="136" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">tags pastes · makes handles</text>
-<rect x="296" y="312" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="296" y="312" width="176" height="72" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<rect x="304" y="320" width="44" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="326" y="329" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[2] [5]</text>
-<svg x="444" y="319" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
-<text x="384" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Handles + resolver</text>
-<text x="384" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">real values stay in code</text>
-<text x="384" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">plan vs your own words</text>
-<rect x="792" y="312" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="792" y="312" width="176" height="72" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<rect x="800" y="320" width="56" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="828" y="329" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[1b] [1c]</text>
-<svg x="940" y="319" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"/><path d="M12 12l8 -4.5"/><path d="M12 12l0 9"/><path d="M12 12l-8 -4.5"/><path d="M16 5.25l-8 4.5"/></svg>
-<text x="880" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Document sandbox</text>
-<text x="880" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">no network, hidden text out</text>
-<text x="880" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">candidates · rules P1-P6</text>
-<rect x="1040" y="312" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1040" y="312" width="176" height="72" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<rect x="1048" y="320" width="24" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1060" y="329" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
-<svg x="1188" y="319" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l14 0"/><path d="M13 18l6 -6"/><path d="M13 6l6 6"/></svg>
-<text x="1128" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MCP gateway</text>
-<text x="1128" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">stdio + loopback bridge</text>
-<text x="1128" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">zero authority, no confirm</text>
-<rect x="296" y="440" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="296" y="440" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
-<rect x="304" y="448" width="56" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="332" y="457" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [6]</text>
-<svg x="444" y="447" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/><path d="M4 8h16"/><path d="M20 12h-16"/><path d="M4 16h16"/><path d="M9 4v4"/><path d="M14 8v4"/><path d="M8 12v4"/><path d="M16 12v4"/><path d="M11 16v4"/></svg>
-<text x="384" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Policy R1-R18</text>
-<text x="384" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">limits · origin · lookalikes</text>
-<text x="384" y="503" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ask · block · confirm (3x)</text>
-<rect x="544" y="440" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="544" y="440" width="176" height="72" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<rect x="552" y="448" width="44" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="574" y="457" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[7] [8]</text>
-<svg x="692" y="447" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2"/><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2"/></svg>
-<text x="632" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Builder</text>
-<text x="632" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">fixed templates, no memo</text>
-<text x="632" y="503" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">+ outcome assertions</text>
-<rect x="792" y="440" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="792" y="440" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
-<rect x="800" y="448" width="56" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="828" y="457" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [9]</text>
-<svg x="940" y="447" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8.04l-12.122 12.124a2.857 2.857 0 1 1 -4.041 -4.04l12.122 -12.124"/><path d="M7 13h8"/><path d="M19 15l1.5 1.6a2 2 0 1 1 -3 0l1.5 -1.6"/><path d="M15 3l6 6"/></svg>
-<text x="880" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Verifier K1-K4</text>
-<text x="880" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">calldata decoded twice</text>
-<text x="880" y="503" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">viem + cast / ethers</text>
-<rect x="1040" y="440" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1040" y="440" width="176" height="72" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.4" fill-opacity="0.08"/>
-<rect x="1048" y="448" width="44" height="12" rx="2" fill="none" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1070" y="457" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">K5 [10]</text>
-<svg x="1188" y="447" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#bf4520" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6"/><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/><path d="M8 11v-4a4 4 0 1 1 8 0v4"/></svg>
-<text x="1128" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Approval digest</text>
-<text x="1128" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hash(screen, payload,</text>
-<text x="1128" y="503" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">assertions) binds the tx</text>
-<rect x="296" y="568" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="296" y="568" width="176" height="72" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
-<rect x="304" y="576" width="36" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="322" y="585" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
-<svg x="444" y="575" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0"/><path d="M4 6v6a8 3 0 0 0 16 0v-6"/><path d="M4 12v6a8 3 0 0 0 16 0v-6"/></svg>
-<text x="384" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your settings</text>
-<text x="384" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">per-token + daily limits</text>
-<text x="384" y="631" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">contacts · preferences</text>
-<rect x="1040" y="568" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1040" y="568" width="176" height="72" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
-<rect x="1048" y="576" width="60" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1078" y="585" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE [12]</text>
-<svg x="1188" y="575" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/><path d="M9 9l1 0"/><path d="M9 13l6 0"/><path d="M9 17l6 0"/></svg>
-<text x="1128" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Audit log + vault</text>
-<text x="1128" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">SQLCipher, hash-chained</text>
-<text x="1128" y="631" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">no keys · no raw text</text>
-<rect x="48" y="696" width="1168" height="64" rx="6" fill="#f5f5f5"/>
-<rect x="48" y="696" width="1168" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
-<rect x="56" y="704" width="60" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="86" y="713" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [13]</text>
-<svg x="1188" y="703" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 12v.01"/><path d="M3 21h18"/><path d="M5 21v-16a2 2 0 0 1 2 -2h6m4 10.5v7.5"/><path d="M21 7h-7m3 -3l-3 3l3 3"/></svg>
-<text x="632" y="730" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Egress gateway + broadcast gate</text>
-<text x="632" y="744" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">127.0.0.1:8545 · method allowlist · secret scan (DLP) · decoy-padded reads · optional Tor</text>
-<text x="632" y="755" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lets out only a signed tx that matches a call you approved; anything else gets HTTP 403</text>
-<rect x="1312" y="312" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1312" y="312" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.4"/>
-<rect x="1320" y="320" width="44" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1342" y="329" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">YOU [U]</text>
-<svg x="1460" y="319" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-10"/><path d="M7 20h10"/><path d="M9 16v4"/><path d="M15 16v4"/></svg>
-<text x="1400" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Confirmation screen</text>
-<text x="1400" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">you approve ONE digest</text>
-<text x="1400" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">explain/prepare: no signing</text>
-<rect x="1312" y="440" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1312" y="440" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.4"/>
-<rect x="1320" y="448" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1340" y="457" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SIGNER</text>
-<svg x="1460" y="447" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0"/><path d="M15 9h.01"/></svg>
-<text x="1400" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MetaMask</text>
-<text x="1400" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">holds your account key</text>
-<text x="1400" y="503" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">you sign each tx here</text>
-<rect x="1312" y="568" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1312" y="568" width="176" height="72" rx="6" fill="#2d3142" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02"/>
-<rect x="1320" y="576" width="60" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1350" y="585" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SIGNER [S]</text>
-<svg x="1460" y="575" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0"/><path d="M15 9h.01"/></svg>
-<text x="1400" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Session signer</text>
-<text x="1400" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">own process, optional</text>
-<text x="1400" y="631" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">only inside on-chain grant</text>
-<rect x="296" y="848" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="296" y="848" width="176" height="72" rx="6" fill="#2d3142" stroke="rgba(45,49,66,0.30)" stroke-width="1" fill-opacity="0.03"/>
-<rect x="304" y="856" width="24" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="316" y="865" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RPC</text>
-<svg x="444" y="855" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"/></svg>
-<text x="384" y="886" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sepolia RPC providers</text>
-<text x="384" y="900" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2 providers cross-check</text>
-<text x="384" y="911" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">or Helios · or your node</text>
-<rect x="792" y="848" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="792" y="848" width="176" height="72" rx="6" fill="#2d3142" stroke="rgba(45,49,66,0.30)" stroke-width="1" fill-opacity="0.03"/>
-<rect x="800" y="856" width="36" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="818" y="865" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHAIN</text>
-<svg x="940" y="855" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16.008v-8.018a1.98 1.98 0 0 0 -1 -1.717l-7 -4.008a2.016 2.016 0 0 0 -2 0l-7 4.008c-.619 .355 -1 1.01 -1 1.718v8.018c0 .709 .381 1.363 1 1.717l7 4.008a2.016 2.016 0 0 0 2 0l7 -4.008c.619 -.355 1 -1.01 1 -1.718"/><path d="M12 22v-10"/><path d="M12 12l8.73 -5.04"/><path d="M3.27 6.96l8.73 5.04"/></svg>
-<text x="880" y="886" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ethereum Sepolia</text>
-<text x="880" y="900" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">or a local Anvil chain</text>
-<text x="880" y="911" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">public: from · to · amount</text>
-<rect x="1312" y="848" width="176" height="72" rx="6" fill="#f5f5f5"/>
-<rect x="1312" y="848" width="176" height="72" rx="6" fill="#2d3142" stroke="rgba(45,49,66,0.30)" stroke-width="1" fill-opacity="0.03"/>
-<rect x="1320" y="856" width="24" height="12" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="1332" y="865" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RPC</text>
-<svg x="1460" y="855" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"/></svg>
-<text x="1400" y="886" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MetaMask&#x27;s own RPC</text>
-<text x="1400" y="900" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Infura, MetaMask default</text>
-<text x="1400" y="911" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sees reads, tx, your IP</text>
+      <rect x="48" y="152" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="152" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="56" y="160" width="37" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="74.6" y="170.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
+<svg x="226" y="159" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0"/><path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/></svg>
+<text x="152" y="194" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your message</text>
+<text x="152" y="210.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">typed words + pasted text</text>
+<text x="152" y="223.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">may carry a key by mistake</text>
+<rect x="328" y="152" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="152" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="336" y="160" width="59" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="365.5" y="170.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODEL [3]</text>
+<svg x="506" y="159" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/></svg>
+<text x="432" y="194" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Planner</text>
+<text x="432" y="210.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">local Qwen3-4B, loopback</text>
+<text x="432" y="223.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sees handles, never values</text>
+<rect x="608" y="152" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="608" y="152" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="616" y="160" width="37" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="634.6" y="170.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
+<svg x="786" y="159" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/></svg>
+<text x="712" y="194" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Document</text>
+<text x="712" y="210.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PDF · HTML · text</text>
+<text x="712" y="223.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">may hide instructions</text>
+<rect x="888" y="152" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="888" y="152" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="896" y="160" width="59" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="925.5" y="170.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODEL [4]</text>
+<svg x="1066" y="159" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/></svg>
+<text x="992" y="194" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Reader</text>
+<text x="992" y="210.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">only when rules are unsure</text>
+<text x="992" y="223.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">picks a candidate id</text>
+<rect x="1168" y="152" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1168" y="152" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="1176" y="160" width="37" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1194.6" y="170.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+<svg x="1346" y="159" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7l5 5l-5 5"/><path d="M12 19l7 0"/></svg>
+<text x="1272" y="194" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Outside AI agent</text>
+<text x="1272" y="210.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Claude Code · Cursor · Codex</text>
+<text x="1272" y="223.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MCP client, optional</text>
+<rect x="48" y="328" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="328" width="208" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<rect x="56" y="336" width="32" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="71.9" y="346.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[1a]</text>
+<svg x="226" y="335" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/></svg>
+<text x="152" y="370" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sanitiser</text>
+<text x="152" y="386.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">blocks keys + seed phrases</text>
+<text x="152" y="399.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">tags pastes · makes handles</text>
+<rect x="328" y="328" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="328" width="208" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<rect x="336" y="336" width="48" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="360.0" y="346.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[2] [5]</text>
+<svg x="506" y="335" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+<text x="432" y="370" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Handles + resolver</text>
+<text x="432" y="386.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">real values stay in code</text>
+<text x="432" y="399.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">plan vs your own words</text>
+<rect x="888" y="328" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="888" y="328" width="208" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<rect x="896" y="336" width="59" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="925.5" y="346.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[1b] [1c]</text>
+<svg x="1066" y="335" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"/><path d="M12 12l8 -4.5"/><path d="M12 12l0 9"/><path d="M12 12l-8 -4.5"/><path d="M16 5.25l-8 4.5"/></svg>
+<text x="992" y="370" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Document sandbox</text>
+<text x="992" y="386.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">no network, hidden text out</text>
+<text x="992" y="399.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">candidates · rules P1-P6</text>
+<rect x="1168" y="328" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1168" y="328" width="208" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<rect x="1176" y="336" width="26" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1189.2" y="346.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
+<svg x="1346" y="335" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l14 0"/><path d="M13 18l6 -6"/><path d="M13 6l6 6"/></svg>
+<text x="1272" y="370" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MCP gateway</text>
+<text x="1272" y="386.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">loopback · zero authority</text>
+<text x="1272" y="399.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">submit · status · explain</text>
+<rect x="328" y="472" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="472" width="208" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+<rect x="336" y="480" width="59" height="14" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="365.5" y="490.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [6]</text>
+<svg x="506" y="479" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/><path d="M4 8h16"/><path d="M20 12h-16"/><path d="M4 16h16"/><path d="M9 4v4"/><path d="M14 8v4"/><path d="M8 12v4"/><path d="M16 12v4"/><path d="M11 16v4"/></svg>
+<text x="432" y="514" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Policy R1-R18</text>
+<text x="432" y="530.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">auto · confirm · taint-confirm</text>
+<text x="432" y="543.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ask · block</text>
+<rect x="608" y="472" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="608" y="472" width="208" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<rect x="616" y="480" width="48" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="640.0" y="490.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">[7] [8]</text>
+<svg x="786" y="479" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2"/><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2"/></svg>
+<text x="712" y="514" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Builder</text>
+<text x="712" y="530.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">fixed templates, no memo</text>
+<text x="712" y="543.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">+ assertions (smart accounts)</text>
+<rect x="888" y="472" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="888" y="472" width="208" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+<rect x="896" y="480" width="59" height="14" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="925.5" y="490.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [9]</text>
+<svg x="1066" y="479" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8.04l-12.122 12.124a2.857 2.857 0 1 1 -4.041 -4.04l12.122 -12.124"/><path d="M7 13h8"/><path d="M19 15l1.5 1.6a2 2 0 1 1 -3 0l1.5 -1.6"/><path d="M15 3l6 6"/></svg>
+<text x="992" y="514" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Verifier K1-K4</text>
+<text x="992" y="530.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">calldata decoded twice</text>
+<text x="992" y="543.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">viem + cast / ethers</text>
+<rect x="1168" y="472" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1168" y="472" width="208" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.4"/>
+<rect x="1176" y="480" width="48" height="14" rx="2" fill="none" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1200.0" y="490.5" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">K5 [10]</text>
+<svg x="1346" y="479" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#bf4520" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6"/><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/><path d="M8 11v-4a4 4 0 1 1 8 0v4"/></svg>
+<text x="1272" y="514" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Approval digest</text>
+<text x="1272" y="530.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hash(screen, payload,</text>
+<text x="1272" y="543.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">assertions) binds the tx</text>
+<rect x="328" y="616" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="616" width="208" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="336" y="624" width="37" height="14" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="354.6" y="634.5" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+<svg x="506" y="623" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0"/><path d="M4 6v6a8 3 0 0 0 16 0v-6"/><path d="M4 12v6a8 3 0 0 0 16 0v-6"/></svg>
+<text x="432" y="658" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your settings</text>
+<text x="432" y="674.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">per-token + daily limits</text>
+<text x="432" y="687.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">contacts · preferences</text>
+<rect x="1168" y="616" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1168" y="616" width="208" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="1176" y="624" width="64" height="14" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1208.2" y="634.5" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE [12]</text>
+<svg x="1346" y="623" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/><path d="M9 9l1 0"/><path d="M9 13l6 0"/><path d="M9 17l6 0"/></svg>
+<text x="1272" y="658" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Audit log + vault</text>
+<text x="1272" y="674.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">SQLCipher, hash-chained</text>
+<text x="1272" y="687.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">no keys · no raw text</text>
+<rect x="48" y="760" width="1328" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="760" width="1328" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.2"/>
+<rect x="56" y="768" width="64" height="14" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="88.2" y="778.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECK [13]</text>
+<svg x="1346" y="767" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 12v.01"/><path d="M3 21h18"/><path d="M5 21v-16a2 2 0 0 1 2 -2h6m4 10.5v7.5"/><path d="M21 7h-7m3 -3l-3 3l3 3"/></svg>
+<text x="712" y="794" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Egress gateway + broadcast gate</text>
+<text x="712" y="810.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">127.0.0.1:8545 (8546 on Anvil) · method allowlist · secret scan (DLP) · decoy-padded reads · optional Tor</text>
+<text x="712" y="823.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lets out only a signed tx that matches a call you approved; anything else gets HTTP 403</text>
+<rect x="1464" y="328" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1464" y="328" width="208" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.4"/>
+<rect x="1472" y="336" width="48" height="14" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1496.0" y="346.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">YOU [U]</text>
+<svg x="1642" y="335" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-10"/><path d="M7 20h10"/><path d="M9 16v4"/><path d="M15 16v4"/></svg>
+<text x="1568" y="370" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Confirmation screen</text>
+<text x="1568" y="386.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">you approve ONE digest</text>
+<text x="1568" y="399.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">what you see is what&#x27;s hashed</text>
+<rect x="1464" y="472" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1464" y="472" width="208" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.4"/>
+<rect x="1472" y="480" width="70" height="14" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1506.9" y="490.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SIGNER [11]</text>
+<svg x="1642" y="479" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0"/><path d="M15 9h.01"/></svg>
+<text x="1568" y="514" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MetaMask</text>
+<text x="1568" y="530.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">holds key · you sign here</text>
+<text x="1568" y="543.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Anvil runs: test signer</text>
+<rect x="1464" y="616" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1464" y="616" width="208" height="80" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="1472" y="624" width="64" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1504.2" y="634.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SIGNER [S]</text>
+<svg x="1642" y="623" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0"/><path d="M15 9h.01"/></svg>
+<text x="1568" y="658" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Session signer</text>
+<text x="1568" y="674.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">own process, optional</text>
+<text x="1568" y="687.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">only inside on-chain grant</text>
+<rect x="328" y="928" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="928" width="208" height="80" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<rect x="336" y="936" width="26" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="349.2" y="946.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RPC</text>
+<svg x="506" y="935" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"/></svg>
+<text x="432" y="970" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sepolia RPC providers</text>
+<text x="432" y="986.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2 providers cross-check</text>
+<text x="432" y="999.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Helios optional · your node</text>
+<rect x="888" y="928" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="888" y="928" width="208" height="80" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<rect x="896" y="936" width="37" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="914.6" y="946.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHAIN</text>
+<svg x="1066" y="935" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16.008v-8.018a1.98 1.98 0 0 0 -1 -1.717l-7 -4.008a2.016 2.016 0 0 0 -2 0l-7 4.008c-.619 .355 -1 1.01 -1 1.718v8.018c0 .709 .381 1.363 1 1.717l7 4.008a2.016 2.016 0 0 0 2 0l7 -4.008c.619 -.355 1 -1.01 1 -1.718"/><path d="M12 22v-10"/><path d="M12 12l8.73 -5.04"/><path d="M3.27 6.96l8.73 5.04"/></svg>
+<text x="992" y="970" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ethereum Sepolia</text>
+<text x="992" y="986.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">or a local Anvil chain</text>
+<text x="992" y="999.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">public: from · to · amount</text>
+<rect x="1464" y="928" width="208" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="1464" y="928" width="208" height="80" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<rect x="1472" y="936" width="26" height="14" rx="2" fill="none" stroke="#5a6580" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="1485.2" y="946.5" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RPC</text>
+<svg x="1642" y="935" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"/></svg>
+<text x="1568" y="970" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MetaMask&#x27;s own RPC</text>
+<text x="1568" y="986.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Infura, MetaMask default</text>
+<text x="1568" y="999.5" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sees reads, tx, your IP</text>
 
       <!-- Callout -->
-      <text x="560" y="596" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The model only points at handles. Code resolves,</text>
-<text x="560" y="616" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">decides, builds and verifies. You approve one digest;</text>
-<text x="560" y="636" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">only your wallet, or a key you granted, signs it.</text>
+      <text x="600" y="646" fill="#4f5d75" font-size="15.5" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The model only points at handles. Code resolves,</text>
+<text x="600" y="667" fill="#4f5d75" font-size="15.5" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">decides, builds and verifies. You approve one digest;</text>
+<text x="600" y="688" fill="#4f5d75" font-size="15.5" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">only your wallet, or a key you granted, signs it.</text>
       </g>
 
       <!-- Legend -->
-      <line x1="64" y1="976" x2="1584" y2="976" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-<text x="64" y="994" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-<rect x="64" y="1008" width="16" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
-<text x="88" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Approval digest (focal)</text>
-<rect x="248" y="1008" width="16" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-<text x="272" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Check: can stop a request, never signs</text>
-<rect x="513" y="1008" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
-<text x="537" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Access-layer code</text>
-<rect x="664" y="1008" width="16" height="12" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<text x="688" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Input or model: proposes only</text>
-<rect x="880" y="1008" width="16" height="12" rx="2" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
-<text x="904" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Local store</text>
-<rect x="999" y="1008" width="16" height="12" rx="2" fill="#2d3142" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02"/>
-<text x="1023" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Optional</text>
-<rect x="1102" y="1008" width="16" height="12" rx="2" fill="#2d3142" stroke="rgba(45,49,66,0.30)" stroke-width="1" fill-opacity="0.03"/>
-<text x="1126" y="1017" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Third party</text>
-<line x1="64" y1="1038" x2="92" y2="1038" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
-<text x="100" y="1041" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Stays on your computer</text>
-<line x1="258" y1="1038" x2="286" y2="1038" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
-<text x="294" y="1041" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Bound for a third party (via the gateway)</text>
-<line x1="555" y1="1038" x2="583" y2="1038" stroke="#bf4520" stroke-width="1.8" marker-end="url(#architecture-arrow-accent)"/>
-<text x="591" y="1041" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Signing path: only the approved payload</text>
-<line x1="841" y1="1038" x2="869" y2="1038" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
-<text x="877" y="1041" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Optional or passive</text>
-<text x="1027" y="1041" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">[n] = stage number in source/docs/architecture.md</text>
-<text x="1584" y="994" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="end">The same local model also explains a transaction [4b] and answers help questions: neither path can build or sign.</text>
+      <line x1="64" y1="1088" x2="1736" y2="1088" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="64" y="1108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<text x="1736" y="1108" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif" text-anchor="end">The same local model also explains a transaction [4b] and answers help questions: neither path can build or sign.</text>
+<rect x="64" y="1124" width="16" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="88" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Approval digest (focal)</text>
+<rect x="251.1" y="1124" width="16" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="275.1" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Check: can stop a request, never signs</text>
+<rect x="523.7" y="1124" width="16" height="12" rx="2" fill="#ffffff" stroke="rgba(45,49,66,0.32)" stroke-width="1"/>
+<text x="547.7" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Access-layer code</text>
+<rect x="676.6" y="1124" width="16" height="12" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<text x="700.6" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Input or model: proposes only</text>
+<rect x="897.9000000000001" y="1124" width="16" height="12" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<text x="921.9000000000001" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Local store</text>
+<rect x="1016.6000000000001" y="1124" width="16" height="12" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="1040.6000000000001" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Optional</text>
+<rect x="1118.2" y="1124" width="16" height="12" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<text x="1142.2" y="1134" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Third party</text>
+<line x1="64" y1="1156" x2="92" y2="1156" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+<text x="100" y="1160" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Stays on your computer</text>
+<line x1="261.4" y1="1156" x2="289.4" y2="1156" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+<text x="297.4" y="1160" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Bound for a third party (via the gateway)</text>
+<line x1="567.1" y1="1156" x2="595.1" y2="1156" stroke="#bf4520" stroke-width="1.8" marker-end="url(#architecture-arrow-accent)"/>
+<text x="603.1" y="1160" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Signing path: only the approved payload</text>
+<line x1="861.4000000000001" y1="1156" x2="889.4000000000001" y2="1156" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
+<text x="897.4000000000001" y="1160" fill="#4f5d75" font-size="10.5" font-family="'Geist', system-ui, sans-serif">Optional or passive</text>
+<text x="1041.7" y="1160" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', ui-monospace, monospace">[n] = stage number in source/docs/architecture.md</text>
     </svg>
