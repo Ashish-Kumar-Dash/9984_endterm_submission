@@ -226,13 +226,19 @@ describe('a 32-byte value of unknown kind', () => {
 });
 
 describe('a key sent in pieces over several turns', () => {
-  // KNOWN GAP (logged, to be fixed with the others at the end): a piece of only decimal digits reads as an amount, so a
-  // key whose first 16+ digits are all 0-9 never starts the cross-turn chain (about 1 key in 3,000). Keys with a run of
-  // 8 decimal digits are left out here so the property tests the rest; a digit-only piece later in the key is caught.
+  // Found by these properties: a key whose first piece was only decimal digits never started the chain (bug 4), and
+  // pieces under 16 digits after a word ("next 504f...") were never pieces at all (bug 5).
   const key = fc.uint8Array({ minLength: 32, maxLength: 32 }).map(hexOf)
-    .filter((k) => { const n = BigInt(`0x${k}`); return n > 0n && n < 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n && !/\d{8}/.test(k); });
+    .filter((k) => { const n = BigInt(`0x${k}`); return n > 0n && n < 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n; });
+  // A piece of only decimal digits, to make sure each place in the chain takes one.
+  const decimalKey = fc.tuple(key, fc.nat({ max: 3 }), fc.stringMatching(/^[0-9]{16}$/)).map(([k, i, d]) => {
+    const at = i * 16;
+    const out = `${k.slice(0, at)}${d}${k.slice(at + 16)}`;
+    const n = BigInt(`0x${out}`);
+    return n > 0n && n < 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n ? out : k;
+  });
 
-  const piecesProperty = (lead: fc.Arbitrary<string>) => fc.property(key, fc.uniqueArray(fc.integer({ min: 1, max: 15 }), { minLength: 2, maxLength: 3 }), lead, (k, cuts, lead) => {
+  const piecesProperty = (lead: fc.Arbitrary<string>, keys = key) => fc.property(keys, fc.uniqueArray(fc.integer({ min: 1, max: 15 }), { minLength: 2, maxLength: 3 }), lead, (k, cuts, lead) => {
       // Pieces of 8-16 digits (short enough that no single turn is itself a key or long partial hex).
       const sizes = [...cuts.map((c) => 8 + (c % 9))];
       const pieces: string[] = [];
@@ -246,28 +252,34 @@ describe('a key sent in pieces over several turns', () => {
       const s = new Sanitizer({ knownAddresses: [privateKeyToAddress(`0x${k}`)] });
       const history = new Map<number, string>();
       let blocked = false;
+      // A piece of only decimal digits becomes an amount handle ("$amt_1"): its value never reaches the planner, so its
+      // turn has nothing to scrub. A piece shown as text must be scrubbed.
+      let shownAsText = false;
       pieces.forEach((p, i) => {
         const res = s.sanitize({ request_id: `ct-${++reqN}`, turn: i + 1, text: `${lead}${p}` });
         if (res.scrub) for (const t of res.scrub.turns) history.set(t, res.scrub.apply(t, history.get(t) ?? ''));
         if (res.intake.blocked) blocked = true;
-        else history.set(i + 1, res.intake.text);
+        else {
+          history.set(i + 1, res.intake.text);
+          if (res.intake.text.includes(p)) shownAsText = true;
+        }
       });
       expect(blocked).toBe(true);
       const shown = [...history.values()].join(' ');
       expect(shown.match(/[0-9a-f]{6,}/g) ?? []).toEqual([]);
-      if (history.size > 0) expect(shown).toContain(CROSS_TURN_REDACTION);
+      if (shownAsText) expect(shown).toContain(CROSS_TURN_REDACTION);
     });
 
   it('blocks the last piece and scrubs every earlier piece from the history, wherever the cuts fall', () => {
     fc.assert(piecesProperty(fc.constant('')), { numRuns: 40 });
   });
 
-  // BUG (found by this property, to be fixed with the others at the end): with a word before every piece ("next 504f…",
-  // "part: 006a…") the chain never forms: nothing is blocked and 48 of the 64 digits stay in the history. Repro: key
-  // fe0907ff0288fb50fc060504f905fac507f878d7128e6d4101d4b006a3370804 in pieces of 9, 12, 16, 16, 11 after "next ".
-  // `it.fails` until the split-hex detector is fixed; then fold the leads into the property above.
-  it.fails('also when every piece follows a word', () => {
+  it('also when every piece follows a word', () => {
     fc.assert(piecesProperty(fc.constantFrom('part: ', 'next ', 'then ')), { numRuns: 40 });
+  });
+
+  it('also when a piece is only decimal digits, alone or after a word', () => {
+    fc.assert(piecesProperty(fc.constantFrom('', 'next '), decimalKey), { numRuns: 40 });
   });
 });
 
