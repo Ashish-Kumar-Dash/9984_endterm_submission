@@ -984,7 +984,7 @@ export function App() {
         <button data-tour="left-toggle" onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className={`-ml-1.5 ${ICON_BTN} ${showPanel ? 'text-ink' : 'text-ink-2'}`} aria-label={showPanel ? 'Hide contacts, history and documents' : 'Show contacts, history and documents'} title={showPanel ? 'Hide the side panel' : 'Show contacts, history and documents'}>
           <SidebarSimple size={20} />
         </button>
-        <span className="hidden shrink-0 font-mono text-[13px] font-medium tracking-tight sm:inline">access&#8239;layer</span>
+        <span className="hidden shrink-0 font-mono text-[13px] font-medium tracking-tight sm:inline">heimdall</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
             {session.can_switch ? (
