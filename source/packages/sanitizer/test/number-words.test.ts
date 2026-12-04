@@ -39,6 +39,8 @@ describe('amounts in words', () => {
   it.each([
     'send one to Bob', 'no one should pay 5 ETH', 'wait one second, then send 5 ETH to Bob', 'send Bob a USDC payment',
     'send it in two days', 'someone sent ten', 'I need ten percent',
+    // Shouted words are not tickers after a number word: the command check must still read "in two parts" (shape-fuzz).
+    'PAY BOB 1 ETH IN TWO PARTS', 'walk two kilometres', 'wait two milliseconds',
   ])('%s: no word amount', (input) => {
     const r = run(makeSanitizer(), input);
     expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT' && /^\p{L}/u.test(h.raw))).toEqual([]);

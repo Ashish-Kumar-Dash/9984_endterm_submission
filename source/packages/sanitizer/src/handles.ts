@@ -235,7 +235,7 @@ function gluedUnit(rest: string): boolean {
 const ETHER_PREFIX_RE = /^\s*(?:(deci|centi|milli|micro)[\s-]?(?:ether|eth)|(finney|szabo))(?![\p{L}\p{N}_])/iu;
 const ETHER_PREFIX_EXP: Readonly<Record<string, number>> = { deci: -1, centi: -2, milli: -3, micro: -6, finney: -3, szabo: -6 };
 /** A metric prefix not followed by ether ("1 milli USDC", "5 million USDC"): the amount's size is unclear, so ask. */
-const OTHER_PREFIX_RE = /^\s*(?:deci|centi|milli|micro|nano|kilo|mega)/i;
+const OTHER_PREFIX_RE = /^\s*(?:deci|centi|milli|micro|nano|kilo|mega|million|billion)(?![\p{L}\p{N}_])/iu;
 
 /** The unit after a number. `exp` scales the number ("milli ether": -3). AMBIGUOUS: a prefix we cannot apply. */
 function unitAfter(rest: string): { unit: string; length: number; suggested?: string[]; exp?: number } | 'AMBIGUOUS' | null {
@@ -718,14 +718,15 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     });
   }
 
-  // 5c. Amounts in words ("one ETH", "two hundred fifty USDC", "one milli ether"). Only with a token unit right after, so
-  //     "no one", "send one to Bob" and "one second" stay text. Words that are not one clear number are asked about.
+  // 5c. Amounts in words ("one ETH", "two hundred fifty USDC", "one milli ether"). Only with a known token (or a near miss
+  //     of one) right after, so "no one", "send one to Bob", "one second" and "IN TWO PARTS" (not a ticker) stay text for
+  //     the command check to read. Words that are not one clear number are asked about.
   for (const m of text.matchAll(NUMBER_WORDS_RE)) {
     const start = m.index;
     let end = start + m[0].length;
     if (!free(start, end)) continue;
     const u = unitAfter(text.slice(end));
-    if (u === null || (u !== 'AMBIGUOUS' && (u.unit === '%' || Object.values(TIME_UNITS).includes(u.unit)))) continue;
+    if (u === null || (u !== 'AMBIGUOUS' && !KNOWN_UNITS.has(u.unit.toLowerCase()) && !u.suggested)) continue;
     const words = parseNumberWords(m[0]);
     const decimal = u === 'AMBIGUOUS' || words === null || WORD_BEFORE_NUMBER.test(text.slice(0, start)) ? null : sciToDecimal(words, u.exp ?? 0);
     if (u === 'AMBIGUOUS' || decimal === null || !free(end, end + u.length)) {
