@@ -434,6 +434,17 @@ describe('reminder schedules', () => {
     }), RUNS);
   });
 
+  // Found by this file (bug 6): "at 0:30 pm" is no clock time; the 12-hour reader skipped it and the 24-hour one then
+  // read "0:30", scheduling the reminder for 00:30.
+  it('an hour 0 with pm is no clock time, so it asks instead of guessing', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 59 }), fc.boolean(), fc.constantFrom('pm', 'p.m.', 'PM'), fc.boolean(), (min, minutes, pm, pad) => {
+      const time = `${pad ? '00' : '0'}${minutes ? `:${String(min).padStart(2, '0')}` : ''} ${pm}`;
+      const r = typed(`tomorrow at ${time}`);
+      expect(r.status, time).toBe('CLARIFY');
+      expect(r.status === 'CLARIFY' && r.question, time).toContain(time.replace(/\.$/, ''));
+    }), RUNS);
+  });
+
   it('a day past the end of its month is refused as no calendar date, a past date asks for a future one', () => {
     fc.assert(fc.property(fc.integer({ min: 2028, max: 2035 }), fc.integer({ min: 1, max: 12 }), fc.integer({ min: 2020, max: 2026 }), (y, m, past) => {
       const d = lastDay(y, m) + 1;
