@@ -7,7 +7,7 @@
 import fc from 'fast-check';
 import { getAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
-import { DeterministicResolver, HandleTable, READER_RULE_SEVERITY, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+import { DeterministicResolver, HandleTable, READER_RULE_SEVERITY, actionInWords, isCriticalIntakeFlagTouchingUsedSlot, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 const A = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const B = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
@@ -632,5 +632,61 @@ describe('the request itself: its action words, shape, flags and network', () =>
     const base = queriesOf(pay, 'send $amt_1 to $contact_1');
     expect(base).toEqual(['NONCE chain:1', 'BALANCE chain:1:native', `BALANCE chain:1:${USDC}`]);
     expect(queriesOf(approve, 'approve $contact_1 to spend $amt_1')).toEqual(base);
+  });
+});
+
+describe('the action words and the critical intake flags', () => {
+  const GIVE = ['give', 'gives', 'giving'];
+  it('a transfer needs a transfer word unless the user only spoke of approving or revoking; "give X permission to use" is an approval', () => {
+    fc.assert(fc.property(fc.constantFrom(...GIVE), fc.constantFrom('bob', 'the app', 'my friend Bob'), fc.constantFrom('use', 'spend', 'pull'), (give, who, verb) => {
+      const grant = `${give} ${who} permission to ${verb} 100 USDC`;
+      expect(actionInWords('TRANSFER_NATIVE', grant), grant).toBe(false);
+      expect(actionInWords('TRANSFER_ERC20', grant), grant).toBe(false);
+      expect(actionInWords('APPROVE', grant), grant).toBe(true);
+      expect(actionInWords('TRANSFER_ERC20', `${give} ${who} 100 USDC`)).toBe(true);
+      expect(actionInWords('TRANSFER_ERC20', `${grant} and send ${who} 5 USDC`)).toBe(true);
+    }), { numRuns: 20 });
+    // No action word at all (another language): a transfer is the default; approving or revoking is not.
+    for (const text of ['$amt_1 $contact_1 ko bhejo', '$amt_1 an $contact_1']) {
+      expect(actionInWords('TRANSFER_NATIVE', text), text).toBe(true);
+      expect(actionInWords('APPROVE', text), text).toBe(false);
+      expect(actionInWords('REVOKE_APPROVAL', text), text).toBe(false);
+    }
+    for (const text of ['approve $contact_1 for usdc', 'revoke $contact_1']) expect(actionInWords('TRANSFER_ERC20', text), text).toBe(false);
+    expect(actionInWords('APPROVE', 'approve then revoke $contact_1')).toBe(false);
+  });
+
+  // Which slots each critical flag is about: an amount, a payee, or both (what the user saw may not be what was parsed).
+  const TOUCHES: Record<string, 'amount' | 'party' | 'both'> = {
+    LOOKALIKE_PUNCTUATION: 'both', BIDI_REMOVED: 'both',
+    AMBIGUOUS_NUMBER: 'amount', NON_ASCII_DIGIT: 'amount', SUPERSCRIPT_OR_FRACTION: 'amount',
+    BAD_CHECKSUM_ADDRESS: 'party', ENS_INVALID: 'party', TRUNCATED_HEX_ADDRESS: 'party',
+  };
+  const ALL_FLAGS = [...Object.keys(TOUCHES), 'PASTED_INPUT', 'HOMOGLYPH_NORMALIZED'];
+  type Slot = { kind: string; value: string } | null;
+  // A literal whose text equals a reply handle still never settles a flag: only a handle the reply gave does.
+  const slotArb = (handle: string, literal: string) => fc.constantFrom<Slot>(null, { kind: 'handle', value: handle }, { kind: 'literal', value: literal }, { kind: 'literal', value: handle });
+
+  it('a critical flag halts only when it touches a slot the plan uses, unless the reply itself settled every such slot', () => {
+    fc.assert(fc.property(
+      fc.subarray(ALL_FLAGS), slotArb('$amt_1', 'fifty'), slotArb('$contact_1', 'alice'),
+      fc.option(fc.record({ handles: fc.subarray(['$amt_1', '$contact_1']), flags: fc.subarray(Object.keys(TOUCHES)) }), { nil: undefined }),
+      (flags, amount, recipient, answer) => {
+        const amounts = amount ? [amount] : [];
+        const parties = recipient ? [recipient] : [];
+        const expected = flags.some((f) => {
+          const touches = TOUCHES[f];
+          if (!touches) return false;
+          const slots = touches === 'both' ? [...amounts, ...parties] : touches === 'amount' ? amounts : parties;
+          const settled = answer !== undefined && !answer.flags.includes(f) && slots.length > 0
+            && slots.every((s) => s.kind === 'handle' && answer.handles.includes(s.value));
+          if (settled) return false;
+          return f === 'LOOKALIKE_PUNCTUATION' || slots.length > 0;
+        });
+        const intake = intakeOf(2, 'send $amt_1 to $contact_1', [], { flags: flags as SanitizedIntake['flags'], ...(answer ? { answer: answer as never } : {}) });
+        const intent = { ...transfer('$contact_1', '$amt_1'), slots: { recipient, amount, asset: { kind: 'symbol', value: 'ETH' } } } as unknown as IntentIR;
+        expect(isCriticalIntakeFlagTouchingUsedSlot(intake, intent), show({ flags, amount, recipient, answer })).toBe(expected);
+      },
+    ), { numRuns: 300 });
   });
 });
