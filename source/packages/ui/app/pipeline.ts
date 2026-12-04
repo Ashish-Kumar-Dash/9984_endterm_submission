@@ -6,7 +6,7 @@
 export const STAGES = [
   { key: 'sanitise', tag: '1a', label: 'Sanitise', hint: 'Secrets blocked, values turned into handles' },
   { key: 'understand', tag: '2-5', label: 'Understand', hint: 'Planner, reader and resolver' },
-  { key: 'policy', tag: '6', label: 'Policy', hint: 'Rules R1 to R16 decide' },
+  { key: 'policy', tag: '6', label: 'Policy', hint: 'Rules R1 to R18 decide' },
   { key: 'build', tag: '7-8', label: 'Build', hint: 'Payload and assertions' },
   { key: 'verify', tag: '9', label: 'Verify', hint: 'Simulation and checks' },
   { key: 'confirm', tag: 'U', label: 'Your approval', hint: 'You approve one digest' },
