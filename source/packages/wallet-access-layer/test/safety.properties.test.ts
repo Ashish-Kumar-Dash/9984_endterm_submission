@@ -108,7 +108,7 @@ describe('decimalToBaseUnits', () => {
   it('refuses anything that is not a plain decimal', () => {
     const bad = fc.oneof(
       fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !/^\$?[\d,]+(?:\.\d+)?$/.test(s.trim()) && !/^\$?[\d,]*$/.test(s.trim())),
-      fc.constantFrom('1.2.3', '-1', '1e18', '0x10', '.5', '5.', '١٢'),
+      fc.constantFrom('1.2.3', '-1', '1e18', '0x10', '.5', '5.', '\u0661\u0662'),
     );
     fc.assert(fc.property(bad, (s) => {
       expect(() => decimalToBaseUnits(s, 18)).toThrow(/Invalid decimal amount/);

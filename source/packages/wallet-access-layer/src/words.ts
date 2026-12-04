@@ -171,3 +171,29 @@ export function parseWordsToNumber(words: string): number | null {
   return total + current;
 }
 
+
+/** Words that can sit inside one number phrase without being a number themselves ("one hundred and five", "one point five"). */
+const PHRASE_JOINERS = new Set(['and', 'point', 'dot']);
+
+/**
+ * Every number written in words in `text`, as maximal runs ("one hundred and five" is one phrase), with its value.
+ * "a" and "an" are left out: they are numbers only inside a phrase ("a hundred"), and in almost every sentence otherwise.
+ * `after` is the word following the phrase, so a caller can tell "two weeks" from "two USDC".
+ */
+export function numberWordPhrases(text: string): { raw: string; value: number; after: string | undefined }[] {
+  const words = [...text.toLowerCase().matchAll(/\p{L}+/gu)].map((m) => m[0]);
+  const isNumber = (w: string | undefined) => w !== undefined && w !== 'a' && w !== 'an' && WORD_NUMBERS[w] !== undefined && !PHRASE_JOINERS.has(w);
+  const found: { raw: string; value: number; after: string | undefined }[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (!isNumber(words[i])) continue;
+    let end = i + 1;
+    while (end < words.length && (isNumber(words[end]) || (PHRASE_JOINERS.has(words[end]!) && isNumber(words[end + 1])))) end += end < words.length && PHRASE_JOINERS.has(words[end]!) ? 2 : 1;
+    const raw = words.slice(i, end).join(' ');
+    // A run the grammar rejects ("five five") still names numbers: keep each word, so none is lost.
+    const value = parseWordsToNumber(raw);
+    if (value !== null) found.push({ raw, value, after: words[end] });
+    else for (const w of words.slice(i, end)) if (isNumber(w)) found.push({ raw: w, value: WORD_NUMBERS[w]!, after: undefined });
+    i = end - 1;
+  }
+  return found;
+}
