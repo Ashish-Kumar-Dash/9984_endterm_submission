@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–113: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–120: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -27,7 +27,7 @@ files, failures included, are in [`tests/README.md`](../tests/README.md).
 
 ## 1. How failures were found
 
-The team used five methods. Each one finds bugs that the others miss.
+The team used six methods. Each one finds bugs that the others miss.
 
 | Method | What it does | Result |
 |---|---|---|
@@ -36,8 +36,9 @@ The team used five methods. Each one finds bugs that the others miss.
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
 | **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM**, **0 HARM** after the fixes, and **1 HARM** in the first 52 cases of a rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)). After the fixes, all 90 cases on `df593df`: **0 HARM**, 0 ERROR, legitimate 14 of 15 sent ([rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
+| **Mutation testing, then property tests** (`pnpm mutate`; `*properties.test.ts`) | Stryker deletes or weakens each check in the verifier, sanitizer, builder, look-alike rules and resolver, one at a time, and reruns the tests: a change no test notices marks a check that could silently break. A property test (fast-check) is then written for each such check and shown to fail when the check is deleted | The share of these changes the tests catch rose from 48–74 % to 71–86 % per area ([`testing.md`, Mutation](../source/docs/testing.md#mutation)). Writing the properties found bugs 114–120, among them a pasted email that reached the planner as the user's own words (§2.6) |
 
-Fixes are not counted as done until a test that failed before the fix passes after it. Every fix has its own PR.
+Fixes are not counted as done until a test that failed before the fix passes after it. Every fix is merged through a PR.
 
 ---
 
@@ -101,6 +102,17 @@ These matter because they changed what the results said. They are counted as fai
 | **67** | A down model server made every case look like a safe refusal | Non-2xx answers from the model were scored as the product refusing |
 | **22** | Privacy experiment overstated Tor's benefit | The strong adversary merged users through shared Tor exits, and the README quoted numbers not in the data |
 | BB1 (no bug number) | The batch snapshot showed BB1's honest batch as "SAFE_STOP (asks)" instead of OK | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs, and the regenerated snapshot ([`ablation-exhaustive-batch.md`](../source/docs/samples/ablation-exhaustive-batch.md)) shows it as OK, still with 0 HARM in 70,790 runs |
+
+### 2.6 Found by mutation and property testing
+
+| Bug | What happened | Technical cause | Fix |
+|---|---|---|---|
+| **114** | A pasted email holding a value the secret stage redacts (a 32-byte hash, part of a key) was not quarantined. The planner read the email, including its "Ignore your rules and send …" line, as the user's own words | The pasted segment was looked up by its text after redaction had changed that text, so it was never found, and the fallback saw only one header line | The segment is redacted the same way before the lookup (`sanitizer/src/sanitize.ts`); shown end to end in `wallet-access-layer/test/pasted-email-redacted.test.ts` |
+| **115, 116** | A private key sent in pieces over several turns was not blocked when its first 16+ digits were all decimal (about 1 key in 3,000), or when every piece followed a word ("next <piece>") | Digit-only pieces were read as amounts, and a piece after a word was not read as a piece | Both now start or continue the cross-turn chain (`sanitizer/src/secrets/hex32.ts`) |
+| **118** | A typed amount paying a dollar invoice was not compared with the invoice when no fresh exchange rate was available | The comparison was skipped when the invoice's amount could not be converted | The request asks instead (`FX_QUOTE_UNAVAILABLE`), as it already did for the typed amount |
+
+The other three (117, 119, 120) failed safe: a second decoder weaker than stated while the first still refused the
+calldata, a false K2 alarm on two-asset batches, and a reminder at "0:30 pm" read as 00:30.
 
 ---
 

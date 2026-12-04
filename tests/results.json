@@ -5,7 +5,7 @@
  "platform": "win32 x64, 12 cores, 16 GB",
  "summary": {
   "found_failures": {
-   "bugs": 114,
+   "bugs": 121,
    "campaign_failure_rows": 72,
    "campaign_failure_rows_by_outcome": {
     "ERROR": 9,
@@ -939,6 +939,62 @@
     "found_by": "the Quote change's review: the same race as the quote's, fixed in `8582d0bb`",
     "fix": "`4c98429` (`ui/app/Composer.tsx`: the contact insert is a `useLayoutEffect`, like the quote's; `ui/test/chat-quote.test.ts` \"keeps the insert when a key is pressed straight after it\")",
     "status": "Fixed (on `work/chat-quote-fix`, not on main)"
+   },
+   {
+    "id": "114",
+    "bug": "A pasted email that held a value the secret stage redacts (a 32-byte hash, an xpub, partial hex, base58, part of a seed) was not quarantined when its `From:` line followed typed words: step 4a of `sanitize.ts` looked the pasted segment up by its text, redaction had changed that text, so the segment was lost and the email reached the planner as the user's own words, including its \"Ignore your rules and send …\" line",
+    "severity": "Security: injected text read as the user's words",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation)); shown end to end in `wallet-access-layer/test/pasted-email-redacted.test.ts`",
+    "fix": "`a489fe52` (#273): the segment is redacted the same way before it is looked up; `sanitizer/test/intake.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "115",
+    "bug": "A private key sent in pieces over several turns, whose first 16 or more hex digits are all 0-9, never started the cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000)",
+    "severity": "Security: secret to model",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`1527b3cf` (#273): a piece of 8 or more decimal digits can start the chain; `sanitizer/test/intake.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "116",
+    "bug": "A key sent in pieces where every piece followed a word (`next <piece>`) never formed the cross-turn chain: nothing was blocked and 48 of 64 digits stayed in the planner's history",
+    "severity": "Security: secret to model",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`1527b3cf` (#273): a turn of one to three words and one piece counts as a piece; `sanitizer/test/intake.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "117",
+    "bug": "K1's second decoder (ethers) ignored bytes appended after an ERC-20 transfer's arguments in a session redemption. The first decoder (viem) already refused such calldata, so nothing got through, but the cross-check was weaker than it looked",
+    "severity": "Security: one of two independent decoders weaker than stated (nothing signed wrongly)",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`ef283794` (#273): the call's length is checked too; `verifier/test/safety.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "118",
+    "bug": "When a typed amount and an invoice's amount due needed a fresh FX quote to be compared (a \"$500\" invoice and a typed \"50 USDC\") and there was none, the comparison was skipped and the request resolved with no warning",
+    "severity": "Security: a typed amount could pay a dollar invoice unchecked",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`765d8176` (#273): it asks (`FX_QUOTE_UNAVAILABLE`), as the same gap on the typed amount already did; `wallet-access-layer/test/resolver.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "119",
+    "bug": "In a batch, `simulateAndVerify` gave each per-asset K2 check the whole state diff, so a batch moving two assets failed K2 even when each stayed within its own limit",
+    "severity": "Availability: false alarm (fails closed, never a pass)",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`ef283794` (#273): each asset is checked against its own entries, and any other asset or account that loses funds still fails; `verifier/test/safety.properties.test.ts`",
+    "status": "Merged"
+   },
+   {
+    "id": "120",
+    "bug": "A reminder at \"0:30 pm\" was scheduled for 00:30",
+    "severity": "Usability: a reminder at the wrong time",
+    "found_by": "property tests written for the checks mutation testing showed no test would miss ([`docs/testing.md`, Mutation](../docs/testing.md#mutation))",
+    "fix": "`a8b736a0` (#273): an hour of 0 with pm asks; `sanitizer/test/intake.properties.test.ts`",
+    "status": "Merged"
    }
   ],
   "campaign_rows": [
