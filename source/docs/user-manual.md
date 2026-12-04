@@ -1,13 +1,13 @@
 # User manual
 
-This manual describes what the app shows and how to use it, as written from the screens themselves (`packages/ui/app`).
-Help mode answers questions from these sections: each `## id: Title` heading is one section, and its id never changes.
-Steps are bullets.
+This manual describes the app's screens and how to use them. The labels in it are the ones the screens show.
+Help mode answers questions from these sections: each `## id: Title` heading starts one section, and its id never
+changes. Steps are written as bullets.
 
 ## overview: What you can ask
 
 - Type what you want your wallet to do in the message box at the bottom and press Enter (or the arrow button).
-- You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, or explain a transaction or a signature.
+- You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, set a payment reminder, or explain a transaction or a signature.
 - You can also ask how to do something ("how do I add a contact?"), what a code means ("R5"), or why your last request was stopped ("why?").
 - Ask "what is my USDC balance?" or "how much ETH do I have?" and the app reads the balance from the chain and shows the exact amount. No model sees that question.
 - Ask "what is my wallet address?" and the app shows the connected account. It reads only your own account, so a question about someone else's balance gets a short note instead.
@@ -91,6 +91,14 @@ Steps are bullets.
 - To ask about a reply, select text in it and press Quote: the message box gets the text, each line starting with "> ", after anything you typed. Select within one reply; over 1,000 characters is cut. A quote counts as pasted, since a reply can show outside data such as token names.
 - Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text. Only the Quote button makes a quote: "> " lines you paste from elsewhere count as ordinary pasted text.
 
+## reminders: Payment reminders
+
+- To set a reminder, type for example: remind me to pay 0.05 ETH to Alice tomorrow. The app shows "Save payment reminder?" with the recipient, amount and due time. Press Save reminder, Change date/time, or Cancel.
+- The amount is optional. Without one, the app asks for it when you pay.
+- The Reminders tab in the side panel lists your reminders as Scheduled, Due, Snoozed, Paid or Dismissed. New reminder adds one with a form; Desktop alerts shows a browser notification when one is due while the page is open.
+- When a reminder is due, press Pay now (or Pay early before then). The payment goes through every check and ends on the confirmation screen: a reminder is never signed automatically.
+- +1h postpones it by an hour, Edit changes it, and the bin dismisses it.
+
 ## approve-revoke: Approving and revoking a token allowance
 
 - To let a contract spend a token, type for example: approve 0x… to spend 50 USDC. The amount must be set; unlimited approvals are refused.
@@ -153,12 +161,12 @@ Steps are bullets.
 ## privacy: Privacy
 
 - Settings, Privacy, Where the language model runs: Only on this computer keeps your requests on this machine.
-- How transactions are sent: Directly to the network node, or Through Tor (strict fail-closed). With Tor, if Tor is unreachable requests fail closed and never fall back to direct.
-- MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, in MetaMask open the network menu, choose Edit on Sepolia, add the RPC URL http://127.0.0.1:8545 and select it. MetaMask does not let a web page change its built-in Sepolia.
+- How transactions are sent: Directly to the network node, or Through Tor. With Tor, requests fail if Tor is unreachable and never fall back to a direct connection. Tor must be running on this computer.
+- MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, edit the Sepolia network in MetaMask, add the RPC URL http://127.0.0.1:8545 and select it.
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it, encrypted. Changing this starts a new conversation.
-- Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
-- The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
-- Privacy receipt, under each finished reply: a table of every outside party it reached (Who, What it saw, Why), with repeats merged into one row, one line saying whether Tor hid your IP address, and what stayed on this computer.
+- Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve it.
+- The Audit tab in the side panel shows, per request, what was proposed, authorised and signed, and what left this computer.
+- Under each finished reply, the privacy receipt lists every outside party the request reached, what each saw and why, and whether Tor hid your IP address.
 
 ## independence: The independence check
 

@@ -1,5 +1,5 @@
 import {
-  BookOpen, CaretLeft, CaretRight, ChatCircleText, CheckCircle, CurrencyEth, Eye, FlowArrow, GearSix, Handshake, Layout, ListBullets,
+  Bell, BookOpen, CaretLeft, CaretRight, ChatCircleText, CheckCircle, CurrencyEth, Eye, FlowArrow, GearSix, Handshake, Layout, ListBullets,
   ListNumbers, Moon, Palette, PaperPlaneTilt, Plugs, Question, Receipt, Robot, ShieldWarning, SidebarSimple, SlidersHorizontal, TerminalWindow,
   Sun, Wrench, X, type Icon,
 } from '@phosphor-icons/react';
@@ -42,92 +42,92 @@ const Swatch = ({ tone, label, text }: { tone: string; label: string; text: stri
 
 const CHAPTERS: Chapter[] = [
   {
-    id: 'tour', kicker: 'Start here', title: 'Your first payment, in seven moves', icon: PaperPlaneTilt,
-    deck: <>Tell your wallet what you want in plain words. Every check runs on this computer, and nothing is signed until you approve one exact digest.</>,
+    id: 'tour', kicker: 'Start here', title: 'Your first payment, in seven steps', icon: PaperPlaneTilt,
+    deck: <>State what you want in plain words. Every check runs on this computer, and nothing is signed until you approve one exact digest.</>,
     steps: [
       <>Open the link the server printed (it ends in <Code>#token=…</Code>).</>,
-      <>Press <b className="text-ink">Connect wallet</b>, top right.</>,
+      <>Press <b className="text-ink">Connect wallet</b>, at the top right.</>,
       <>Type <Code>send 0.001 ETH to 0x…</Code> and press <Kbd>Enter</Kbd>.</>,
-      <>Watch the <b className="text-ink">Pipeline</b> light up on the right.</>,
+      <>Follow the checks in the <b className="text-ink">Pipeline</b> panel on the right.</>,
       <>Read the <b className="text-ink">Review before signing</b> card.</>,
       <>Press <b className="text-ink">Sign</b>, then confirm in MetaMask.</>,
-      <>See <Ok>Sent and checked</Ok>. It is in <b className="text-ink">History</b> too.</>,
+      <>Wait for <Ok>Sent and checked</Ok>. The payment is also listed in <b className="text-ink">History</b>.</>,
     ],
   },
   {
-    id: 'layout', kicker: 'Find your way', title: 'Three panels, one story', icon: Layout,
-    deck: <>Your tools on the left, the conversation in the middle, the proof on the right.</>,
-    quote: 'Hide either side panel with its X. The buttons at the top corners bring them back.',
+    id: 'layout', kicker: 'Layout', title: 'The three panels', icon: Layout,
+    deck: <>The left panel holds your records, the centre holds the conversation, and the right panel shows the checks for the selected request.</>,
+    quote: 'Each side panel closes with its X. The buttons at the top corners open it again.',
     tips: [
-      ['Left panel', 'Session, Contacts, History, Documents and Audit. Drag its edge to resize.'],
+      ['Left panel', 'Session, Contacts, Reminders, History, Documents and Audit. Drag its edge to resize it.'],
       ['Centre', 'Your requests, the app’s replies, review cards and the message box.'],
-      ['Right panel', 'The pipeline trace of the selected request. Drag its edge to resize.'],
-      ['On a phone', 'Panels become a drawer; Chat and Trace tabs sit under the header.'],
-      ['Clear chat', 'Top left of the chat: empties the conversation on screen. History keeps every transaction.'],
+      ['Right panel', 'The pipeline trace of the selected request. Drag its edge to resize it.'],
+      ['On a phone', 'The panels open as a drawer, and Chat and Trace tabs appear under the header.'],
+      ['Clear chat', 'At the top left of the chat. It empties the conversation on screen; History keeps every transaction.'],
     ],
   },
   {
-    id: 'header', kicker: 'The control strip', title: 'Everything in the header, decoded', icon: SlidersHorizontal,
-    deck: <>Chips are coloured by meaning: <Ok>green is good</Ok>, <Warn>amber wants a look</Warn>, <Bad>red is a problem</Bad>.</>,
+    id: 'header', kicker: 'Header', title: 'What the header shows', icon: SlidersHorizontal,
+    deck: <>The labels in the header are coloured by meaning: <Ok>green is in order</Ok>, <Warn>amber needs your attention</Warn>, <Bad>red is a problem</Bad>.</>,
     tips: [
-      ['Network', 'The chain you are on. A menu when switching is allowed; switching restarts the server.'],
-      ['Network checks', 'Balance, nonce and contract reads are checked across providers with Merkle proofs.'],
-      ['MetaMask chip', 'Green when MetaMask reads through this computer’s gateway. Click to check or set up.'],
-      ['Model', 'Green: the model runs here. Amber: a remote model.'],
-      ['Stubbed', 'Test stubs are running. Hover for the list.'],
-      ['Tor', 'Green connected; red unreachable, and requests fail closed.'],
-      ['Balance', 'Click for your address, every token and what is left of each daily limit.'],
-      ['Icons', 'Disconnect, the i (a guided demo of every button), this manual, Settings, theme and the pipeline toggle.'],
+      ['Network', 'The chain you are on. Where switching is allowed it is a menu; switching restarts the server.'],
+      ['Not connected', 'Shown when the public nodes do not answer. Requests wait, and the app retries by itself.'],
+      ['MetaMask', 'Gateway (green) when MetaMask reads through this computer, own RPC (amber) otherwise. Click it to check again.'],
+      ['Model', 'The language model in use. Green means it runs on this computer.'],
+      ['Stubbed', 'Test components are running in place of real ones. Hover over it for the list.'],
+      ['Tor', 'Tor connected (green), or Tor unreachable (red): requests then fail and nothing is sent directly.'],
+      ['Balance', 'Click it for your address, every token balance and what is left of each limit for the last 24 hours.'],
+      ['Icons', 'Disconnect, the i (a guided tour of every button), this manual, Settings, the theme and the pipeline panel.'],
     ],
   },
   {
-    id: 'send', kicker: 'Money, moved', title: 'Pay anyone by name', icon: CurrencyEth,
-    deck: <>Name a saved contact or write a full <Code>0x</Code> address. ETH and the registry tokens (USDC, WETH, USDT, DAI, LINK, UNI) work out of the box.</>,
+    id: 'send', kicker: 'Payments', title: 'Pay a contact or an address', icon: CurrencyEth,
+    deck: <>Name a saved contact or write a full <Code>0x</Code> address. ETH and the listed tokens (USDC, WETH, USDT, DAI, LINK, UNI) are supported.</>,
     examples: ['send 0.05 ETH to Alice', 'pay Bob 25 USDC', 'send $5 worth of ETH to Alice'],
-    quote: 'Over your per-payment limit, you are asked. Over the daily limit, it is blocked.',
+    quote: 'Above your per-transaction limit, the app asks you. Above your daily limit, the payment is stopped.',
     tips: [
       ['Dollar amounts', 'You confirm the Chainlink conversion rate before anything is prepared.'],
-      ['Limits', 'Set per token in Settings. The balance menu shows what is left today.'],
+      ['Limits', 'Set per token in Settings. The balance menu shows what is left for the last 24 hours.'],
     ],
   },
   {
-    id: 'compose', kicker: 'Type like you talk', title: 'The message box knows what you pasted', icon: ChatCircleText,
+    id: 'compose', kicker: 'Message box', title: 'Typed and pasted text', icon: ChatCircleText,
     deck: <>Pasted text is <mark className="rounded-[3px] bg-paste px-0.5 text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4">highlighted</mark> and treated as untrusted, even after you edit it.</>,
     quote: 'Typing an address yourself is safer than pasting it.',
     tips: [
-      ['Enter', 'Send.'],
-      ['Shift + Enter', 'New line.'],
+      ['Enter', 'Sends the message.'],
+      ['Shift + Enter', 'Starts a new line.'],
       ['Tab in an empty box', 'Fills in “send 0.001 ETH to”.'],
-      ['Ctrl + Z / Ctrl + Y', 'Undo and redo, pasted marks included.'],
-      ['Up / Down', 'Earlier messages, as in a terminal. They come back as pasted text; Down past the newest brings back your draft.'],
-      ['Paperclip', 'Attach a document to the message.'],
+      ['Ctrl + Z / Ctrl + Y', 'Undo and redo, including the pasted marks.'],
+      ['Up / Down', 'Earlier messages, as in a terminal. They return as pasted text; Down past the newest restores your draft.'],
+      ['Paperclip', 'Attaches a document to the message.'],
     ],
   },
   {
-    id: 'documents', kicker: 'Paperwork, sorted', title: 'Hand it an invoice', icon: Receipt,
-    deck: <>Attach a PDF, HTML, text, Markdown or CSV file (up to 5 MB, three per message) and say what to do with it.</>,
+    id: 'documents', kicker: 'Documents', title: 'Paying an invoice', icon: Receipt,
+    deck: <>Attach a PDF, HTML, text, Markdown or CSV file, or a payment QR code as a PNG or JPEG image (up to 5 MB, three per message), and say what to do with it.</>,
     examples: ['pay this invoice in ETH'],
     steps: [
-      'Press the paperclip and pick the file.',
-      'Write what to do, then send.',
-      'Several possible payees? Pick one; each choice quotes the document.',
-      <>On the review card, document values say <Warn>From a document: check it</Warn>. Tick the box once you have.</>,
+      'Press the paperclip and choose the file.',
+      'Write what to do with it, then send.',
+      'If the document names several possible payees, choose one; each choice quotes the document.',
+      <>On the review card, values from the document read <Warn>From a document: check it</Warn>. Tick the box once you have checked them.</>,
     ],
-    tips: [['Documents tab', 'Stored encrypted here. Use attaches one again; the bin deletes it for good.']],
+    tips: [['Documents tab', 'Files are stored encrypted on this computer. Use attaches one again; the bin deletes it.']],
   },
   {
-    id: 'approve', kicker: 'Permission, granted', title: 'Approve, revoke, or just ask', icon: Handshake,
-    deck: <>Let a contract spend a bounded amount, take it back, or ask about a payment without sending it.</>,
+    id: 'approve', kicker: 'Allowances', title: 'Approve, revoke, or ask first', icon: Handshake,
+    deck: <>Let a contract spend a bounded amount of a token, remove that allowance, or ask about a payment without sending it.</>,
     examples: ['approve 0x…8BA3 to spend 50 USDC', 'revoke the USDC approval for 0x…8BA3', 'explain sending 0.05 ETH to Alice'],
-    quote: 'A question, a “maybe”, a later time or “explain” only prepares. You still press Sign this request.',
+    quote: 'A request to explain, a “maybe” or a correction is only prepared: you still press Sign this request. A question about a later time or a condition asks you first.',
     tips: [
-      ['Not one payment?', '“Never send…”, “every week”, “half my ETH”, “a few USDC” ask a question instead of guessing.'],
-      ['Full addresses', 'Write the whole 0x address; the short forms here are only to fit the page.'],
+      ['Not a single payment', '“Never send…”, “every week”, “half my ETH” and “a few USDC” lead to a question, never a guess.'],
+      ['Full addresses', 'Write the whole 0x address. The short forms on this page only save space.'],
     ],
   },
   {
-    id: 'lists', kicker: 'One list, many people', title: 'Pay the whole table', icon: ListNumbers,
-    deck: <>Write a list like <Code>send 1 USDC to Alice and 2 USDC to Bob</Code>. Each payment gets its own review and signature, one after another.</>,
+    id: 'lists', kicker: 'Several payments', title: 'Paying several people', icon: ListNumbers,
+    deck: <>Write a list such as <Code>send 1 USDC to Alice and 2 USDC to Bob</Code>. A checklist shows the payments; press Proceed, and each one gets its own review and signature, in turn.</>,
     visual: (
       <ol className="flex flex-col gap-1.5 rounded-xl bg-raised p-4 font-mono text-[13px]">
         <li><span className="text-ok">✓</span> <span className="text-ink-3">1 USDC to Alice</span></li>
@@ -136,88 +136,117 @@ const CHAPTERS: Chapter[] = [
       </ol>
     ),
     tips: [
-      ['The marks', '✓ done, → now, · waiting, × will not start after a reject.'],
-      ['Smart accounts', 'With a MetaMask smart account, actions can go as one all-or-nothing batch.'],
+      ['The marks', '✓ done, → in progress, · waiting, × not started because an earlier one was rejected.'],
+      ['Smart accounts', 'With a MetaMask smart account, the payments are sent as one transaction, all or nothing.'],
     ],
   },
   {
-    id: 'review', kicker: 'The moment of truth', title: 'Read before you sign', icon: Eye,
-    deck: <>The review card is exactly what your wallet will sign. The app never reformats a value it did not receive.</>,
+    id: 'review', kicker: 'Review', title: 'Read before you sign', icon: Eye,
+    deck: <>The review card shows exactly what your wallet will be asked to sign. The app never reformats a value it did not receive.</>,
     visual: (
       <div className="rounded-xl bg-raised p-4">
         <p className="text-[11px] tracking-wide text-ink-3 uppercase">Approval digest</p>
         <p className="mt-2 flex flex-wrap gap-x-2.5 gap-y-1 font-mono text-[13px]"><span className="rounded bg-accent px-1 text-on-accent">c38e11ff</span><span className="text-ink-2">4b29cf95</span><span className="text-ink-2">21d306bc</span><span className="text-ink-3">…</span></p>
-        <p className="mt-2 text-xs text-ink-2">The highlighted group is repeated on the Sign button. Match them.</p>
+        <p className="mt-2 text-xs text-ink-2">The highlighted group is repeated on the Sign button. Check that they match.</p>
       </div>
     ),
     tips: [
-      ['Where it came from', <><Ok>From your request</Ok> or a typed contact; <Warn>pasted or from a document</Warn>; grey, set by the app.</>],
-      ['The verdict', <><Ok>ALLOW</Ok>, <Warn>REQUIRE_CONFIRM</Warn> or <Bad>BLOCK</Bad>, with the rules that fired.</>],
-      ['Warnings', 'Amber lines: a first-time recipient, a look-alike of a contact.'],
-      ['Fee', 'At your gas speed, refreshed every 15 s. Not part of what you approve.'],
-      ['Ask twice', 'If a preference asks for it, Sign asks once more.'],
+      ['Where it came from', <><Ok>From your request</Ok> or a typed contact; <Warn>pasted or from a document</Warn>; grey when set by the app.</>],
+      ['The verdict', 'The policy’s decision, with the rules that applied.'],
+      ['Warnings', 'Amber lines, for example a first-time recipient or an address that resembles a contact.'],
+      ['Fee', 'Estimated at your gas speed and refreshed regularly. It is not part of what you approve.'],
+      ['Confirm again', 'If one of your preferences requires it, Sign asks you once more.'],
     ],
   },
   {
-    id: 'questions', kicker: 'Never a guess', title: 'When the app asks you back', icon: Question,
-    deck: <>Unclear name, amount, token or address? You get buttons to choose from, and Cancel.</>,
-    quote: 'A 64-character hex value could be a transaction hash or a private key. Only you can say which.',
+    id: 'questions', kicker: 'Questions', title: 'When the app asks you', icon: Question,
+    deck: <>If a name, amount, token or address is unclear, the app offers choices as buttons, together with Cancel.</>,
+    quote: 'A 64-character hex value can be a transaction hash or a private key. Only you can say which.',
     tips: [
-      ['Hash or key?', 'Yes uses it as a hash. No forgets the whole message.'],
-      ['Conversion rate', 'For dollar amounts: Confirm conversion or Cancel.'],
+      ['Hash or key?', 'Yes uses it as a transaction hash. No forgets the whole message.'],
+      ['Conversion rate', 'For a dollar amount: Confirm conversion, or Cancel.'],
     ],
   },
   {
-    id: 'safety', kicker: 'Built-in bodyguard', title: 'What gets stopped, and why', icon: ShieldWarning,
+    id: 'help', kicker: 'Help', title: 'Help, explanations and retrying', icon: BookOpen,
+    deck: <>Ask how to do something, or why a request stopped, in the same message box. Help answers from this manual and never signs anything.</>,
+    examples: ['how do I add a contact?', 'why?', 'R5'],
+    tips: [
+      ['Why?', 'Explains your last request from its codes. Asked while the app is asking you something, it explains the question, which stays open.'],
+      ['A code alone', 'Type a code such as R5 to read what it means.'],
+      ['Click for more info', 'Under every error: the reason code, the rules and the last steps recorded.'],
+      ['Retry', 'Runs a stopped or failed request once more as a new request, checked again. It always ends on the review card.'],
+    ],
+  },
+  {
+    id: 'safety', kicker: 'Protection', title: 'What is stopped, and why', icon: ShieldWarning,
     deck: <>Recovery phrases and private keys are blocked before any model sees them, and removed from the page.</>,
-    quote: 'Red means it stopped and nothing was signed. Amber means it needs you.',
+    quote: 'Red means the request stopped and nothing was signed. Amber means it needs you.',
     tips: [
       ['Try it', 'Press “Test the secret blocker” on the start screen.'],
-      ['Look-alikes', 'An address or site resembling a contact is named.'],
-      ['Limits', 'Raising one asks you to confirm the new values.'],
+      ['Look-alikes', 'An address or site that resembles a contact is named.'],
+      ['Limits', 'Raising a limit asks you to confirm the new values.'],
       ['Your rules', 'Preferences such as “never pay Morgan any ETH” stop matching payments.'],
-      ['More info', 'Under every error: the reason code, what it means, the last steps.'],
+      ['More info', 'Under every error: the reason code, what it means and the last steps.'],
     ],
   },
   {
-    id: 'after', kicker: 'Signed, sealed', title: 'After you press Sign', icon: CheckCircle,
-    deck: <>Confirm in MetaMask, checking its recipient and amount against what you asked for: MetaMask’s screen comes from your wallet, not from this app. Once mined you get <Ok>Sent and checked</Ok>: the mined transaction matched what you approved.</>,
+    id: 'after', kicker: 'After signing', title: 'After you press Sign', icon: CheckCircle,
+    deck: <>Confirm in MetaMask, and check its recipient and amount against what you asked for: MetaMask’s screen comes from your wallet, not from this app. Once the transaction is mined you see <Ok>Sent and checked</Ok>, meaning the mined transaction matched what you approved.</>,
     tips: [
-      ['Hash', 'Copy it, or open it in the explorer.'],
-      ['New address?', 'One click saves it as a contact.'],
-      ['Stop waiting', 'After a reload mid-MetaMask, reject the old prompt there, then press Stop waiting.'],
-      ['Failures', 'Rejected, wrong network, timed out, reverted or mismatched: each says what happened.'],
+      ['Hash', 'Copy it, or open it in the block explorer.'],
+      ['New address', 'One click saves it as a contact.'],
+      ['Privacy receipt', 'Under each reply: every outside party the request reached, and what each one saw.'],
+      ['Stop waiting', 'After reloading the page during a MetaMask prompt, reject the old prompt in MetaMask, then press Stop waiting.'],
+      ['Failures', 'Rejected, wrong network, timed out, reverted or mismatched: each one says what happened.'],
     ],
   },
   {
-    id: 'pipeline', kicker: 'Behind the curtain', title: 'Eight checks, live', icon: FlowArrow,
+    id: 'pipeline', kicker: 'Checks', title: 'The eight checks', icon: FlowArrow,
     deck: <>Sanitise, Understand, Policy, Build, Verify, Your approval, Sign, On chain. Click the coloured bar above any reply to see its trace.</>,
     visual: (
       <ul className="grid grid-cols-1 gap-2.5 @md:grid-cols-2">
         <Swatch tone="bg-ok" label="Done" text="the check passed" />
-        <Swatch tone="bg-ink-2" label="Running" text="working on it now" />
+        <Swatch tone="bg-ink-2" label="Running" text="the check is in progress" />
         <Swatch tone="bg-warn" label="Waiting for you" text="approve or answer" />
         <Swatch tone="bg-bad" label="Stopped here" text="the request ended" />
       </ul>
     ),
     tips: [
-      ['Event lines', 'Click one for the recorded data. Times are ms from the start.'],
-      ['stub tag', 'That line came from a test stub.'],
+      ['Event lines', 'Click one to see the recorded data. Times are in milliseconds from the start.'],
+      ['stub tag', 'The line came from a test component.'],
     ],
   },
   {
-    id: 'panel', kicker: 'Your records', title: 'Five tabs that remember', icon: SidebarSimple,
-    deck: <>Everything is stored encrypted on this computer. Nothing is looked up from an explorer.</>,
+    id: 'panel', kicker: 'Records', title: 'The six tabs of the side panel', icon: SidebarSimple,
+    deck: <>Everything is stored encrypted on this computer. Nothing is looked up from a block explorer.</>,
     tips: [
-      ['Session', 'This conversation, newest first. Name it, search it, jump to a request.'],
-      ['Contacts', <>Save, rename, delete, or click to write a name in. <Warn>Pasted</Warn> addresses ask for a check on every payment.</>],
-      ['History', <><Ok>Confirmed</Ok>, <Warn>Mined, not checked</Warn>, Pending or <Bad>Failed</Bad>. Searchable.</>],
-      ['Documents', 'Use to attach again; the bin to delete.'],
-      ['Audit', <>Proposed, <Ok>authorised</Ok>, <Ok>signed</Ok>, <Warn>left this computer</Warn>. Chain checked every time; Save as JSON. It is the app’s own record: what was actually sent is on chain.</>],
+      ['Session', 'This conversation, newest first. Name it, search it, or go to a request.'],
+      ['Contacts', <>Save, rename or delete contacts, or click one to write its name. <Warn>Pasted</Warn> addresses ask for a check on every payment.</>],
+      ['Reminders', 'Payment reminders, with Pay now when one is due.'],
+      ['History', <><Ok>Confirmed</Ok>, <Warn>Mined, not checked</Warn>, Pending or <Bad>Failed</Bad>. It can be searched, and Statement gives a monthly statement.</>],
+      ['Documents', 'Use attaches a document again; the bin deletes it.'],
+      ['Audit', <>Proposed, <Ok>authorised</Ok>, <Ok>signed</Ok>, <Warn>left this computer</Warn>. The hash chain is checked each time. This is the app’s own record; what was actually sent is on chain.</>],
     ],
   },
   {
-    id: 'commands', kicker: 'Shortcuts', title: 'Four commands worth knowing', icon: TerminalWindow,
+    id: 'reminders', kicker: 'Reminders', title: 'Payment reminders', icon: Bell,
+    deck: <>Ask the app to remind you of a payment. It is saved on this computer and never signed automatically.</>,
+    examples: ['remind me to pay 0.05 ETH to Alice tomorrow', 'remind me to pay Alice tomorrow'],
+    steps: [
+      'Type the reminder. The app shows Save payment reminder? with the recipient, amount and due time.',
+      'Press Save reminder, Change date/time, or Cancel.',
+      'When it is due, open the Reminders tab and press Pay now (or Pay early before then).',
+      'The payment goes through every check and ends on the review card, as any other payment does.',
+    ],
+    tips: [
+      ['No amount', 'The amount is optional; the app asks for it when you pay.'],
+      ['Desktop alerts', 'Shows a browser notification when a reminder is due while the page is open.'],
+      ['+1h, Edit, bin', 'Postpone it by an hour, change it, or dismiss it.'],
+    ],
+  },
+  {
+    id: 'commands', kicker: 'Commands', title: 'Four chat commands', icon: TerminalWindow,
     deck: <>Commands run in the page. They never reach a model or the audit log.</>,
     visual: (
       <div className="flex flex-col gap-2 rounded-xl bg-cover p-4 font-mono text-[13px] text-white">
@@ -227,45 +256,46 @@ const CHAPTERS: Chapter[] = [
         <p><span className="text-accent-soft">/help</span></p>
       </div>
     ),
-    tips: [['Names', 'Up to 32 letters, digits, spaces and . _ - (four words at most).']],
+    tips: [['Names', 'A letter first, then letters, digits and _ only (no spaces), up to 32 characters. Write John_Doe; “john doe” in a request finds it.']],
   },
   {
-    id: 'settings', kicker: 'Make it yours', title: 'Settings, without the jargon', icon: GearSix,
-    deck: <>Open the gear, change what you like, press Save. It applies from your next request.</>,
+    id: 'settings', kicker: 'Settings', title: 'Settings', icon: GearSix,
+    deck: <>Open the gear, change what you need and press Save. Changes apply from your next request.</>,
     tips: [
-      ['Default wallet', 'Which wallet Connect opens.'],
-      ['Gas speed', 'Slow, Medium or Fast for the next transaction. Never changes recipient or amount.'],
-      ['Signing', 'Confirm everything, or sign small amounts automatically.'],
-      ['Session permissions', 'Grant in the chat, then fund, return ETH, Revoke, or save a revoke kit.'],
-      ['Limits', <>Per transaction and per day. <Ok>Left</Ok> shows today’s room; <Warn>no limit</Warn> stops everything.</>],
-      ['Privacy', 'Model location, Tor, MetaMask’s route, jitter, transcripts, simulation.'],
-      ['Model hardware', 'CPU or GPU. Only speed changes.'],
-      ['Your preferences', 'Write a rule, press Check, read it back, Turn this on.'],
+      ['Default wallet', 'Which wallet Connect opens, or Ask every time.'],
+      ['Gas speed', 'Slow, Medium or Fast for the next transaction. It never changes the recipient or the amount.'],
+      ['Signing', 'Confirm every transaction, sign small amounts automatically, or sign automatically within your limits.'],
+      ['Session permissions', 'Grant one in the chat, then fund the session key, return its ETH, Revoke, or save a revoke kit.'],
+      ['Limits', <>Per transaction and per day (the last 24 hours). <Ok>Left</Ok> shows what remains; a token with <Warn>no limit</Warn> is stopped.</>],
+      ['Privacy', 'Where the model runs, Tor, MetaMask’s route, timing jitter, request text in the audit log, and simulation.'],
+      ['Independence check', 'Which parts of the app run on this computer, which rely on an outside service, and how to change that.'],
+      ['Model hardware', 'CPU or GPU. Only the speed changes.'],
+      ['Your preferences', 'Write a rule, press Check, read what the model understood, then press Turn this on.'],
     ],
   },
   {
-    id: 'gateway', kicker: 'Close the loop', title: 'Route MetaMask through home', icon: Plugs,
-    deck: <>The app reads through a gateway on this computer, <Code>http://127.0.0.1:8545</Code>. MetaMask can too.</>,
+    id: 'gateway', kicker: 'MetaMask', title: 'Routing MetaMask through this computer', icon: Plugs,
+    deck: <>The app reads the chain through a gateway on this computer, <Code>http://127.0.0.1:8545</Code>. MetaMask can use it too.</>,
     steps: [
       'In MetaMask, open the network menu and choose Edit on Sepolia.',
       <>Add the RPC URL <Code>http://127.0.0.1:8545</Code> and select it.</>,
-      <>Click the MetaMask chip until it turns <Ok>green</Ok>.</>,
+      <>Click the MetaMask label in the header until it reads gateway and turns <Ok>green</Ok>.</>,
     ],
-    quote: 'Set “Only through this computer’s gateway” and nothing goes to MetaMask until that check passes.',
+    quote: 'With “Only through this computer’s gateway” set, nothing is sent to MetaMask until that check passes.',
   },
   {
-    id: 'agents', kicker: 'Robots welcome', title: 'Outside agents, on a leash', icon: Robot,
+    id: 'agents', kicker: 'Outside agents', title: 'Proposals from outside agents', icon: Robot,
     deck: <>Claude Code, Cursor or Codex can propose a transfer through the app’s MCP gateway.</>,
-    quote: 'A proposal runs every check and always waits for you. It is never signed automatically.',
+    quote: 'A proposal goes through every check and always waits for you. It is never signed automatically.',
     tips: [['In the chat', 'It appears as “MCP agent proposal: send …”.']],
   },
   {
-    id: 'colours', kicker: 'Read it at a glance', title: 'The colour code', icon: Palette,
-    deck: <>Six colours, one meaning each, everywhere in the app.</>,
+    id: 'colours', kicker: 'Colours', title: 'The colour code', icon: Palette,
+    deck: <>Six colours, each with one meaning throughout the app.</>,
     visual: (
       <ul className="grid grid-cols-1 gap-3 @md:grid-cols-2">
         <Swatch tone="bg-ok" label="Green" text="passed, safe, confirmed" />
-        <Swatch tone="bg-warn" label="Amber" text="check this, or waiting on you" />
+        <Swatch tone="bg-warn" label="Amber" text="check this, or waiting for you" />
         <Swatch tone="bg-bad" label="Red" text="stopped, failed, blocked" />
         <Swatch tone="bg-accent" label="Solid green" text="buttons for your next action" />
         <Swatch tone="bg-paste border-b-2 border-dotted border-paste-line" label="Highlight" text="text you pasted" />
@@ -274,19 +304,18 @@ const CHAPTERS: Chapter[] = [
     ),
   },
   {
-    id: 'trouble', kicker: 'When things wobble', title: 'Quick fixes', icon: Wrench,
-    deck: <>Most problems say what to do. These are the common ones.</>,
+    id: 'trouble', kicker: 'Troubleshooting', title: 'Common problems', icon: Wrench,
+    deck: <>Most messages say what to do. These are the most common ones.</>,
     tips: [
-      ['Link has expired', 'The server restarted. Open the new link it printed.'],
-      ['Server not running', <>Start it, for example <Code>pnpm app:server</Code>.</>],
-      ['Previous request running', 'Wait, or press Stop waiting on a left-over request.'],
-      ['Not connected', 'Public nodes are not answering. Nothing was sent; retry in a minute.'],
-      ['Settings need attention', 'Fix the file, or reset to safe defaults.'],
-      ['MetaMask switched networks', 'Switch it back to the chain in the header.'],
+      ['This link has expired', 'The server restarted. Open the new link it printed.'],
+      ['The local server is not running', <>Start it, for example with <Code>pnpm app:server</Code>.</>],
+      ['The previous request is still running', 'Wait for it to finish, or press Stop waiting on a request left over from before.'],
+      ['Not connected', 'The public nodes are not answering. Nothing was sent; try again in a minute.'],
+      ['Settings cannot be read', 'Fix the settings file, or press Reset in Settings to restore safe defaults.'],
+      ['MetaMask changed networks', 'Switch MetaMask back to the network shown in the header.'],
     ],
   },
 ];
-
 /** Chapter masthead colourways, in turn: green, cover, pale, paper. */
 const TONES = [
   { page: 'bg-accent text-on-accent', icon: 'text-on-accent/85', num: 'text-on-accent/90', kicker: 'text-on-accent/75' },
@@ -325,7 +354,7 @@ function Cover() {
       <h3 className="mt-3 text-[64px] leading-[0.85] font-semibold tracking-[-0.05em] text-cover-title sm:text-[84px] [@media(max-height:720px)]:text-[56px]">Manual</h3>
       <p className="mt-3 max-w-[24ch] text-lg leading-snug font-medium text-cover-ink">The wallet that only signs what you meant.</p>
       <ul className="mt-auto flex flex-col gap-3 pt-6 [@media(max-height:720px)]:gap-1.5">
-        {['Pay anyone by name', 'Read before you sign', 'The colour code, cracked', 'Eight checks, live'].map((line, i) => (
+        {['Pay a contact or an address', 'Read before you sign', 'The colour code', 'The eight checks'].map((line, i) => (
           <li key={line} className="flex items-baseline gap-3 border-t border-cover-ink/15 pt-3">
             <span className="font-mono text-xs text-cover-title">{two(i)}</span>
             <span className="text-[15px] font-medium">{line}</span>
@@ -341,7 +370,7 @@ function Contents({ onJump }: { onJump: (page: number) => void }) {
   return (
     <div className="@container flex h-full flex-col p-7 sm:p-9">
       <h3 className="text-[44px] leading-none font-semibold tracking-[-0.04em] text-ink">Inside</h3>
-      <p className="mt-2 text-sm text-ink-2">{CHAPTERS.length} short chapters. Tap one to turn straight to it.</p>
+      <p className="mt-2 text-sm text-ink-2">{CHAPTERS.length} short chapters. Select one to go straight to it.</p>
       <ol className="scroll-thin mt-5 grid min-h-0 flex-1 auto-rows-min grid-cols-1 gap-x-6 overflow-y-auto @md:grid-cols-2">
         {CHAPTERS.map((c, n) => (
           <li key={c.id}>
