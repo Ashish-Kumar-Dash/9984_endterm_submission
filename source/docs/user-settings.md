@@ -141,13 +141,39 @@ behind the launch token.
 **Fails closed.** An unreadable preferences file refuses every request, and every agent proposal, until it is fixed.
 The blocks it holds are unknown.
 
-**Limits.**
-- Amounts must be in digits ("0.5", not "half").
-- The rule shapes are who × token × "above an amount" × block or ask-twice. There are no time windows ("per day") and no
-  "only pay…" allow-lists, because a preference can only add restrictions.
-- ENS names in a sentence are not resolved; save the name as a contact first.
-- A model can still misread a sentence. The plain-words check before "Turn on" is the safeguard, and the warnings point
-  at the likely misreads.
+**Limits: only a small set of sentences can be expressed.** The output grammar is deliberately narrow. The model can
+only pick options code built, so it can never invent an address or a value, but this also means a rule can say only
+the four things the grammar has fields for:
+
+| Field | What it can say |
+|---|---|
+| effect | block (`BLOCK`) or ask twice (`CONFIRM_TWICE`) |
+| who | anyone, one saved contact, or one address written in the sentence |
+| token | one token of this network, or any token |
+| above | no amount, or one amount from the sentence, compared with **one payment** (strictly more than) |
+
+A sentence may produce up to 8 such rules (for example one per person named), and up to 64 rules are stored. The
+sentence can be at most 300 characters. A rule matches transfers and token approvals (approve, increase allowance,
+permit, Permit2, set-approval-for-all), never a revocation.
+
+Everything else has no field in the grammar, so it cannot be kept:
+
+- Totals over time ("per day", "per week", "this month"), counts ("more than twice") and times or dates. Per-day totals
+  are the Per day limit in Settings, not a preference.
+- Allow-lists and exceptions ("only pay Alice", "everyone except Bob"), because a preference can only add restrictions.
+- "Less than" or ranges; amounts in another currency ("$100") or in words ("half"). Amounts must be digits with a
+  token.
+- ENS names (save the name as a contact first), contacts not yet saved, and contract or app names.
+- Conditions on anything else: the network, the gas, the source of the request or the kind of call.
+
+**What happens to an unsupported sentence.** The model must answer inside the grammar, so a part of the sentence with
+no field is dropped, not refused. "Never send more than 1 ETH a day to Alice" can become "Never send more than 1 ETH in
+one payment to Alice": the "a day" is lost. "Less than 1 ETH" can come back as "more than 1 ETH", because the amount
+is used and only the comparison word is lost. Code warns when a name or amount in the sentence is unused, when the
+picked contact or token is not named, and when a rule would block every payment, but it cannot see a dropped word such
+as "a day", "only" or "except". The plain-words line shown before "Turn this on" is therefore the safeguard: it is the
+rule exactly as it will be enforced, and the user is told to read it. A model can also misread a supported sentence;
+the same check covers that case.
 
 ## Using it from code
 

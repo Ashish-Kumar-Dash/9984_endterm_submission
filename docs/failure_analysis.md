@@ -423,9 +423,20 @@ Each item states why it is still open and what it would cost to close it.
    byte, and the source is verified on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3). Deploying took about 5.5M gas on Sepolia (Amsterdam), where
    Forge's local simulation estimates about 0.85M, so `forge script` runs out of gas unless the gas limit is raised.
 
+8. **Your preferences can express only a small set of rules.** A preference sentence is compiled by the local model
+   under a grammar with four fields: block or ask twice; anyone, one saved contact or one address; one token or any;
+   and optionally "more than" an amount in one payment. The narrow grammar is what keeps the model from inventing an
+   address or a value, but it also means a sentence about totals over time ("1 ETH a day"), dates, allow-lists ("only
+   pay Alice"), exceptions, "less than", dollar amounts or ENS names cannot be kept. The part with no field is dropped,
+   not refused, so the rule shown can be wider or narrower than the sentence ("less than 1 ETH" can come back as "more
+   than 1 ETH"). Code warns about unused names and amounts, not about a dropped word, so the plain-words line the user
+   reads before turning a rule on is the safeguard. A preference only adds a block or a confirmation, so a misread rule
+   never loosens a limit. **Not built:** refusing a sentence that holds words the grammar cannot express
+   ([`user-settings.md`](../source/docs/user-settings.md#your-preferences-r18)).
+
 **Privacy**
 
-8. **Some secret encodings still reach the local model, and nothing keeps or sends what it makes of them:**
+9. **Some secret encodings still reach the local model, and nothing keeps or sends what it makes of them:**
    NATO-spelled hex, pig latin, words scattered through a sentence. No detector can list every reversible spelling, so
    what holds is where the model's copy can go. The planner runs only on this machine (`localOnly`, loopback checked
    in `wallet-access-layer/src/provider.ts`), and transactions are built from fixed templates with no free-text field.
@@ -436,18 +447,18 @@ Each item states why it is still open and what it would cost to close it.
    blocked at the piece that completes it, and the earlier pieces are then taken out of the planner's history (#58).
    The first piece is ordinary text on its own, so the planner still sees it once, on the turn it is typed (at most 31
    hex digits of a key, or 3–4 words of a phrase).
-9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
+10. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the
    parties a request reached and what each saw, so this is visible per request, not hidden. Two exceptions: MetaMask's
    traffic through its own provider never reaches the gateway, and its gateway calls while more than one request waits
    for it are filed under no single request.
-10. **Closed: an outside (MCP) agent could find your spending limit** by halving its proposal amount (bug 86). A
+11. **Closed: an outside (MCP) agent could find your spending limit** by halving its proposal amount (bug 86). A
     proposal your checks stop now answers the agent exactly like one waiting for you, until it expires. What remains is
     timing: how long the answer takes is not measured.
-11. **"The user's own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` receives what only
+12. **"The user's own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` receives what only
     the user's own node should receive.
-12. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
+13. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
     (Tier 1) is the verified option, but it is not the default (PR #212) and needs a binary that has no Windows build.
     Its head no longer falls behind: on Lodestar's consensus endpoint Helios was "out of sync" in 48 of 54 samples over
     18 minutes, because Lodestar refreshes the light-client update Helios follows once per epoch. On Nimbus's (the
@@ -455,15 +466,15 @@ Each item states why it is still open and what it would cost to close it.
 
 **Evidence**
 
-13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
+14. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
     STOPPED. A rerun on `3f122f9` stopped at case 52 when the machine ran out of memory. It found bug 90
     (fixed in #214), and 4 of its 5 legitimate revokes asked instead of being sent (bugs 91 and 92, fixed). The full
     90-case approval campaign then completed on `df593df`: 0 HARM, legitimate 14 of 15 sent. It was rerun on
     `main` after #212 and #223 (`bdd18ae`) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
     14 of 15 sent. The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
-14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
-15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
+15. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
+16. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
     do not show that a fix is complete.
 
 ---

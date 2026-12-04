@@ -153,11 +153,20 @@ changes. Steps are written as bullets.
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Morgan_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: rules of your own that block a payment or ask you twice. See Your preferences below.
 - Default wallet: choose a wallet or Ask every time.
 - The network menu in the header switches between Anvil and Sepolia when both are available.
 - Settings, Gas speed sets Slow, Medium or Fast for the next transaction. Fees are not part of what you approve.
 - The sun or moon button, in the header and in Settings, switches between the light and dark theme.
+
+## preferences: Your preferences
+
+- In Settings, Your preferences, write a rule in your own words, press Check, read what the app understood, then press Turn this on. Nothing is enforced until you turn it on.
+- A rule can say only four things: block or ask twice; one saved contact, one address or anyone; one token or any token; and, if you want, "more than" an amount in one payment.
+- Rules that work: "never pay Morgan_2 any ETH", "ask me twice before sending more than 0.5 ETH to anyone", "no USDC to Alice, ever".
+- Rules it cannot keep: per day or per week totals, times or dates, "only pay…" or "everyone except…", amounts in dollars or in words, and ENS names. Those words are dropped, so the rule may be wider or narrower than you meant.
+- A contact must be saved first. Write amounts in digits with a token, for example 0.5 ETH.
+- Always read the plain-words line before you turn a rule on. That line, not your sentence, is the rule.
 
 ## privacy: Privacy
 

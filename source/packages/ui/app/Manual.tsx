@@ -270,7 +270,7 @@ const CHAPTERS: Chapter[] = [
       ['Privacy', 'Where the model runs, Tor, MetaMask’s route, timing jitter, request text in the audit log, and simulation.'],
       ['Independence check', 'Which parts of the app run on this computer, which rely on an outside service, and how to change that.'],
       ['Model hardware', 'CPU or GPU. Only the speed changes.'],
-      ['Your preferences', 'Write a rule, press Check, read what the model understood, then press Turn this on.'],
+      ['Your preferences', 'Block or ask twice, for one contact, address or anyone, one token or any, optionally above an amount in one payment. Nothing else (per-day totals, dates, “only pay…”, dollar amounts) can be kept. Press Check and read the plain-words line before Turn this on.'],
     ],
   },
   {

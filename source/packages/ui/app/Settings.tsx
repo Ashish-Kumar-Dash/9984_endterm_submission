@@ -592,7 +592,7 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
 
   const rules = view?.status === 'ok' ? view.rules : [];
   return (
-    <Section title="Your preferences" text="Write a rule in your own words, for example “never pay Morgan 2 any ETH” or “ask me twice for anything over 0.5 ETH”. The local model reads it once and you check what it understood before it is turned on. After that it applies to every payment, without the model.">
+    <Section title="Your preferences" text="Write a rule in your own words, for example “never pay Morgan 2 any ETH” or “ask me twice for anything over 0.5 ETH”. A rule can only block or ask twice, for one contact, address or anyone, one token or any, and optionally above an amount in one payment. Per-day totals, dates, “only pay…”, “except…” and dollar amounts are dropped, so read the plain-words line before you turn it on. The local model reads the sentence once; after that the rule applies to every payment, without the model.">
       {view?.status === 'invalid' && <p className="mb-3 text-sm text-bad">Your preferences file ({view.path}) could not be read, so every request is refused until it is fixed: {view.error}</p>}
 
       {rules.length > 0 && (
