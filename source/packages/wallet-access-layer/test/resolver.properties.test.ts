@@ -564,3 +564,73 @@ describe('a payee is checked for look-alikes however it arrives', () => {
     }
   });
 });
+
+describe('the request itself: its action words, shape, flags and network', () => {
+  const amtH = { ...h.amt1!, raw: '1 ETH', decimal: '1' } as never;
+  const run6 = (text: string, intent: IntentIR, opts: { flags?: SanitizedIntake['flags']; extraHandles?: unknown[]; env?: Record<string, unknown> } = {}) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [A],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }, { symbol: 'DAI', address: B, decimals: 18, chainId: 11155111 }],
+      ...(opts.env ?? {}),
+    });
+    const table = new HandleTable('s');
+    const intake = intakeOf(1, text, [h.alice!, amtH, ...((opts.extraHandles ?? []) as SanitizedIntake['handles'])], { flags: opts.flags ?? [] });
+    table.ingestIntake(intake);
+    return resolver.resolve(intent, intake, table);
+  };
+  const pay = transfer('$contact_1', '$amt_1');
+  const approve = { ...pay, action: 'APPROVE', slots: { spender: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: { kind: 'symbol', value: 'USDC' } } } as IntentIR;
+
+  it('a plan whose action the words never ask for asks', () => {
+    fc.assert(fc.property(fc.constantFrom('send', 'pay', 'transfer'), fc.constantFrom<IntentIR['mode']>('PREPARE', 'EXECUTE'), (verb, mode) => {
+      const r = run6(`${verb} $amt_1 to $contact_1`, { ...approve, mode });
+      expect(r.resolver_flags, verb).toContain('ACTION_NOT_IN_REQUEST');
+      expect(r.status).not.toBe('RESOLVED');
+      expect(run6(`${verb} $amt_1 to $contact_1`, { ...pay, mode }).resolver_flags).not.toContain('ACTION_NOT_IN_REQUEST');
+    }), { numRuns: 12 });
+  });
+
+  it('"can you send...?" is prepared, never sent; after the user pressed Initiate payment it is the command', () => {
+    for (const text of ['can you send $amt_1 to $contact_1?', 'could you send $amt_1 to $contact_1?']) {
+      const asked = run6(text, { ...pay, ambiguity_flags: ['ASKS_ABILITY'] });
+      expect(asked.mode, text).toBe('PREPARE');
+      expect(asked.request_shape?.reasons, text).toEqual(['ABILITY_QUESTION']);
+      const initiated = run6(text, { ...pay, ambiguity_flags: ['ASKS_ABILITY'] }, { env: { paymentInitiated: true } });
+      expect(initiated.mode, text).toBe('EXECUTE');
+      expect(initiated.resolver_flags).not.toContain('NOT_A_COMMAND');
+    }
+  });
+
+  it('an uploaded document the payment takes nothing from lowers EXECUTE to PREPARE', () => {
+    const r = run6('send $amt_1 to $contact_1, see $doc_1', pay, { extraHandles: [{ id: '$doc_1', kind: 'DOC', doc_id: 'inv-1', origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }] });
+    expect(r.mode).toBe('PREPARE');
+    expect(r.resolver_flags).toContain('NOT_A_COMMAND');
+    expect(r.request_shape?.reasons).toContain('DOCUMENT_UNUSED');
+  });
+
+  it('a truncated address in the message asks for the full one', () => {
+    const r = run6('send $amt_1 to $contact_1 [TRUNCATED_ADDRESS]', pay, { flags: ['TRUNCATED_HEX_ADDRESS'] });
+    expect(r.conflict_fields).toContain('recipient');
+    expect(r.status).not.toBe('RESOLVED');
+  });
+
+  it('a misspelt network is flagged; a network other than the configured one is refused', () => {
+    fc.assert(fc.property(fc.constantFrom('sepola', 'mainet', 'etherium', 'optmism'), (typo) => {
+      expect(run6(`send $amt_1 to $contact_1 on ${typo}`, pay).resolver_flags, typo).toContain('TYPO_CHAIN_NAME');
+    }), { numRuns: 8 });
+    const other = run6('send $amt_1 to $contact_1', { ...pay, slots: { ...pay.slots, chain: 'sepolia' } as IntentIR['slots'] });
+    expect(other.resolver_flags).toContain('UNSUPPORTED_CHAIN');
+    expect(other.status).toBe('BLOCK_VIOLATION');
+  });
+
+  it('the state queries are the same fixed set whatever the request asks (nothing about it leaks to the node)', () => {
+    const queriesOf = (intent: IntentIR, text: string) => {
+      const seen: string[] = [];
+      run6(text, intent, { env: { onStateQuery: (kind: string, key: string) => { if (kind !== 'ENS') seen.push(`${kind} ${key}`); } } });
+      return seen;
+    };
+    const base = queriesOf(pay, 'send $amt_1 to $contact_1');
+    expect(base).toEqual(['NONCE chain:1', 'BALANCE chain:1:native', `BALANCE chain:1:${USDC}`]);
+    expect(queriesOf(approve, 'approve $contact_1 to spend $amt_1')).toEqual(base);
+  });
+});
