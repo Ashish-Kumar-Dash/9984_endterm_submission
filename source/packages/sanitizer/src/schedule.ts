@@ -328,6 +328,14 @@ function expandWithPrep(text: string, start: number, end: number, isTypedAt: (s:
   return { start, end };
 }
 
+/** A typed 12-hour time with hour 0 and pm ("0:30 pm"): no clock time. Its phrase, so the reminder asks, never guesses. */
+function invalidClockTime(text: string, isTypedAt: (s: number, e: number) => boolean): string | null {
+  for (const m of text.matchAll(CLOCK_12_RE)) {
+    if (Number(m[1]) === 0 && m[3]!.toLowerCase().startsWith('p') && isTypedAt(m.index, m.index + m[0].length)) return m[0];
+  }
+  return null;
+}
+
 function extractClockTime(text: string, isTypedAt: (s: number, e: number) => boolean, claimedDateRanges: Range[]): ParsedClockTime | null {
   const overlapsDate = (s: number, e: number) => claimedDateRanges.some((r) => s < r.end && e > r.start);
 
@@ -621,6 +629,15 @@ export function parseReminderSegments(segments: readonly InputSegment[], opts: S
   const today = zonedDateParts(now, timeZone);
   const dateTarget = extractDateTarget(text, isTypedAt, today);
   const clockTime = extractClockTime(text, isTypedAt, dateTarget ? [dateTarget.range] : []);
+  // Before the 24-hour reader's answer is used: it reads "0:30" out of "0:30 pm" as 00:30.
+  const badClock = invalidClockTime(text, isTypedAt);
+  if (badClock) {
+    return {
+      status: 'CLARIFY',
+      reason: 'MISSING_SCHEDULE',
+      question: `I could not understand "${badClock}" as a time. Try a time like "12:30 pm" or "0:30" (24-hour).`,
+    };
+  }
 
   if (!dateTarget && !clockTime) {
     return {
