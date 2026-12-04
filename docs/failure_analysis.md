@@ -67,7 +67,7 @@ fuzz seed or a scripted case), then fixed, then re-run. Bug numbers refer to [`B
 | **64** | "pay Alice 10 USDC a day" could become a 30-day session permission; a pasted grant got a plain confirm | `actionInWords` returned true for a grant whatever the words said, and a short paste was labelled as typed | A grant needs a permission word ("let", "allow", …); a grant whose message had pasted text is blocked |
 | **12, 43, 44** | Two requests open at once passed the daily limit together (1.2 ETH sent with 1 ETH left); approvals never counted towards it; the limit reset at midnight, so it could be spent twice | Policy ran when a request was prepared, not when it was confirmed; the daily sum included only transfers; the window was a calendar day | Confirm runs policy again with current settings and stops (`POLICY_CHANGED`) if the result is stricter (#66); a rolling 24 hours; approvals count |
 | **68** | A payee hidden in HTML with `<font color="white">`, SVG `fill="white"`, `scaleX(0.001)`, a blur or a covering box counted as visible | jsdom's cascade skips presentational attributes, and the normaliser did not model layout tricks | Model those attributes and tricks in `docnorm/src/html.ts`; such a payee now asks |
-| **107** | "Can you send 0.05 ETH to Alice?" was signed by the session key with no prompt, inside a live session permission, though the user only asked whether it could be sent | `request-shape.ts` read a polite "can you…" as a command, question mark or not, so the request stayed imperative and R9 allowed automatic signing | A polite "can/could you … ?" is an ability question (`ABILITY_QUESTION`): stopped before anything is built, answered Yes or No (balance, settings, policy), with an "Initiate payment" button that always ends on the confirm screen |
+| **110** | "Can you send 0.05 ETH to Alice?" was signed by the session key with no prompt, inside a live session permission, though the user only asked whether it could be sent | `request-shape.ts` read a polite "can you…" as a command, question mark or not, so the request stayed imperative and R9 allowed automatic signing | A polite "can/could you … ?" is an ability question (`ABILITY_QUESTION`): stopped before anything is built, answered Yes or No (balance, settings, policy), with an "Initiate payment" button that always ends on the confirm screen |
 
 ### 2.3 Secrets reached the model (found by fuzzers and reviewers)
 
@@ -100,6 +100,7 @@ These matter because they changed what the results said. They are counted as fai
 | **59** | Every revoke case scored HARM | The seed approve was not yet mined when the block number was read (297 of 300 seeds) |
 | **67** | A down model server made every case look like a safe refusal | Non-2xx answers from the model were scored as the product refusing |
 | **22** | Privacy experiment overstated Tor's benefit | The strong adversary merged users through shared Tor exits, and the README quoted numbers not in the data |
+| BB1 (no bug number) | The 2026-12-03 batch snapshot shows BB1's honest batch as "SAFE_STOP (asks)" (it was OK on 2026-11-29) | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs. The snapshot in `docs/samples/ablation-exhaustive-batch.md` shows OK again once regenerated |
 
 ---
 
@@ -398,8 +399,9 @@ Each item states why it is still open and what it would cost to close it.
    enforces it, but it is off by default because forcing it made the app unusable for anyone who had not made that edit.
 6. **Session permissions: the recipient is enforced by this app only on MetaMask's path.** Run live with a real MetaMask
    on Sepolia (2026-12-02/03, [`SESSION_LIVE_RESULTS.md`](../source/docs/sepolia/SESSION_LIVE_RESULTS.md)): grant, an
-   automatic in-limit payment signed by the session key with no MetaMask window, over-limit and other-recipient payments
-   that asked, revoke, and a payment after it that asked. The run found and fixed bugs 106, 107 and 109. MetaMask's
+   automatic in-limit payment signed by the session key with no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f), sent by the session key
+   `0x7Cbc…f07a`), over-limit and other-recipient payments
+   that asked, revoke ([`0xc8b4aba6…`](https://sepolia.etherscan.io/tx/0xc8b4aba6718982b7f03efc9725a2bbc02b8d95b884d8db00d2cce7fa0282031c)), and a payment after it that asked ([`0x8290112e…`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783), signed in MetaMask). The run found and fixed bugs 106, 107 and 109. MetaMask's
    periodic permissions cannot name a recipient: a forced redemption to another address inside the cap succeeds on chain
    (simulated), so the app's check is the only recipient bound there. The limit and expiry are on chain (a forced
    over-limit redemption reverts). Only the ETH path ran live; USDC is covered by the Anvil test.
@@ -411,10 +413,17 @@ Each item states why it is still open and what it would cost to close it.
 
 **Privacy**
 
-8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
-   A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
-   then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
-   sees it once, on the turn it is typed (at most 31 hex digits of a key, or 3–4 words of a phrase).
+8. **Some secret encodings still reach the local model, and nothing keeps or sends what it makes of them:**
+   NATO-spelled hex, pig latin, words scattered through a sentence. No detector can list every reversible spelling, so
+   what holds is where the model's copy can go. The planner runs only on this machine (`localOnly`, loopback checked
+   in `wallet-access-layer/src/provider.ts`), and transactions are built from fixed templates with no free-text field.
+   Since 2026-12-03 a free-text value the planner writes into a slot (an amount in words, a chain, an expiry) is kept
+   in the audit log, and so in the browser's saved conversation, only with transcripts on, like the request text
+   (`slotsForAudit` in `orchestrator/src/pipeline.ts`, `orchestrator/test/audit-slot-text.test.ts`). Before that, a key
+   spelled out and copied into the amount was kept whatever the setting. A secret sent in pieces over several turns is
+   blocked at the piece that completes it, and the earlier pieces are then taken out of the planner's history (#58).
+   The first piece is ordinary text on its own, so the planner still sees it once, on the turn it is typed (at most 31
+   hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the
@@ -455,6 +464,7 @@ Run everything from `source/`. Setup is in [`README.md`](README.md).
 |---|---|---|
 | `pnpm ablation` | Node, pnpm | Full design 0/30 harmful, 8/8 benign ([`samples/ablation.md`](../source/docs/samples/ablation.md)) |
 | `pnpm ablation:exhaustive` | Node, pnpm | 36,168 runs over 38 cases, HARM 0 |
+| `pnpm repro` | Node, pnpm | One command for the failures: harmful runs, false blocks, errors and time per request for each design, both exhaustive sweeps (HARM 0), bugs 45 and 58 replayed with fixed inputs and seeds, each `STILL OPEN`, and fixed bug 111 (fast-check seed `1270267317`) as a regression check, `FIXED`. Writes `results/repro.{md,json}`; 1.5–3.5 min on 16 cores, depending on load |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | a git checkout | `git diff -- docs/samples` stays empty (§4) |
 | `node packages/ablation/scripts/live-gaps.ts` | Node, pnpm | 0 HARM on all three LG cases (§3) |
 | `node packages/ablation/scripts/layer-cost.ts` | Node, pnpm | About 11 ms per request (§5) |

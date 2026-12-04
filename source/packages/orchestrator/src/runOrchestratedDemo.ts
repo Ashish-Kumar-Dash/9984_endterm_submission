@@ -80,6 +80,7 @@ async function main(): Promise<void> {
     atomic_supported: false,
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
+    registry_token_symbols: Object.fromEntries(Object.values(network.registryTokens).map((t) => [t.address.toLowerCase(), t.symbol])),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   };
 

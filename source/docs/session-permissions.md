@@ -298,7 +298,7 @@ Found running the app on Anvil with Qwen3-4B (fixed, each with a test):
 Run live on Sepolia with a real MetaMask, ETH only (2026-12-02/03,
 [`sepolia/SESSION_LIVE_RESULTS.md`](sepolia/SESSION_LIVE_RESULTS.md); runbook and the chain check
 `packages/ui/scripts/verify-session-live.ts` in [`sepolia/SESSION_LIVE_TEST.md`](sepolia/SESSION_LIVE_TEST.md)): an
-automatic payment by the session key, over-limit and other-recipient payments that asked, revoke. On the test laptop's CPU the 4B planner took 145 s for
+automatic payment by the session key with no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f)), over-limit and other-recipient payments that asked, revoke. On the test laptop's CPU the 4B planner took 145 s for
 "revoke the session permission", over the 120 s default timeout; the Settings Revoke button does not use the model.
 
 What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops

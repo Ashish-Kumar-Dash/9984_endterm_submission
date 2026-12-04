@@ -345,5 +345,15 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Consequences.** Names are unambiguous in a request and cannot be read as a token, a unit or the user. A name made of
   an ordinary word ("Bill", "Max") is still allowed ([`test/BUGS.md`](../test/BUGS.md), Noted, not fixed).
 
+## D-044 Transcripts are ON by default (2026-12-04)
+- **Context.** With transcripts OFF (the default until now) the browser keeps no typed text, so after a reload every
+  earlier message shows "Message not kept in this browser" and the conversation cannot be read back.
+- **Decision.** `DEFAULT_PRIVACY.transcripts` is `ON`, and the first-run question defaults to yes. Users who saved `OFF`
+  keep it. When settings cannot be read the app still runs with `OFF` (`CLOSED` in `ui/src/settings-api.ts`).
+- **Consequences.** By default the request text is kept inside the SQLCipher audit log and in this browser's
+  `localStorage` (plain, readable by anyone with the browser profile). Everything that keeps secrets out is unchanged:
+  redaction at write time, the registered-secret scrub, and `toSaved` still drops blocked, redacted and unchecked
+  messages and every turn before a secret sent in pieces. Supersedes "transcripts OFF by default" in D-036 above.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
