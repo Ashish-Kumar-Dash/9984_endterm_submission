@@ -62,7 +62,14 @@ Some tests skip themselves when a tool is missing.
 | `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
 | `builder/test/permission-fork` | `anvil`, and `SEPOLIA_RPC_URL` set in the shell: forks Sepolia locally (`--chain-id 31337`), checks the fixture bytecode against the deployed Delegation Framework and runs grant / use / revoke with Circle's Sepolia USDC | skipped |
 
-For a full green run, install Foundry and run `forge build` once. Without Foundry `cast`, K1's second decoder is the
+For a full green run, install Foundry, put `~/.foundry/bin` on the PATH of the shell that runs the tests (without it all the
+Anvil tests skip) and run `forge build` once. The public node `https://ethereum-sepolia-rpc.publicnode.com` works for
+`SEPOLIA_RPC_URL`, but it sometimes closes the connection: Anvil then exits and `permission-fork` fails after its 60 s wait
+(2 of 5 runs here). Rerun it. The two file-mode cases run on Linux, e.g. in Docker from `source/`:
+
+```bash
+docker run --rm -v "$PWD:/src:ro" node:24-trixie-slim bash -c 'mkdir /app && cd /src && tar --exclude=./node_modules --exclude="./packages/*/node_modules" --exclude="./experiments/*/node_modules" --exclude=./out -cf - . | tar -xf - -C /app && cd /app && corepack pnpm install --frozen-lockfile --ignore-scripts && node node_modules/vitest/vitest.mjs run packages/settings/test/first-run.test.ts packages/ui/test/contacts.test.ts'
+``` Without Foundry `cast`, K1's second decoder is the
 in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so `verifier/test/batch.test.ts` and the
 other K1 tests still run and pass.
 
