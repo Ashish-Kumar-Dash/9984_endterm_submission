@@ -9,7 +9,7 @@
  * written here with ethers against its own table of enforcer addresses, so one bug cannot make both agree on a wrong
  * value. The decoded fields are the confirmation screen's (G8: what you see is what you sign).
  */
-import { AbiCoder, Interface, dataSlice, getAddress as ethersGetAddress, toBigInt } from 'ethers';
+import { AbiCoder, Interface, dataLength, dataSlice, getAddress as ethersGetAddress, toBigInt } from 'ethers';
 import { getAddress, isAddressEqual, keccak256, toBytes, type Address, type Hex } from 'viem';
 import { SimulatedBundle, canonicalJson, type DecodedField, type UnsignedPayload } from '@acl/interfaces';
 import {
@@ -168,6 +168,8 @@ function k1Redeem(p: UnsignedPayload, c: Extract<PermissionCheck, { kind: 'REDEE
     const value = toBigInt(dataSlice(exec, 20, 52));
     const inner = dataSlice(exec, 52);
     if (c.scope.token === 'ETH') return target === to.toLowerCase() && value === amount && inner === '0x';
+    // parseTransaction ignores bytes after the two words, so the length is checked too: a selector and two words.
+    if (dataLength(inner) !== 4 + 32 + 32) return false;
     const t = B_IFACE.parseTransaction({ data: inner });
     return target === c.scope.token.toLowerCase() && value === 0n && t?.name === 'transfer' && String(t.args[0]).toLowerCase() === to.toLowerCase() && toBigInt(t.args[1]) === amount;
   });
