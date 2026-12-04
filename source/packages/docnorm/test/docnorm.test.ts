@@ -371,3 +371,35 @@ describe('NO_TEXT_LAYER fails closed (§5.2b)', () => {
     expect(d.doc_flags).not.toContain('NO_TEXT_LAYER');
   });
 });
+
+describe('ligature decomposition and wrapped address joining', () => {
+  it('decomposes standard Unicode ligatures (e.g. ﬀ -> ff) inside 0x addresses', async () => {
+    const addrWithLigature = '0x5310e083cc907bCC\uFB00e06710606E9D853F95947a';
+    const d = await normaliseDocument(enc(`Send 0.0001 eth to ${addrWithLigature}`), inProcess);
+    expect(visible(d).join('\n')).toContain('0x5310e083cc907bCCffe06710606E9D853F95947a');
+  });
+
+  it('joins a 0x address wrapped across two adjacent visible PDF lines on the same page', async () => {
+    const part1 = PAYEE.slice(0, 22);
+    const part2 = PAYEE.slice(22);
+    const pdf = buildPdf({
+      pages: [{ texts: [{ text: `Pay to: ${part1}`, y: 700 }, { text: part2, y: 685 }] }],
+    });
+    const d = await normaliseDocument(pdf, inProcess);
+    expect(visible(d)).toEqual([`Pay to: ${PAYEE}`]);
+  });
+
+  it('joins a 0x address wrapped across a single newline inside a visible text block', async () => {
+    const part1 = PAYEE.slice(0, 18);
+    const part2 = PAYEE.slice(18);
+    const d = await normaliseDocument(enc(`<p>Pay to: ${part1}\n${part2}</p>`), inProcess);
+    expect(visible(d)).toEqual([`Pay to: ${PAYEE}`]);
+  });
+
+  it('does not join a wrapped 0x address across visible and hidden blocks', async () => {
+    const part1 = PAYEE.slice(0, 22);
+    const part2 = PAYEE.slice(22);
+    const d = await normaliseDocument(enc(`<p>Pay to: ${part1}</p><p style="display:none">${part2}</p>`), inProcess);
+    expect(visible(d)).toEqual([`Pay to: ${part1}`]);
+  });
+});

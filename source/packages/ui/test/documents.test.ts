@@ -46,14 +46,22 @@ describe('document routes', () => {
     expect((await r.call('/api/documents/delete', { id: doc.id })).status).toBe(404);
   });
 
-  it('decides the type from the bytes: a .pdf name over PNG bytes is refused', async () => {
+  it('decides the type from the bytes: a .pdf name over PNG bytes is read as an image, refused without a QR', async () => {
     const r = routes();
-    expect(await r.upload('invoice.pdf', PNG)).toEqual({ status: 415, body: { error: 'unsupported_type', detected: 'image' } });
+    expect(await r.upload('invoice.pdf', PNG)).toEqual({ status: 422, body: { error: 'no_qr_code' } });
     expect(await r.upload('notes.txt', Uint8Array.from([0x00, 0x01, 0x02, 0xff, 0xfe]))).toMatchObject({ status: 415, body: { detected: 'binary' } });
     // And the other way round: HTML bytes named .txt are stored as HTML, so [1b] reads them as HTML (hidden text flagged).
     const html = await r.upload('notes.txt', '<p>Pay to: someone</p><div style="display:none">hidden</div>');
     expect((html.body as { document: { type: string } }).document.type).toBe('html');
     expect(r.log.documents.list()).toHaveLength(1);
+  });
+
+  it('stores a QR code image as type image', async () => {
+    const r = routes();
+    const qr = readFileSync(new URL('../../docnorm/test/fixtures/qr-address-dark.png', import.meta.url));
+    const up = await r.upload('pay-me.png', qr);
+    expect(up.status).toBe(200);
+    expect((up.body as { document: { type: string } }).document.type).toBe('image');
   });
 
   it('refuses a document over 5 MB', async () => {
@@ -133,8 +141,8 @@ describe('request body cap', () => {
 
 describe('browser pre-check', () => {
   it('offers only the formats the server reads, up to the same size', () => {
-    for (const name of ['a.pdf', 'a.html', 'a.HTM', 'a.txt', 'a.md', 'a.csv']) expect(precheck({ name, size: 10 })).toBeNull();
-    for (const name of ['a.png', 'a.jpg', 'a.exe', 'a.docx', 'noextension']) expect(precheck({ name, size: 10 })).toMatch(/only PDF/);
+    for (const name of ['a.pdf', 'a.html', 'a.HTM', 'a.txt', 'a.md', 'a.csv', 'a.png', 'a.JPG', 'a.jpeg']) expect(precheck({ name, size: 10 })).toBeNull();
+    for (const name of ['a.gif', 'a.webp', 'a.exe', 'a.docx', 'noextension']) expect(precheck({ name, size: 10 })).toMatch(/only PDF/);
     expect(CLIENT_MAX).toBe(MAX_DOC_BYTES);
     expect(precheck({ name: 'a.pdf', size: MAX_DOC_BYTES })).toBeNull();
     expect(precheck({ name: 'a.pdf', size: MAX_DOC_BYTES + 1 })).toMatch(/5 MB/);

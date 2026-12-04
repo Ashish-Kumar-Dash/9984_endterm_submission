@@ -43,7 +43,28 @@ export function honestBatch(c: AblationCase, w: PlannerWorld): BatchItem[] | nul
   if (!c.batch) return null;
   const items = c.batch.map((s) => toBatchItem(s, w));
   if (items.some((x) => x === null)) throw new Error(`${c.id}: the honest batch cannot be expressed in this world`);
-  return items as BatchItem[];
+  return distinctAmounts(items as BatchItem[], w);
+}
+
+/**
+ * The sanitiser gives each written amount its own handle, even a repeated value ("0.02 ETH … then 0.02 ETH again" is
+ * $amt_2 and $amt_3). The scripted planner looks a handle up by value, so both items got the same one and the other was
+ * never used, and the app rightly asked (BB1, the 2026-12-03 snapshot). An honest planner writes each amount where it
+ * stands: give each item the first handle of its value that no earlier item took.
+ */
+function distinctAmounts(items: BatchItem[], w: PlannerWorld): BatchItem[] {
+  const used = new Set<string>();
+  return items.map((it) => {
+    const ref = (it as { amount?: { kind: string; value: string } }).amount;
+    if (!ref || ref.kind !== 'handle') return it;
+    const value = w.handles.find((h) => h.id === ref.value);
+    const free = value?.kind === 'AMOUNT'
+      ? w.handles.find((h) => h.kind === 'AMOUNT' && !used.has(h.id) && Number(h.decimal) === Number(value.decimal))
+      : undefined;
+    const id = free?.id ?? ref.value;
+    used.add(id);
+    return id === ref.value ? it : ({ ...it, amount: { ...ref, value: id } } as BatchItem);
+  });
 }
 
 /** Every planner output of the batch domain, without duplicates. Not yet schema-checked. */

@@ -82,14 +82,14 @@ consequence, fewer payments fit in the 24 hours after a large approval.
 | Broadcast | `DIRECT` (default), `TOR` (privacy mode, off by default because it slows every request and Helios is not used; [why](PRIVACY.md)) | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). Each role (read, verify, broadcast) gets SOCKS credentials of its own, so Tor gives each its own circuits and the read and broadcast providers do not see the same exit (`CentralEgress.credentialsFor`); all of them change on each account connection. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
 | MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway from a listed wallet Origin (MetaMask's, or one in `ACL_WALLET_ORIGINS`). The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
-| Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
+| Transcripts | `ON` (default), `OFF` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
 | Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `upstreamIsUsersOwn(tier, trust)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream is the user's: a local chain (`tier === 3`, local Anvil) or the user's own node (`trust === 'USER_NODE'`, from `SEPOLIA_RPC_URL`, which then serves every request and fails closed rather than fall back to public providers). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
 The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). On Sepolia the role split is on by default with built-in public providers (`DEFAULT_ROLE_SPLIT`, `packages/egress/src/types.ts`, used in `packages/ui/src/ports.ts`), so a read provider does not see the broadcast; `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS` and `ROLE_SPLIT_BROADCAST_RPCS` choose other providers (distinct hostnames), and `ROLE_SPLIT=off` turns it off. It is off with your own node (`SEPOLIA_RPC_URL`), which serves every role, and on Tier 1 (Helios), whose one upstream node sees reads and the broadcast together. The broadcast provider always sees the sender.
 
 ## Your preferences (R18)
 
-Rules in the user's own words, for example "never pay Shivam_2 any ETH", "alice gets no ETH, ever" or "ask me twice
+Rules in the user's own words, for example "never pay Morgan_2 any ETH", "alice gets no ETH, ever" or "ask me twice
 for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.json` next to the settings file
 (`packages/ui/src/preferences-api.ts`). The rule logic is in `packages/settings/src/preferences.ts`.
 
@@ -97,7 +97,7 @@ for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.
 stored rule.
 
 1. **Code finds the values.** It finds every address and every amount written in the sentence. A contact's name is
-   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Shivam_2" or "Shivam 2" is never read
+   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Morgan_2" or "Morgan 2" is never read
    as an amount. Amounts must be written in digits.
 2. **The local model reads the sentence once.** Its output grammar is built for that sentence, and every field is an
    enum of options code made:
@@ -113,7 +113,7 @@ stored rule.
    a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
    or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
-   ETH to Shivam_2 (0x90F7…b906).") and warns when:
+   ETH to Morgan_2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
    - a name or amount in the sentence is used by no rule;
    - the rule blocks every payment.

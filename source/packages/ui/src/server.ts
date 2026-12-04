@@ -44,7 +44,7 @@ import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredSched
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, llmConfigFromEnv, type ModelCallRecord } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
-import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
+import { queueView, splitTransfers, type BatchProposal, type QueueStep, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -61,6 +61,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
 import { analyzeReminderSegments, mergeReminderPayReply, reminderRoutes, ReminderSchemas, replaySegmentsForExecution, resolveExplicitDateTime, contactWarningFor, type ReminderClarificationState, type ReminderPayQuestionState, type ReminderProposal } from './reminders.ts';
 import { lookalikeNotes, refusalReason } from './lookalike-notes.ts';
+import { clarificationDetails } from './clarification-details.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
@@ -70,12 +71,14 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, isLoopbackHost, isPrivateHost, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { describeBlockedPort, ensurePortFree } from './free-port.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, modelAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+import { accountQuestion, balanceQuestion, type AccountAsk, type BalanceAsk } from './balance-question.ts';
+import { independenceCheck } from '../app/independence.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -354,8 +357,8 @@ if (llm) {
  * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
  *
  * Privacy is unchanged: redaction runs at write time (`redactSecrets`: phrases, xprv, keystores, encoded secrets and the
- * keys of the user's own accounts, while tx hashes and digests stay readable), and transcripts stay OFF by default, so
- * the log holds an HMAC of the request text rather than the text itself.
+ * keys of the user's own accounts, while tx hashes and digests stay readable). Transcripts are ON by default (D-044), so
+ * the log keeps the request text inside the encrypted file; with them OFF it holds only an HMAC of the text.
  */
 const AUDIT_DB = auditDbPath();
 mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
@@ -606,6 +609,7 @@ function orchestratorFor(from: string): Orchestrator {
     ...(batchAccount ? { expected_user_code_hash: batchAccount.code_hash } : {}),
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
+    registry_token_symbols: Object.fromEntries(Object.values(network.registryTokens).map((t) => [t.address.toLowerCase(), t.symbol])),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   }, { preferences: () => preferences.enforced() });
   const getTransaction = transactionFor(from);
@@ -676,6 +680,7 @@ function orchestratorFor(from: string): Orchestrator {
     addressBook: () => [...BOOK, ...sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20'])],
     // R5: a spender this account approved before is not a new spender.
     pastSpenders: () => sentBefore(from, ['APPROVE']).map((p) => p.address),
+    walletOnGateway: () => walletRoute.onGateway(),
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
     permissions: permissionsFor(),
   });
@@ -846,8 +851,13 @@ interface Job extends StoppableJob {
   reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
+  /** Pending multi-transaction batch awaiting user checklist confirmation before execution. */
+  batchProposal?: BatchProposal;
+  batchCancelled?: boolean;
+  /** A typed balance question answered from the chain (balance-question.ts): what was asked, then the read. */
+  balance?: { assets: string[] | null; account: string | null; rows?: BalanceRow[]; failed?: true; kind?: AccountAsk };
 }
-type Segment = { text: string; pasted: boolean };
+type Segment = { text: string; pasted: boolean; quote?: true };
 /** States after which a queued payment did not go through: the rest of its queue never starts. */
 const QUEUE_STOPS = new Set(['DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
 /** Open payment queues, by id. A queue is dropped once it is finished or stopped. */
@@ -858,6 +868,7 @@ function stopQueues(): void {
 }
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
+const SERVER_ID = randomUUID();
 let lastJobId: string | null = null;
 /** How many requests the page can still open. A long session no longer holds every request's documents in memory. */
 const MAX_JOBS = 200;
@@ -954,6 +965,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -974,6 +986,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -986,6 +999,79 @@ function view(job: Job) {
       queue: null,
     };
   }
+  if (job.batchCancelled) {
+    return {
+      state: 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      clarification_details: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      batch_cancelled: true,
+    };
+  }
+  if (job.batchProposal) {
+    return {
+      state: 'CLARIFYING',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      clarification_details: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      batch_proposal: {
+        source: job.batchProposal.source,
+        steps: job.batchProposal.steps.map((s, i) => ({
+          index: i,
+          text: s.text,
+          amount: s.amount,
+          token: s.token,
+          recipient: s.recipient,
+        })),
+      },
+    };
+  }
+  if (job.balance) {
+    const b = job.balance;
+    return {
+      state: job.running ? null : 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      clarification_details: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      balance_answer: job.running ? null : { account: b.account, rows: b.rows ?? null, failed: b.failed === true, network: network.name, ...(b.kind ? { kind: b.kind } : {}) },
+    };
+  }
   if (job.reminderSaved || job.reminderCancelled) {
     return {
       state: 'EXPLAINED',
@@ -993,6 +1079,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -1014,6 +1101,7 @@ function view(job: Job) {
       intent: null,
       prepared_because: null,
       lookalike: [],
+      clarification_details: [],
       verdict: null,
       pending: null,
       explanation: null,
@@ -1055,6 +1143,7 @@ function view(job: Job) {
     // R15/R17: which saved contact or known site this resembles, in the resolver's fixed sentence (contact labels are
     // the user's own; a document's host is never in it). Only when the matching rule fired.
     lookalike: lookalikeNotes(s),
+    clarification_details: state === 'CLARIFYING' ? clarificationDetails(s) : [],
     verdict: s?.verdict ? { status: s.verdict.status, reason: refusalReason(s) ?? s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
@@ -1289,7 +1378,7 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 }
 
 const Submit = z.strictObject({
-  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).max(40),
+  segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean(), quote: z.literal(true).optional() })).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
   /** Browser IANA timezone used by the deterministic reminder schedule parser. */
@@ -1315,6 +1404,11 @@ const Confirm = z.strictObject({
   words_ack: z.boolean().default(false),
 });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
+const ConfirmBatch = z.strictObject({
+  request_id: z.uuid(),
+  confirm: z.boolean(),
+  selected_indices: z.array(z.number().int().min(0)).optional(),
+});
 const AnswerClarification = z.strictObject({
   request_id: z.uuid(),
   slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain', 'limit', 'period', 'expiry']),
@@ -1480,6 +1574,60 @@ async function onConfiguredChain(): Promise<boolean> {
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 
 /**
+ * The account's ETH and registry-token balances, base units, through [13] (the egress gateway on Sepolia). One token
+ * failing to read (no contract on this chain) is null and does not hide the others; the ETH read failing throws.
+ */
+async function readBalances(owner: Hex): Promise<{ wei: string; tokens: BalanceRow[] }> {
+  const registry = Object.values(network.registryTokens);
+  const [wei, ...held] = await Promise.all([
+    client.getBalance({ address: owner }),
+    ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
+  ]);
+  return { wei: wei.toString(), tokens: registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null })) };
+}
+type BalanceRow = { symbol: string; decimals: number; amount: string | null };
+
+/**
+ * Answers a typed balance question (balance-question.ts) from the chain, as its own request: no model, no plan, nothing
+ * to sign. The reads are filed under the request, so the privacy receipt and the Audit panel list them. A side read:
+ * an open question, a pending hash or FX question and a running payment list are left as they were.
+ */
+function startBalanceAnswer(o: Orchestrator, text: string, ask: BalanceAsk): string {
+  const jobId = randomUUID();
+  const job: Job = { o, logicalRequestId: jobId, eventOffset: 0, segments: [], documents: [], running: true, balance: { assets: ask.assets, account } };
+  addJob(jobId, job);
+  log.append({ request_id: jobId, event: 'request.received', data: { text_hash: log.textHash(text) } });
+  busy = true;
+  const owner = account;
+  void inRequest(jobId, 'balance', async () => (owner ? readBalances(owner as Hex) : null))
+    .then((read) => {
+      if (!read) return;
+      const rows: BalanceRow[] = [{ symbol: 'ETH', decimals: 18, amount: read.wei }, ...read.tokens];
+      job.balance!.rows = ask.assets ? rows.filter((r) => ask.assets!.includes(r.symbol)) : rows;
+      log.append({ request_id: jobId, event: 'balance.answered', data: { assets: job.balance!.rows.map((r) => r.symbol) } });
+    })
+    .catch((e: unknown) => {
+      console.error('[ui-server] balance read failed:', e instanceof Error ? e.message : String(e));
+      job.balance!.failed = true;
+    })
+    .finally(() => { busy = false; job.running = false; });
+  return jobId;
+}
+
+/**
+ * "what is my address?" or "what is bob's balance?" (accountQuestion): answered from what the server already holds, the
+ * connected account, with no model, no chain read and nothing to sign. So the privacy receipt has nothing to list.
+ */
+function startAccountAnswer(o: Orchestrator, text: string, kind: AccountAsk): string {
+  const jobId = randomUUID();
+  const job: Job = { o, logicalRequestId: jobId, eventOffset: 0, segments: [], documents: [], running: false, balance: { assets: [], account, rows: [], kind } };
+  addJob(jobId, job);
+  log.append({ request_id: jobId, event: 'request.received', data: { text_hash: log.textHash(text) } });
+  log.append({ request_id: jobId, event: 'balance.answered', data: { assets: [], kind } });
+  return jobId;
+}
+
+/**
  * The account's balance of one token, for the yes-or-no answer to "can you send…?" (readiness.ts): one of the reads
  * /api/balance makes, through the same client. Null when it cannot be read (no account, wrong chain, RPC down).
  */
@@ -1544,6 +1692,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       status: 200,
       body: {
         network: network.name,
+        server_id: SERVER_ID,
         chain_id: network.chainId,
         explorer_url: network.explorerUrl ?? null,
         // The gateway when this server started it; otherwise the endpoint actually in use (on Sepolia with Anvil
@@ -1567,6 +1716,30 @@ async function handler(path: string, body: string): Promise<Reply> {
         due_reminders_count: account ? vault.reminders.due(network.chainId, account).length : 0,
       },
     };
+  }
+
+  // The independence check (Settings): the model, chain access, wallet and exit kit, from the running config.
+  if (path === '/api/independence') {
+    const provider = llm?.planner.getProvider();
+    const st = backendManager?.getStatus();
+    const tor = backendManager ? await backendManager.probeTorStatus() : 'off';
+    const live = account ? vault.permissions.list(network.chainId, account, nowSec()).filter((r) => r.status === 'ACTIVE').length : 0;
+    // SEPOLIA_RPC_URL can name a hosted service (Infura, Alchemy): only a host on this machine or the LAN is the user's own.
+    const nodeHost = (() => {
+      try {
+        return ownNodeUrl ? new URL(ownNodeUrl).hostname.toLowerCase() : null;
+      } catch {
+        return null;
+      }
+    })();
+    const ownNode = nodeHost === null ? null : { host: nodeHost, where: isLoopbackHost(nodeHost) ? ('LOCAL' as const) : isPrivateHost(nodeHost) ? ('PRIVATE' as const) : ('REMOTE' as const) };
+    const rows = independenceCheck({
+      model: provider ? { provider: provider.kind, leavesDevice: provider.leavesDevice } : null,
+      chain: { local: isAnvil, mode: st?.mode ?? null, tor, accountProofs: st?.accountProofs ?? false, ownNode },
+      wallet: { kind: wallet, route: userSettings.walletRoute(), gatewayUrl: network.rpcUrl },
+      livePermissions: live,
+    });
+    return { status: 200, body: { rows } };
   }
 
   if (path === '/api/network/switch') {
@@ -1653,18 +1826,11 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/balance') {
     if (!account) return { status: 200, body: { wei: null, tokens: [], today: [] } };
     if (!(await onConfiguredChain())) return wrongChain;
-    const owner = account as Hex;
-    const registry = Object.values(network.registryTokens);
     try {
-      const [wei, ...held] = await Promise.all([
-        client.getBalance({ address: owner }),
-        // One token failing to read (no contract on this chain) must not hide the others.
-        ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
-      ]);
+      const { wei, tokens } = await readBalances(account as Hex);
       const spent = vault.history.spentToday(network.chainId, account);
       const today = (userSettings.current()?.limits ?? []).map((l) => ({ token: l.token, symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
-      const tokens = registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null }));
-      return { status: 200, body: { wei: wei.toString(), tokens, today } };
+      return { status: 200, body: { wei, tokens, today } };
     } catch (e) {
       console.error('[ui-server] balance read failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };
@@ -2244,6 +2410,14 @@ async function handler(path: string, body: string): Promise<Reply> {
 
     const openQuestion = prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion;
     const continueJob = openQuestion && shouldContinueClarification(text) ? prevJob : undefined;
+    // "what is my USDC balance?": typed, nothing attached, not a reply to an open question. Read from the chain, not
+    // answered by help (D-044). Anything still open stays open (startBalanceAnswer).
+    const asked = !continueJob && freshDocIds.length === 0 && input.segments.every((s) => !s.pasted)
+      ? balanceQuestion(text, Object.values(network.registryTokens).map((t) => t.symbol))
+      : null;
+    if (asked) return withAdmission(() => ({ status: 200, body: { request_id: startBalanceAnswer(o, text, asked) } }));
+    const accountAsk = !continueJob && freshDocIds.length === 0 && input.segments.every((s) => !s.pasted) ? accountQuestion(text) : null;
+    if (accountAsk) return withAdmission(() => ({ status: 200, body: { request_id: startAccountAnswer(o, text, accountAsk) } }));
     // "why?" while a question is open: answered by help, and the question stays open for the next reply.
     const keepPending = openQuestion && isAboutPending(text);
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
@@ -2252,24 +2426,35 @@ async function handler(path: string, body: string): Promise<Reply> {
     // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
     // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // Several payments in one message, for an account that cannot batch (transfer-queue.ts), with no document. Each
-      // payment runs through the whole pipeline on its own, starting with the first; if any of the message was pasted,
-      // every step is marked pasted (provenance is never upgraded by the split).
+      // Several payments typed in one message, for an account that cannot batch (transfer-queue.ts), with no document:
+      // a checklist first, so the user can uncheck any before the first starts. Each payment then runs through the whole
+      // pipeline on its own; if any of the message was pasted, every step is marked pasted (never upgraded by the split).
+      // Never from a document's text: a document is data, and its lines are not the user's commands (its payee and
+      // amount go through the document stage and rules P1-P6 instead). A smart account sends the list as one batch.
       const fullText = input.segments.map((s) => s.text).join('');
       const anyPasted = input.segments.some((s) => s.pasted);
       const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
-      if (rawSteps) {
-        const steps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
-        return withAdmission(() => {
-          // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
-          stopQueues();
-          const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
-          queues.set(q.id, q);
-          return {
-            status: 200,
-            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 }, timezone: input.timezone }) },
-          };
-        });
+      const batchSteps: QueueStep[] | null = rawSteps ? rawSteps.map((s) => ({ ...s, pasted: anyPasted })) : null;
+
+      if (batchSteps) {
+        const jobId = randomUUID();
+        const batchJob: Job = {
+          o,
+          logicalRequestId: jobId,
+          eventOffset: 0,
+          segments: input.segments,
+          documents: docIds,
+          running: false,
+          ...(input.timezone ? { timezone: input.timezone } : {}),
+          batchProposal: {
+            source: 'chat',
+            steps: batchSteps,
+            ...(input.timezone ? { timezone: input.timezone } : {}),
+          },
+        };
+        addJob(jobId, batchJob);
+        lastJobId = jobId;
+        return { status: 200, body: { request_id: jobId } };
       }
     }
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
@@ -2289,6 +2474,72 @@ async function handler(path: string, body: string): Promise<Reply> {
       },
       // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
       continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
+    );
+  }
+
+  if (path === '/api/confirm-batch') {
+    const input = parse(ConfirmBatch, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const proposal = job.batchProposal;
+    const o = orchestrator;
+    if (busy || !o || !proposal) return conflict;
+    if (!input.confirm) {
+      delete job.batchProposal;
+      job.batchCancelled = true;
+      return { status: 200, body: { request_id: null } };
+    }
+    const rawIndices =
+      input.selected_indices ?? proposal.steps.map((_, i) => i);
+    const chosenIndices = [...new Set(rawIndices)]
+      .filter((i) => i >= 0 && i < proposal.steps.length)
+      .sort((a, b) => a - b);
+    const selectedSteps = chosenIndices.map((i) => proposal.steps[i]!);
+    if (selectedSteps.length === 0) {
+      delete job.batchProposal;
+      job.batchCancelled = true;
+      return { status: 200, body: { request_id: null } };
+    }
+    return withAdmission(
+      () => {
+        stopQueues();
+        delete job.batchProposal;
+        if (selectedSteps.length === 1) {
+          const single = selectedSteps[0]!;
+          return {
+            status: 200,
+            body: {
+              request_id: startRequest(
+                o,
+                [{ text: single.text, pasted: Boolean(single.pasted) }],
+                [],
+                [],
+                [],
+                false,
+                { ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
+              ),
+            },
+          };
+        }
+        const q: TransferQueue = { id: randomUUID(), steps: selectedSteps, current: 0, stopped: false };
+        queues.set(q.id, q);
+        return {
+          status: 200,
+          body: {
+            request_id: startRequest(
+              o,
+              [{ text: selectedSteps[0]!.text, pasted: Boolean(selectedSteps[0]!.pasted) }],
+              [],
+              [],
+              [],
+              false,
+              { queue: { q, index: 0 }, ...(proposal.timezone ? { timezone: proposal.timezone } : {}) },
+            ),
+          },
+        };
+      },
+      { stateOk: () => job.batchProposal === proposal },
     );
   }
 

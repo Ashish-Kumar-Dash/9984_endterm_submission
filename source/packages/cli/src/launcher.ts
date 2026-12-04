@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
 import { dockerEnv, isWsl } from './detect.ts';
@@ -128,11 +128,54 @@ export interface LaunchOptions {
   openBrowser: boolean;
 }
 
+/**
+ * What the web UI bundle (packages/ui/dist) is built from, relative to the app root: the browser app, the modules it
+ * imports from outside app/ (test/auto-rebuild.test.ts checks this list against app/'s imports), its build config,
+ * and the lockfile. Server code, tests, docs and run output are not in the bundle: the server runs from source.
+ */
+export const UI_BUILD_INPUTS = [
+  'packages/ui/app',
+  'packages/ui/src/contact-name.ts',
+  'packages/signer/src/adapter.ts',
+  'packages/signer/src/metamask.ts',
+  'packages/ui/vite.config.ts',
+  'packages/ui/package.json',
+  'packages/interfaces/src',
+  'packages/help/src',
+  'pnpm-lock.yaml',
+] as const;
+
+/** True when the UI bundle is missing, or one of its inputs changed after it was built. */
+export function needsUiRebuild(appRoot: string, buildMarkerPath: string = join(appRoot, 'packages', 'ui', 'dist', 'index.html')): boolean {
+  let builtMs: number;
+  try {
+    builtMs = statSync(buildMarkerPath).mtimeMs;
+  } catch {
+    return true;
+  }
+  const newer = (path: string): boolean => {
+    let st;
+    try {
+      st = statSync(path);
+    } catch {
+      return false;
+    }
+    if (!st.isDirectory()) return st.mtimeMs > builtMs;
+    return readdirSync(path).some((name) => newer(join(path, name)));
+  };
+  return UI_BUILD_INPUTS.some((rel) => newer(join(appRoot, rel)));
+}
+
 export async function launchApp(opts: LaunchOptions): Promise<void> {
   const distDir = join(opts.appRoot, 'packages', 'ui', 'dist');
-  if (!existsSync(join(distDir, 'index.html'))) {
+  const distIndex = join(distDir, 'index.html');
+  if (needsUiRebuild(opts.appRoot, distIndex)) {
+    const had = existsSync(distIndex);
+    if (had) statusLine('info', 'The web UI changed since it was built: rebuilding it...');
     const built = await buildUiDist(opts.appRoot);
-    if (!built) throw new Error('Failed to build UI bundle (`packages/ui/dist`).');
+    // A failed rebuild keeps the bundle that was there: the app still starts, as before this check existed.
+    if (!built && !had) throw new Error('Failed to build UI bundle (`packages/ui/dist`).');
+    if (!built) statusLine('warn', 'The web UI could not be rebuilt; starting with the earlier build.');
   }
 
   const apiPort = Number(process.env.ACL_API_PORT ?? 8787);

@@ -218,12 +218,13 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   return [...reasons];
 }
 
-const HANDLE_WORDS: Record<string, string> = { amt: '<amount>', contact: '<contact>', addr: '<address>', ens: '<ENS name>', hash: '<transaction hash>', doc: '<document>' };
+const HANDLE_WORDS: Record<string, string> = { amt: 'the amount', contact: 'your contact', addr: 'the address', ens: 'the ENS name', hash: 'the transaction hash', doc: 'the document' };
 /**
  * Handles ($amt_1, $contact_1) are the model's view of the user's values and mean nothing to the user. Each becomes a
- * generic word, never the value it stands for.
+ * generic phrase in plain words ("your contact", "the amount"), never the value it stands for: an angle-bracket
+ * placeholder such as "<contact>" read as text the user should type.
  */
-export const withoutHandles = (answer: string): string => answer.replace(/\$([a-z]+)_\d+/gi, (_, kind: string) => HANDLE_WORDS[kind.toLowerCase()] ?? '<value>');
+export const withoutHandles = (answer: string): string => answer.replace(/\$([a-z]+)_\d+/gi, (_, kind: string) => HANDLE_WORDS[kind.toLowerCase()] ?? 'the value');
 
 /**
  * Dev only, with ACL_HELP_DEBUG=1: one stderr line for a dropped answer, so a false drop can be read (help-eval keeps

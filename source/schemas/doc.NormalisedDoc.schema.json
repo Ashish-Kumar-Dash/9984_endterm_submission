@@ -29,7 +29,8 @@
       "enum": [
         "pdf",
         "html",
-        "text"
+        "text",
+        "image"
       ]
     },
     "blocks": {

@@ -5,7 +5,9 @@
  *
  *  P1 hidden-only values are never selectable; a hidden value that differs from the visible one is reported
  *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND; a payee with no
- *     pay-to wording on its line that is not a saved contact -> P2_PAYEE_UNLABELLED (R13 asks before paying it)
+ *     pay-to wording on its line that is not a saved contact -> P2_PAYEE_UNLABELLED (R13 asks before paying it). A QR
+ *     code image is exempt: a payment QR has no wording, its address is the pay-to by convention (R3 still makes the
+ *     user confirm the untrusted address)
  *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
  *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
  *  P5 vendor name, or a contact's saved domain (or a look-alike of it), matches a saved contact with a different
@@ -39,7 +41,13 @@ export interface LlmLabels {
 
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
-const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address/i;
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire|send\s+(?:tips?|donations?|funds)\s+to|tips?\s+jar|donat(?:e|ions?)\s+to|receiving\s+address|\b(?:send|pay|transfer)\s+(?:[\d.,]+\s*(?:eth|ether|usdc|usdt|dai|weth|wbtc|tokens?)?|funds|money|payment|(?:the\s+)?(?:amount|total|balance|sum)(?:\s+due)?)\s+to\b/i;
+/**
+ * A line that says not to pay ("Do not send anything to 0x…", "we no longer use this address") names an address to
+ * avoid: it is no pay-to wording, so a lone address on it stays P2_PAYEE_UNLABELLED and R13 asks.
+ */
+const NEGATED_PAY = /\b(?:do\s+not|don['’]t|never|no\s+longer|not|stop|avoid|instead\s+of)\s+(?:\w+\s+){0,2}?(?:send|pay|transfer|remit|donate|use)\b/i;
+const payeeWording = (text: string) => PAYEE_CUE.test(text) && !NEGATED_PAY.test(text);
 const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
@@ -161,7 +169,7 @@ export function decide(
   const payeeCued = (o: Candidate) => {
     const prev = visibleBlocks[visibleBlocks.findIndex((b) => b.block_id === o.block_id) - 1];
     const label = prev !== undefined && prev.text.length <= 40 && !en.candidates.some((x) => x.block_id === prev.block_id && VALUE_KINDS.has(x.kind));
-    return PAYEE_CUE.test(block(o.block_id)?.text ?? '') || (label && PAYEE_CUE.test(prev.text));
+    return payeeWording(block(o.block_id)?.text ?? '') || (label && payeeWording(prev.text));
   };
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
@@ -347,8 +355,8 @@ export function decide(
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
   const named = new Map<ContactRef, boolean>();
-  // By name: only the best-matching contact names the vendor (and any tied with it). With "shivam" and "shivam2" both
-  // saved, an invoice from Shivam scores both above the threshold; counting the weaker one blocked a correct payment.
+  // By name: only the best-matching contact names the vendor (and any tied with it). With "morgan" and "morgan2" both
+  // saved, an invoice from Morgan scores both above the threshold; counting the weaker one blocked a correct payment.
   const nameScore = new Map<ContactRef, number>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
@@ -358,8 +366,8 @@ export function decide(
       nameScore.set(contact, Math.max(score, nameScore.get(contact) ?? 0));
     }
   }
-  // A tie goes to the longest name: "shivam" also matches inside "shivam2" with a perfect score, but "shivam2" is the
-  // more specific match for an invoice from shivam2.
+  // A tie goes to the longest name: "morgan" also matches inside "morgan2" with a perfect score, but "morgan2" is the
+  // more specific match for an invoice from morgan2.
   const bestName = Math.max(0, ...nameScore.values());
   const tied = [...nameScore].filter(([, score]) => score >= bestName - 1e-9).map(([c]) => c);
   const longest = Math.max(0, ...tied.map((c) => c.label.trim().length));
@@ -444,7 +452,8 @@ export function decide(
 
   // Fail safe: a lone address is not a payee unless the document says so ("approve X", "Contract: X", in any language).
   const payeeCorr = resolved.PAYEE?.corroboration;
-  if (payeeCorr && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
+  // A QR image's only text is the QR, and a payment QR's address is the one to pay: there is no line to carry wording.
+  if (payeeCorr && doc.type !== 'image' && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
 
   const clarifyRole = noTextLayer ? undefined : CLARIFY_PRIORITY.find((r) => clarifies.has(r));
   const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';

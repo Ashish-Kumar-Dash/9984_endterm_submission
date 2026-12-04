@@ -27,6 +27,8 @@ export interface Draft {
 export interface Segment {
   text: string;
   pasted: boolean;
+  /** Set only on pasted text the Quote button inserted (quote.ts markQuotes). Never makes text more trusted. */
+  quote?: true;
 }
 
 export type Source = 'typed' | 'pasted';
@@ -103,9 +105,21 @@ export function effectiveMask(draft: Draft): Mask {
   const out = draft.mask.split('');
   for (const m of draft.text.matchAll(/\S+/gu)) {
     const end = m.index + m[0].length;
-    if (draft.mask.slice(m.index, end).includes('p')) out.fill('p', m.index, end);
+    const mask = draft.mask.slice(m.index, end);
+    if (!mask.includes('p') || trailingPunctuationOnly(m[0], mask)) continue;
+    out.fill('p', m.index, end);
   }
   return out.join('');
+}
+
+/**
+ * A word whose only pasted characters are punctuation at its end, after a typed stem ("Bob" typed, "," pasted): the
+ * punctuation keeps its own provenance and the stem stays typed. Punctuation at the end cannot change what the stem
+ * says; anywhere else it can ("1" typed, "." pasted, "5" typed reads 1.5), so the whole word is still pasted there.
+ */
+function trailingPunctuationOnly(word: string, mask: string): boolean {
+  const stem = word.replace(/[.,!?;:)]+$/u, '').length;
+  return stem > 0 && stem < word.length && !mask.slice(0, stem).includes('p');
 }
 
 /** Maximal runs of the same provenance, after the word rule. */

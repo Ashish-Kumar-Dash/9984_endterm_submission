@@ -31,7 +31,7 @@ describe('egress records become audit events without parameters', () => {
     };
     const data = egressAuditData(rec, labels);
     expect(data).toEqual({
-      dest: 'eth***.publicnode.com', where: 'remote', kind: 'request', caller: 'app', methods: ['eth_call'],
+      dest: 'eth***.publicnode.com', where: 'remote', kind: 'request', caller: 'app', methods: ['eth_call'], calls: ['eth_call'],
       reads: ['price feed', 'ENS name lookup', 'contract call'], role: 'read', tor: true, bytes: 900,
     });
     // No address of any kind is stored: the contract addresses became labels.
@@ -103,6 +103,14 @@ describe('the Audit panel line per provider', () => {
       'Broadcast (tx 0xcdcdcd…cdcd) (setting at the time: tor)',
     ]);
     expect(disclosedLines([])).toEqual([]);
+  });
+
+  // Review R3: the Audit panel printed "Public on chain" for a transaction mined on Anvil.
+  it('a transaction mined on the local test chain is not public; one without a chain id still is', () => {
+    const tx = `0x${'ab'.repeat(32)}`;
+    expect(disclosedLines([{ tx_hash: tx, block: 1, public_fields: ['your address'], chain_id: 31337 }])).toEqual(['Mined on the local test chain, not public (tx 0xababab…abab)']);
+    expect(disclosedLines([{ tx_hash: tx, block: 1, public_fields: ['your address'], chain_id: 11155111 }])).toEqual(['Public on chain: your address (tx 0xababab…abab)']);
+    expect(disclosedLines([{ tx_hash: tx, block: 1, public_fields: ['your address'] }])).toEqual(['Public on chain: your address (tx 0xababab…abab)']);
   });
 });
 

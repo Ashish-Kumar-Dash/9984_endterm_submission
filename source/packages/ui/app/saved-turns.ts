@@ -21,7 +21,7 @@ const key = (chainId: number, from: string) => `acl.turns.${chainId}.${from.toLo
  * their own, and together they are the secret. A request that had not ended comes back as interrupted,
  * with nothing to act on: its server job is gone after a restart, so Sign or an answer would only fail.
  *
- * With transcripts off (the default) no typed text is kept at all, only what each request did: the audit log keeps
+ * With transcripts off (on is the default, D-044) no typed text is kept at all, only what each request did: the audit log keeps
  * just a keyed hash of the text then, and this browser must not keep more than the log does. `keepText` is true only
  * when the user turned transcripts on.
  */

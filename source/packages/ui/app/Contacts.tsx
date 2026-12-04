@@ -270,7 +270,6 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
           <button type="button" onClick={() => onUse(contact)} title={`Write ${contact.label} into the message`} className="-mx-2 -my-1 min-w-0 flex-1 rounded-lg px-2 py-1 text-left hover:bg-raised">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[15px] font-medium break-words">{contact.label}</span>
-              <ProvenanceBadge provenance={contact.provenance} />
             </span>
             <span className="mt-1 block font-mono text-xs break-normal text-ink-2">{groupsOf(contact.address).join(' ')}</span>
           </button>
@@ -287,7 +286,6 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
           ) : (
             <p className="flex flex-wrap items-center gap-2">
               <span className="text-[15px] font-medium break-words">{contact.label}</span>
-              <ProvenanceBadge provenance={contact.provenance} />
             </p>
           )}
           <p className="mt-1 font-mono text-xs break-normal text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
