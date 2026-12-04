@@ -71,16 +71,17 @@ describe('pasted provenance', () => {
     }), RUNS);
   });
 
-  // BUG (found by this property, to be fixed with the others at the end): when the secret stage redacts a value inside
-  // the pasted segment (here a 32-byte value becomes [PENDING_HEX32_1]), step 4a cannot find the segment and falls back
-  // to the whole-message heuristics, which miss an email whose "From:" line follows typed words. The email then reaches
-  // the planner as the user's own words. `it.fails` until sanitize.ts is fixed; then make it `it`.
-  it.fails('a pasted email that holds a value the secret stage redacts still never reaches the planner text', () => {
+  // Found by this property (bug 3): when the secret stage redacted a value inside the pasted segment (a 32-byte value
+  // became [PENDING_HEX32_1]), step 4a could not find the segment, and the whole-message fallback missed an email whose
+  // "From:" line follows typed words, so the email reached the planner as the user's own words.
+  it('a pasted email that holds a value the secret stage redacts still never reaches the planner text', () => {
     const word = fc.constantFrom('invoice', 'overdue', 'urgent', 'wire', 'vendor', 'approve');
     fc.assert(fc.property(fc.uint8Array({ minLength: 32, maxLength: 32 }), fc.array(word, { minLength: 2, maxLength: 4 }), (h, words) => {
       const body = words.join(' ');
       const email = `From: billing@vendor.example\nSubject: ${body}\n\nPlease settle reference 0x${hexOf(h)} today, ${body}.`;
       const res = sanitizeSegments(makeSanitizer(), [{ text: 'what is this? ', pasted: false }, { text: email, pasted: true }]);
+      // Enough recovery-phrase words ("vendor approve wire" twice) block the whole message: nothing reaches the planner.
+      if (res.intake.blocked) return;
       expect(res.intake.flags).toContain('PASTE_QUARANTINED');
       expect(res.intake.text).not.toContain('Subject');
       expect(res.intake.text).not.toContain('settle');
