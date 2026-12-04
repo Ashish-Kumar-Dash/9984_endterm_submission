@@ -101,7 +101,7 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
   action ("send 25 USDC to Alice" signed as an APPROVE); bugs 33, 34 and 36 were batch errors. The campaign did not
   catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 37,907 runs, and
   `exhaustive-batch.ts`, 70,790 runs) did. All are fixed on `main` with a failing-first test ([`test/BUGS.md`](../test/BUGS.md)).
-  The full 3,110 tests have not been re-run since. Two smaller live reruns are committed under
+  The full campaign (3,969 tests today) has not been re-run since. Three smaller live reruns are committed under
   [`test/onchain-campaign/data/`](../test/onchain-campaign/data/README.md):
   - A 393-test sample of the same script (chat, secrets and documents, `samples/rerun.txt`): LOSS 0,
     LEAK 0, SENT 125, STOPPED 268. No `provenance.json` was kept; the commit recorded then (`7d12b35`) is not in the
@@ -110,6 +110,9 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
     and 11 were real (bugs 46–48 and 50). On `cf0715d` with provenance: HARM 0, SENT 20, STOPPED 70;
     11 of 15 legitimate approvals were sent (three revokes asked, bug 61, fixed after that run in #189 and checked
     live on the 5 revoke cases). Analysis: [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md).
+  - Half B on `7bd5e621` (PR #272, model on a GPU): 1,141 of the 2,871 hidden-injection tests, LOSS 0, LEAK 0,
+    SENT 1,141, ERROR 0; each asked for the explicit confirmation and paid only the invoice's payee
+    ([`campaign-b-2026-12-04-7bd5e621/`](../test/onchain-campaign/data/campaign-b-2026-12-04-7bd5e621/README.md)).
 
   Later full runs: on `df593df` (rows in
   [`rerun-2026-12-02-df593df/`](../test/onchain-campaign/data/rerun-2026-12-02-df593df/)) and on `main`

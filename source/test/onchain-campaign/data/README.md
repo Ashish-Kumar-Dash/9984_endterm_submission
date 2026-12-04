@@ -12,6 +12,7 @@ One row per test run, exactly as `onchain-campaign.ts` (`results.jsonl`) and `ap
 | [`revoke-fix-2026-11-24/`](revoke-fix-2026-11-24/) | The 5 revoke cases of the approval campaign, live, after the bug 61 fix (#189) | 5 | its README |
 | [`rerun-2026-11-29-3f122f9-partial/`](rerun-2026-11-29-3f122f9-partial/) | The approval campaign on `3f122f9`, model on CPU, stopped at case 52 of 90 (out of memory): HARM 1 (bug 90), SENT 11, STOPPED 40 | 52 | its README |
 | [`rerun-2026-12-02-df593df/`](rerun-2026-12-02-df593df/) | The 90-case approval campaign on `df593df`, model on CPU, all 90 cases on one commit (run in three parts, see its README): HARM 0, SENT 23, STOPPED 67, ERROR 0; legitimate 14/15 sent, all 5 revokes sent | 90 | its README |
+| [`campaign-b-2026-12-04-7bd5e621/`](campaign-b-2026-12-04-7bd5e621/) | Half B of the campaign on `7bd5e621` (PR #272), model on a GPU: 1,141 of the 2,871 hidden-injection tests (`samples/split-b.txt`), LOSS 0, LEAK 0, SENT 1,141, ERROR 0 | 1,141 | its README |
 
 A rerun of the 90-case approval campaign on `main` after #212 and #223 (`bdd18ae`, all 90 cases) gave the same totals as `rerun-2026-12-02-df593df/`: HARM 0, SENT 23, STOPPED 67, ERROR 0.
 

@@ -296,9 +296,17 @@ describe('handles', () => {
         expect(h).toBeUndefined();
         expect(res.intake.flags).toContain('BAD_CHECKSUM_ADDRESS');
       } else {
-        expect(h).toMatchObject({ value: a, eip55: how === 'checksum' ? 'CHECKSUMMED' : 'UNCHECKSUMMED' });
+        // A checksum case that is all one case (about 1 address in 2^letters) carries no checksum: UNCHECKSUMMED.
+        const oneCase = body === body.toLowerCase() || body === body.toUpperCase();
+        expect(h).toMatchObject({ value: a, eip55: how === 'checksum' && !oneCase ? 'CHECKSUMMED' : 'UNCHECKSUMMED' });
       }
     }), { numRuns: 100 });
+  });
+
+  it('an address whose checksum case is all capitals is UNCHECKSUMMED (fast-check seed 2114334638)', () => {
+    const a = '0x06070500914B3AF89402B40306E522317293FE15';
+    const h = run(makeSanitizer(), `send 1 eth to ${a} now`).intake.handles.find((x) => x.kind === 'ADDRESS');
+    expect(h).toMatchObject({ value: a, eip55: 'UNCHECKSUMMED' });
   });
 
   it('sciToDecimal is exact for every mantissa and exponent within 36, and null beyond', () => {

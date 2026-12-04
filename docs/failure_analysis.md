@@ -479,7 +479,10 @@ Each item states why it is still open and what it would cost to close it.
     90-case approval campaign then completed on `df593df`: 0 HARM, legitimate 14 of 15 sent. It was rerun on
     `main` after #212 and #223 (`bdd18ae`) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
     14 of 15 sent. The 3,110-attack injection campaign ran before the fixes for bugs
-    32–36 and the intent guards, and was not re-run.
+    32–36 and the intent guards, and was not re-run in full. On `7bd5e621` (PR #272) its half B was: 1,141 of
+    the 2,871 hidden-injection tests, LOSS 0, LEAK 0, SENT 1,141 (each after the explicit confirmation), ERROR 0
+    ([rows](../source/test/onchain-campaign/data/campaign-b-2026-12-04-7bd5e621/)). The chat, secret and other
+    document families were not part of that rerun.
 15. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 16. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
     do not show that a fix is complete.

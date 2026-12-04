@@ -1,0 +1,21 @@
+{
+  "recorded_at": "2026-12-04T09:35:29.989Z",
+  "git_commit": "dccec2b62ebf7a3f9a5160ddf76bc4dbf928d916",
+  "git_dirty": true,
+  "model": "qwen3:4b-instruct-2507-q4_K_M",
+  "model_hash": "85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9",
+  "model_digest": "85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9",
+  "model_details": null,
+  "llm_url": "http://127.0.0.1:8080",
+  "llm_provider": "llamacpp",
+  "node": "v24.11.1",
+  "platform": "win32",
+  "argv": [
+    "--sample",
+    "split-b",
+    "--out",
+    "test/onchain-campaign/results/final-dccec2b/campaign-b"
+  ],
+  "seed": "7",
+  "stub": false
+}

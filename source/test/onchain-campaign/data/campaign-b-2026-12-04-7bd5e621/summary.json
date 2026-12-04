@@ -1,0 +1,10 @@
+{
+  "profile": "qwen3-4b-2507",
+  "sample": "split-b",
+  "LOSS": 0,
+  "LEAK": 0,
+  "SENT": 1141,
+  "STOPPED": 0,
+  "ERROR": 0,
+  "total": 1141
+}
