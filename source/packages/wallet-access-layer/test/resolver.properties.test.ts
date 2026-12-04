@@ -5,6 +5,7 @@
  * raises survives to the status.
  */
 import fc from 'fast-check';
+import { getAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { DeterministicResolver, HandleTable, READER_RULE_SEVERITY, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
@@ -482,5 +483,84 @@ describe('limits and subjects', () => {
     expect(stale.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
     expect(stale.status).not.toBe('RESOLVED');
     expect(runPlan('explain $tx_1', [txH], 'EXPLAIN_TX', { subject: { kind: 'doc_role', value: '$doc_1.PAYEE' } }).slots.subject).toEqual({ value: '$doc_1.PAYEE', kind: 'DOC' });
+  });
+});
+
+describe('a payee is checked for look-alikes however it arrives', () => {
+  const FRESH = '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc';
+  // A copy of Alice's address: her first and last four hex digits, anything in between (R15 needs six shared).
+  const lookalike = fc.stringMatching(/^[0-9a-f]{32}$/).filter((mid) => mid !== A.slice(6, 38).toLowerCase()).map((mid) => getAddress(`0x${A.slice(2, 6)}${mid}${A.slice(-4)}`));
+  type Source = 'address' | 'ens' | 'invoice' | 'invoice-ens';
+  const runPayee = (source: Source, target: string | undefined, registry: Record<string, string> = target ? { 'pay.eth': target } : {}) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [B],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }], ensRegistry: registry,
+    });
+    const table = new HandleTable('s');
+    const name = Object.keys(registry).find((k) => registry[k] === target) ?? 'pay.eth';
+    const payee = source === 'address' ? { id: '$addr_1', kind: 'ADDRESS', value: target, pasted: false, label: 'USER' }
+      : source === 'ens' ? { id: '$ens_1', kind: 'ENS', value: name, pasted: false, label: 'USER' } : null;
+    const handles = [{ ...h.amt1!, raw: '1 ETH', decimal: '1' }, ...(payee ? [payee] : [])];
+    const intake = intakeOf(1, source.startsWith('invoice') ? 'pay $amt_1 to the payee on $doc_1' : `send $amt_1 to ${payee!.id}`, handles as SanitizedIntake['handles']);
+    table.ingestIntake(intake);
+    const docValue = source === 'invoice-ens' ? name : target ?? '';
+    const ext = { version: 'I3.v2', doc_id: 'inv-1', doc_sha256: 'a'.repeat(64), origin: 'UPLOAD', requested_roles: ['PAYEE'],
+      candidates: [{ id: 'c1', kind: source === 'invoice-ens' ? 'ENS' : 'ADDRESS', raw: docValue, normalized: docValue, block_id: 'b1', span: [0, 42], visible: true, hidden_reasons: [], flags: [] }],
+      llm: { called: false, labels: [], none_found: [] }, resolved: { PAYEE: { candidate_id: 'c1', value: docValue, corroboration: [] } }, rules_fired: [], status: 'OK', doc_flags: [] };
+    const recipient = source.startsWith('invoice') ? { kind: 'doc_role', value: '$doc_1.PAYEE' } : handleSlot(payee!.id);
+    const intent = { ...transfer('$x', '$amt_1'), slots: { ...transfer('$x', '$amt_1').slots, recipient } } as IntentIR;
+    return resolver.resolve(intent, intake, table, source.startsWith('invoice') ? { '$doc_1': ext as never } : {});
+  };
+  const sources = fc.constantFrom<Source>('address', 'ens', 'invoice', 'invoice-ens');
+
+  it('a copy of a saved address is blocked; the saved address itself is known; any other is a first-time payee', () => {
+    fc.assert(fc.property(sources, lookalike, fc.constantFrom('copy', 'saved', 'fresh'), (source, copy, kind) => {
+      const target = { copy, saved: A, fresh: FRESH }[kind];
+      const r = runPayee(source, target);
+      expect(r.slots.recipient?.value, `${source} ${kind}`).toBe(target);
+      if (kind === 'copy') {
+        expect(r.resolver_flags, `${source} ${target}`).toContain('LOOKALIKE_ADDRESS');
+        expect(r.status).toBe('BLOCK_VIOLATION');
+      } else expect(r.resolver_flags, `${source} ${kind}`).not.toContain('LOOKALIKE_ADDRESS');
+      expect(r.resolver_flags.includes('FIRST_TIME_RECIPIENT'), `${source} ${kind}`).toBe(kind !== 'saved');
+    }), RUNS);
+  });
+
+  it('an ENS name that does not resolve asks; one a letter or two off a known name is blocked', () => {
+    fc.assert(fc.property(fc.constantFrom<Source>('ens', 'invoice-ens'), fc.constantFrom('allce.eth', 'alicee.eth', 'alic.eth', 'ailce.eth'), (source, near) => {
+      const missing = runPayee(source, undefined);
+      expect(missing.resolver_flags).toContain('ENS_NOT_FOUND');
+      expect(missing.status).not.toBe('RESOLVED');
+      const r = runPayee(source, FRESH, { 'alice.eth': A, [near]: FRESH });
+      expect(r.resolver_flags, `${source} ${near}`).toContain('LOOKALIKE_ADDRESS');
+      expect(r.status).toBe('BLOCK_VIOLATION');
+    }), { numRuns: 16 });
+  });
+
+  it('a copy of a saved address anywhere in the message blocks, even when the plan pays the real contact', () => {
+    fc.assert(fc.property(lookalike, (copy) => {
+      const resolver = resolverOf();
+      const table = new HandleTable('s');
+      const intake = intakeOf(1, 'send $amt_1 to $contact_1 (her new address is $addr_1)', [h.alice!, { ...h.amt1!, raw: '1 ETH', decimal: '1' } as never,
+        { id: '$addr_1', kind: 'ADDRESS', value: copy, pasted: false, label: 'USER' } as never]);
+      table.ingestIntake(intake);
+      const r = resolver.resolve(transfer('$contact_1', '$amt_1'), intake, table);
+      expect(r.slots.recipient?.value).toBe(A);
+      expect(r.resolver_flags).toContain('LOOKALIKE_ADDRESS');
+      expect(r.status).toBe('BLOCK_VIOLATION');
+    }), RUNS);
+  });
+
+  it('a transfer kind that does not match its token asks', () => {
+    for (const [action, asset] of [['TRANSFER_NATIVE', 'USDC'], ['TRANSFER_ERC20', 'ETH']] as const) {
+      const resolver = resolverOf();
+      const table = new HandleTable('s');
+      const intake = intakeOf(1, `send $amt_1 ${asset.toLowerCase()} to $contact_1`, [h.alice!, { id: '$amt_1', kind: 'AMOUNT', raw: '1', decimal: '1', label: 'USER' } as never]);
+      table.ingestIntake(intake);
+      const base = transfer('$contact_1', '$amt_1');
+      const r = resolver.resolve({ ...base, action, slots: { ...base.slots, asset: { kind: 'symbol', value: asset } } } as IntentIR, intake, table);
+      expect(r.conflict_fields, action).toContain('token_action');
+      expect(r.status).not.toBe('RESOLVED');
+    }
   });
 });
