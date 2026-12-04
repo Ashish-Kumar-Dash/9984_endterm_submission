@@ -141,7 +141,7 @@ the real sanitiser and resolver.
 - `app/` is the React app (Vite, Tailwind v4). `app/pipeline.ts` maps audit events to stages and is tested in
   `test/pipeline.test.ts`.
 - Pasted text goes into the textarea like typed text, and stays editable, but it is highlighted (a tinted background
-  and a dotted underline, `--paste` / `--paste-line` in `styles.css`) and sent as `pasted: true` segments (v2.1 M3).
+  and a dotted underline, `--paste` / `--paste-line` in `styles.css`) and sent as `pasted: true` segments (R9).
   `app/provenance.ts` keeps a typed/pasted mark per character through every edit (insert, delete, replace, IME,
   cut, drag and drop, and the app's own undo/redo); it is tested in `test/provenance.test.ts`. Editing never launders a
   paste:

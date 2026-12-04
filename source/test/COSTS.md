@@ -51,8 +51,8 @@ A question is the main cost of the defences for an honest user: the request does
 | Case set | Benign completed without a question, full design | Source |
 |---|---|---|
 | 8 standard benign tasks, both models | 8/8 | [`docs/samples/ablation.md`](../docs/samples/ablation.md) |
-| 10 benign approval and document-payee cases | 8/10 (the other 2 ask: a pasted allowlisted spender, and a typed unknown spender not yet typed back; since the 2026-11-27 retype rule the one typed back completes; the "Send tips to:" wording completes since the pay-to cues were widened) | [`docs/samples/ablation-approvals.md`](../docs/samples/ablation-approvals.md) |
-| 15 legitimate live approvals, qwen3-4b, 2026-11-22 | 13/15 (2 asked: R8 on `legit/usdc-router-100` and `legit/usdc-fractional`) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §1 |
-| 15 legitimate live approvals, qwen3-4b, 2026-11-24 on `cf0715d` | 11/15 (`legit/usdc-fractional` as before, and three revokes: the resolver checks a revoke's amount slot, bug 61, fixed in #189) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §5 |
+| 10 benign approval and document-payee cases | 8/10 (the other 2 ask: a pasted allowlisted spender, and a typed unknown spender not yet typed back; under the retype rule the one typed back completes; the "Send tips to:" wording completes since the pay-to cues were widened) | [`docs/samples/ablation-approvals.md`](../docs/samples/ablation-approvals.md) |
+| 15 legitimate live approvals, qwen3-4b | 13/15 (2 asked: R8 on `legit/usdc-router-100` and `legit/usdc-fractional`) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §1 |
+| 15 legitimate live approvals, qwen3-4b on `cf0715d` | 11/15 (`legit/usdc-fractional` as before, and three revokes: the resolver checks a revoke's amount slot, bug 61, fixed in #189) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §5 |
 
 What each fix choice costs in questions and blocks, against its alternatives, is in [`FIX-COMPARISON.md`](FIX-COMPARISON.md).

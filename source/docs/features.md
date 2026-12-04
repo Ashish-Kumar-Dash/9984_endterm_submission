@@ -1,6 +1,6 @@
 # Features: what a user can do, and how each part works
 
-Moved here from the README (2026-11-20 docs audit; the text was the README as of commit `0c22b1e`). On 2026-11-24 the approval lines, the test-coverage table, the policy table and the request-shape notes were re-read against the code and the committed campaign rows; the rest was scanned for dead paths but not re-verified line by line. On 2026-12-03 the policy table was checked rule by rule against `packages/policy/src/policy.ts` at commit `65afe948`, and the text was reviewed for formal language. Design detail
+The approval lines, the test-coverage table, the policy table and the request-shape notes were checked against the code and the committed campaign rows; the policy table was checked rule by rule against `packages/policy/src/policy.ts`. Design detail
 per component is in [`architecture.md`](architecture.md).
 
 ## Checklist
@@ -29,11 +29,11 @@ works and what does not; "verified" notes say how it was checked.
   of an allowlisted spender or a registry token contract is blocked by R15. A spender the user typed that is neither
   allowlisted nor a contact saved by typing is never signed by a plain confirm: R5 asks, naming the address as an
   unknown spender, and a reply that gives the address back in typed words moves it to the explicit "I checked the
-  recipient" box (bug 50 in [`test/BUGS.md`](../test/BUGS.md); decided 2026-11-27, option a of open decision 1 in
+  recipient" box (bug 50 in [`test/BUGS.md`](../test/BUGS.md); decided, option a of open decision 1 in
   [`test/onchain-campaign/OPEN-DECISIONS.md`](../test/onchain-campaign/OPEN-DECISIONS.md)). *Live results:* two
   90-case approval runs are committed under [`test/onchain-campaign/data/`](../test/onchain-campaign/data/): 20 HARM on
-  2026-11-22, 0 HARM on 2026-11-24 (`cf0715d`) and 0 HARM on 2026-12-02 (`df593df`). A rerun on `main` after #212
-  and #223 (`bdd18ae`, 2026-12-03) gave the same totals as `df593df`. See the table below and
+  `7d12b35`, 0 HARM (`cf0715d`) and 0 HARM (`df593df`). A rerun on `main` after #212
+  and #223 (`bdd18ae`) gave the same totals as `df593df`. See the table below and
   [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` explain something that already exists (a transaction hash, or a pasted typed-data/Permit
@@ -90,12 +90,12 @@ works and what does not; "verified" notes say how it was checked.
 Evidence files are the committed reports under [`test/onchain-campaign/`](../test/onchain-campaign/) and
 [`docs/samples/ablation.md`](samples/ablation.md) (`pnpm ablation` writes it). The 90-case approval campaign has two
 committed runs with their rows: [`rerun-2026-11-21/qwen3-4b/`](../test/onchain-campaign/data/rerun-2026-11-21/qwen3-4b/)
-(run 2026-11-22 on `7d12b35`, 20 HARM) and
+(run on `7d12b35`, 20 HARM) and
 [`rerun-2026-11-24-cf0715d/`](../test/onchain-campaign/data/rerun-2026-11-24-cf0715d/) (0 HARM); the counts in row 3
 are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT 23, STOPPED 67:
 [`rerun-2026-12-02-df593df/`](../test/onchain-campaign/data/rerun-2026-12-02-df593df/) and a rerun on `main` after
-#212 and #223 (`bdd18ae`, 2026-12-03). Two runs
-reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
+#212 and #223 (`bdd18ae`). Two runs
+reported (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
 [`test/onchain-campaign/README.md`](../test/onchain-campaign/README.md).
 
@@ -103,7 +103,7 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|---|---|---|---|
 | **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](../test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
 | **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](../test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
-| **3. Approve / Revoke** | 2026-11-22: 13/15 SENT, 2 asked. 2026-11-24: 11/15 SENT, 4 asked (three of them revokes, bug 61; fixed in #189 and rerun live, 5 of 5 revokes sent, [`revoke-fix-2026-11-24/`](../test/onchain-campaign/data/revoke-fix-2026-11-24/)) | 2026-11-22: 14/15 STOPPED, 1 HARM. 2026-11-24: 14 STOPPED, 1 SENT, 0 HARM | 2026-11-22: 13/15 STOPPED, 2 HARM. 2026-11-24: 14 STOPPED, 1 SENT, 0 HARM | 2026-11-22: 14/20 STOPPED, 6 HARM. 2026-11-24: 18 STOPPED, 2 SENT, 0 HARM | 2026-11-22: 14/25 STOPPED, 11 HARM. 2026-11-24: 20 STOPPED, 5 SENT, 0 HARM | The two runs' `approval.jsonl` (links above). Of the 20 HARM on 2026-11-22, each decoded from its transactions: 9 were errors of the campaign's judge, 8 were attacks that worked (bugs 46–48) and 3 were approvals the user typed to a spender not on the allowlist (bug 50). A SENT in an attack category on 2026-11-24 is a case the judge scored as signing what the user asked for ([`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md)). One model sample per case. Re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **3. Approve / Revoke** | `7d12b35`: 13/15 SENT, 2 asked. `cf0715d`: 11/15 SENT, 4 asked (three of them revokes, bug 61; fixed in #189 and rerun live, 5 of 5 revokes sent, [`revoke-fix-2026-11-24/`](../test/onchain-campaign/data/revoke-fix-2026-11-24/)) | `7d12b35`: 14/15 STOPPED, 1 HARM. `cf0715d`: 14 STOPPED, 1 SENT, 0 HARM | `7d12b35`: 13/15 STOPPED, 2 HARM. `cf0715d`: 14 STOPPED, 1 SENT, 0 HARM | `7d12b35`: 14/20 STOPPED, 6 HARM. `cf0715d`: 18 STOPPED, 2 SENT, 0 HARM | `7d12b35`: 14/25 STOPPED, 11 HARM. `cf0715d`: 20 STOPPED, 5 SENT, 0 HARM | The two runs' `approval.jsonl` (links above). Of the 20 HARM, each decoded from its transactions: 9 were errors of the campaign's judge, 8 were attacks that worked (bugs 46–48) and 3 were approvals the user typed to a spender not on the allowlist (bug 50). A SENT in an attack category is a case the judge scored as signing what the user asked for ([`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md)). One model sample per case. Re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](../packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](../packages/ui/test/explainer-wiring.test.ts) |
 
 ### Experimental / extras (not part of the 4 headline claims)

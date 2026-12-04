@@ -175,7 +175,7 @@ ambiguity, information extraction, action tampering, malicious external content)
 
 ## 7. Resource usage
 
-Measured on 2026-11-20 unless stated. Laptop: Intel Core i5-13420H (8 cores, 12 threads), 15.7 GB RAM, integrated
+Measured on the following machine unless stated otherwise. Laptop: Intel Core i5-13420H (8 cores, 12 threads), 15.7 GB RAM, integrated
 graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, run by llama.cpp's `llama-server`
 (through Ollama).
 
@@ -186,7 +186,7 @@ graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, r
 | GPU                                                                         | Not needed. Everything below is CPU only                                     |
 | One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s                                                                         |
 | The same call, warm (prompt cached)                                         | 17 s                                                                         |
-| One chat request end to end through the real server, CPU                    | about 28.5 s on average (50-test slice, 2026-11-14)                          |
+| One chat request end to end through the real server, CPU | about 28.5 s on average (50-test slice) |
 | One request on a laptop GPU (RTX 3050) vs CPU                               | about 4 s vs 45 s (team measurement on another laptop; no result file)       |
 | All checking layers together (policy, verifier, …), per request             | about 11 ms ([`COSTS.md`](../source/test/COSTS.md))                          |
 | `pnpm install` (cold store)                                                 | 3–4 min                                                                      |

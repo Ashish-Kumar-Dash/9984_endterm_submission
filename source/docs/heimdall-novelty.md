@@ -585,7 +585,7 @@ of the system does not depend on the agent choosing not to use a fifth.
 
 The spine of this design is not new in general: it is the published answer to prompt injection, applied to a wallet.
 These are the sources, what each one contributed, and what this repository changed. The citations were checked
-against the papers' own pages on 2026-11-28.
+against the papers' own pages.
 
 | Idea here | Prior work | What Heimdall does with it |
 |---|---|---|
@@ -777,7 +777,7 @@ places a reviewer should examine.
 ## 17. Each claim, and what proves it
 
 "Test" means a committed test; "checked" means a check run directly. A count in brackets is the number of tests that
-file ran in the latest full run (`tests/results.json`, commit `9105e61d`, 2026-12-02), all passing. Rows marked "needs
+file ran in the latest full run (`tests/results.json`, commit `9105e61d`), all passing. Rows marked "needs
 Foundry" were skipped in that run, which had no Foundry installed.
 
 | Claim | Code | Proof |

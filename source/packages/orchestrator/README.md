@@ -126,7 +126,7 @@ node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.jso
 - `make report` regenerates `docs/INVARIANTS.md` and reads no audit log. The ledger report is the CLI above.
 - Nothing in the repo disables core dumps.
 
-## Local surface hardening (`src/local-surface.ts`, §5.15, v2.1 M4)
+## Local surface hardening (`src/local-surface.ts`)
 
 Any website open in the user's browser can reach `127.0.0.1`, so both listeners bind `127.0.0.1` only and check every request
 before doing any work.
@@ -179,7 +179,7 @@ The real components are connected in `src/real.ts` (`createReal`): the sanitiser
 reader, resolver), the builder, the assertion compiler, the verifier and K6. The UI server uses them all; `--stub`
 swaps only `sanitizer` and `understand` for stubs (`packages/ui/src/server.ts`). On Sepolia, `.eth` names are resolved on chain through the server's RPC client (`populateEnsRegistry`).
 
-## Open decisions (for H1 / `docs/DECISIONS.md`; marked `TODO(decision)` in code)
+## Open decisions (recorded in `docs/DECISIONS.md`; marked `TODO(decision)` in code)
 
 1. **Edges beyond the §4.2 diagram:** `VERIFIED → PREPARED` (resume), `PREPARED → DENIED` (verifier failed),
    `AWAITING_CONFIRM → DENIED` (user rejected), and a new terminal `FAILED` from `SENT_TO_WALLET` / `AUTO_REDEEM`

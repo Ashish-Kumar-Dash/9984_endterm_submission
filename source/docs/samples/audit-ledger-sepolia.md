@@ -1,4 +1,4 @@
-# Audit ledger sample: Sepolia and Anvil, 2026-11-27/28
+# Audit ledger sample: Sepolia and Anvil
 
 [`audit-ledger-sepolia.json`](audit-ledger-sepolia.json) is a machine-generated export, not a hand-written example.
 It came from the JSON download button on the app's **Audit** tab (`packages/ui/app/Audit.tsx`), which saves
@@ -29,7 +29,7 @@ The full export had 23 rows; most extra rows were repeated sends. Six are kept, 
 
 ## How to read it, and its limits
 
-- **Contact label renamed.** The saved contact's label was a teammate's first name; it is replaced with "Vendor A"
+- **Contact label renamed.** The saved contact's label was a real first name; it is replaced with "Vendor A"
   (4 places) so the sample holds only synthetic personal information. Nothing else was edited.
 - **The hash chain cannot be checked from this file.** `chain_head` and `count` describe the full 23-row log the rows
   came from. To check a chain, run `pnpm audit:log verify` on your own log.

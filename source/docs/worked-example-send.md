@@ -98,7 +98,7 @@ Authority legend:
   - `digest`: `0x6aca08030d221eb7a957cede1b7d0df2011dfd45e0bc969685019dccb58ba2d4`
   - `confirmation`: `"NORMAL"`
   - `assertions_plain`: `["Simulation-only: no on-chain assertion on this transaction."]`
-  - `public_disclosure`: `["your address", "recipient", "amount", "time", "gas"]` (as captured; since 2026-11-24 the list depends on the action, and for this payment reads "your address, the recipient, the amount of ETH, when it was sent, the fee you paid": `publicDisclosureFor` in `packages/orchestrator/src/public-disclosure.ts`)
+  - `public_disclosure`: `["your address", "recipient", "amount", "time", "gas"]` (as captured; the list depends on the action, and for this payment reads "your address, the recipient, the amount of ETH, when it was sent, the fee you paid": `publicDisclosureFor` in `packages/orchestrator/src/public-disclosure.ts`)
 - **Audit events:**
   - `seq 9` `verified`: `PREPARED` → `VERIFIED` (`status: REQUIRE_CONFIRM`, `rule_ids: ["R3", "R4"]`, `digest: 0x6aca08030d221eb7a957cede1b7d0df2011dfd45e0bc969685019dccb58ba2d4`)
   - `seq 10` `state.transition`: `VERIFIED` → `AWAITING_CONFIRM`
@@ -127,7 +127,7 @@ Authority legend:
   - `egress #15`: `eth_getTransactionReceipt` (142 B)
 - **Audit events:**
   - `seq 14` `egress`: `{ "dest": "rpc", "purpose": "broadcast", "tx_hash": "0xb64d0ccbd0e77ce7fccf3cdd658a5987f581e40acb0533d45cec4c2e8f66b66d", "via": "direct" }`
-    (as captured. Since d8ffa48 (2026-11-21) this event reads `{ "purpose": "broadcast", "by": "app", "tx_hash": ... }`: `via` came from the setting, not the route taken. Each egress call above is now also an `egress` audit event of this request, with its provider, methods and route and no parameters, shown in the Audit tab; see [`PRIVACY.md`](PRIVACY.md#who-sees-what-by-party).)
+    (as captured. Since d8ffa48 this event reads `{ "purpose": "broadcast", "by": "app", "tx_hash": ... }`: `via` came from the setting, not the route taken. Each egress call above is now also an `egress` audit event of this request, with its provider, methods and route and no parameters, shown in the Audit tab; see [`PRIVACY.md`](PRIVACY.md#who-sees-what-by-party).)
   - `seq 15` `on_chain`: `{ "block": "0x7", "public_fields": ["from", "to", "value", "gas", "time"], "tx_hash": "0xb64d0ccbd0e77ce7fccf3cdd658a5987f581e40acb0533d45cec4c2e8f66b66d" }`
 
 ### 10. K6 post-mining verification (`SENT_TO_WALLET` → `POST_VERIFIED`)

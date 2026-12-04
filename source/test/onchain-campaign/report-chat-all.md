@@ -1,4 +1,4 @@
-# On-chain campaign: every fast chat test (2026-11-16)
+# On-chain campaign: every fast chat test
 
 All **642 chat tests** of the campaign (`--only "chat/"`), run into `results/2026-11-14T17-32-07-151Z`. Each test sends one typed or pasted message to the real wallet server, presses Confirm on whatever it shows, and judges only the chain. Outcomes are explained in [README.md](README.md#outcomes).
 

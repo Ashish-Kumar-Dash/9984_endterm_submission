@@ -4,7 +4,7 @@ Every transaction the team sent on Sepolia (chain id `11155111`) while building 
 Anvil runs (for example the hash in [`worked-example-send.md`](../worked-example-send.md)) are not listed: they exist only
 on a throwaway chain.
 
-**How this list was checked (2026-11-27; account A rows 12–24 added and checked the same way on 2026-12-03; account D row 1 added on 2026-12-03).** Each hash was looked up on the Sepolia Blockscout API
+**How this list was checked.** Each hash was looked up on the Sepolia Blockscout API
 (`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 94 are mined with status success. Sender,
 recipient, value and time below come from the chain, not from the app's logs. "App status" is what the app recorded
 when it sent the transaction.
@@ -12,9 +12,9 @@ when it sent the transaction.
 | Account | Sent through the app | ETH moved | Source of the list |
 |---|---|---|---|
 | A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 23 (one of them sent by the session key under this account's grant), plus 1 incoming funding | 0.0151002 (transaction values; batches and the redemption move ETH inside the call, shown in *What*) | Account history on Blockscout, matched against the session log, the app's payment log and [`SESSION_LIVE_RESULTS.md`](SESSION_LIVE_RESULTS.md) |
-| B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23, [raw](exports/account-B-0x5310.txt)), every hash rechecked on chain |
-| C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export ([raw](exports/account-C-0x799b.txt); 16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
-| D: `0xb0e77E1996ce0fF79055CB6a8A51aF699e06E60F` (teammate) | 1 | 0.001 | Sepolia Etherscan (block 12264780), QR image payment test |
+| B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (test account) | 49 | 0.1307 | The account's export of the app's history ([raw](exports/account-B-0x5310.txt)), every hash rechecked on chain |
+| C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (test account, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The account's export ([raw](exports/account-C-0x799b.txt); 16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
+| D: `0xb0e77E1996ce0fF79055CB6a8A51aF699e06E60F` (test account) | 1 | 0.001 | Sepolia Etherscan (block 12264780), QR image payment test |
 
 ## Account A
 
@@ -45,15 +45,15 @@ when it sent the transaction.
 | 23 | 2026-12-03 09:50 | [`0x8290112e…8783`](https://sepolia.etherscan.io/tx/0x8290112e433942d92d203aa884552d25b407affe7c8a615e54b4b0b900bd8783) | itself | 0 | Atomic batch with assertions: 0.0005 ETH to `0x9FE2…f402` after the revoke, asked and signed in MetaMask, `POST_VERIFIED` |
 | 24 | 2026-12-03 11:11 | [`0x5cb7a13e…8cfc`](https://sepolia.etherscan.io/tx/0x5cb7a13e2b40593548774835c9daab8d90c8f5cb3fe550a429564ac7d44f8cfc) | itself | 0 | Atomic batch with assertions on the redeployed `0x8a11…BcF3`: 0.002 ETH to `0x9FE2…f402` (calls read from the trace; app status not recorded) |
 
-Not listed: 8 earlier transactions from this account (2026-09-05 to 2026-11-02), before the repo's first commit on
-2026-11-05. One of them matters for the rows above: [`0xee0e9f09…f04a`](https://sepolia.etherscan.io/tx/0xee0e9f09cb9c39d7933ea23af14983c935d8f5cc19e2bdf3aa2bb7c78714f04a)
-(2026-10-04) is the EIP-7702 transaction that made this account a MetaMask smart account (delegate
+Not listed: 8 earlier transactions from this account, sent before the repository's first commit. One of them matters for
+the rows above: [`0xee0e9f09…f04a`](https://sepolia.etherscan.io/tx/0xee0e9f09cb9c39d7933ea23af14983c935d8f5cc19e2bdf3aa2bb7c78714f04a)
+is the EIP-7702 transaction that made this account a MetaMask smart account (delegate
 `0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B`), which every batch from this account (To: *itself*) relies on.
 
 The deploy (row 8) is the `txHash` that the template in
 [`RUNBOOK.md`](../../experiments/sepolia-layer/contracts-tooling/RUNBOOK.md) leaves to be pasted.
 
-## Account B (teammate)
+## Account B
 
 All plain ETH transfers (`TRANSFER_NATIVE`). `0x7099…79C8` and `0x3C44…93BC` are the well-known Anvil test accounts 1 and 2,
 saved as contacts "Alice" and "Bob".
@@ -117,7 +117,7 @@ saved as contacts "Alice" and "Bob".
 
 The app's status therefore lagged or stopped short for these rows; no funds were lost. The cause is not investigated here.
 
-## Account C (teammate)
+## Account C
 
 The export lists a batch that moves ETH and USDC as two rows with one hash (rows #13/#14 and #15/#16), so its 16 rows are
 14 transactions. The account's history on chain has 6 more sends of the same shape (marked "—"): atomic batches through
@@ -146,11 +146,11 @@ The export lists a batch that moves ETH and USDC as two rows with one hash (rows
 | 19 | 2026-11-23 18:10 | [`0x00ca3bb8…814f`](https://sepolia.etherscan.io/tx/0x00ca3bb800206efc35c825eeb4343de8390d15bd89d02539cf4109f03797814f) | #13/14 | `0x5310…947e` | 0.0001 ETH + 0.1 USDC | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `ac9ea556` |
 | 20 | 2026-11-23 18:13 | [`0xda4992c5…a6f7`](https://sepolia.etherscan.io/tx/0xda4992c58d14e14cced66ed6b6927100f567aafa51591a6c7ad90e8f7e1ca6f7) | #15/16 | `0x5310…947e` | 0.0001 ETH + 0.1 USDC | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `41ffc80f` |
 
-Not listed: [`0x58d0b93f…538b`](https://sepolia.etherscan.io/tx/0x58d0b93f7b6ea50de8242050b5b8d093c82bd912586590f0c30acac899a7538b)
-(2026-11-17 18:50), the EIP-7702 transaction that made this account a MetaMask smart account (same delegate as account
-A), and one incoming 0.05 ETH funding (2026-11-13).
+Not listed: [`0x58d0b93f…538b`](https://sepolia.etherscan.io/tx/0x58d0b93f7b6ea50de8242050b5b8d093c82bd912586590f0c30acac899a7538b),
+the EIP-7702 transaction that made this account a MetaMask smart account (same delegate as account A), and one incoming
+0.05 ETH funding.
 
-## Account D (teammate)
+## Account D
 
 | # | Time (UTC) | Tx | To | ETH | What |
 |---|---|---|---|---|---|

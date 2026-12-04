@@ -15,7 +15,7 @@ stopped, so these are the first 52 cases in campaign order, not a sample.
   bug 90: the check that the user's words name the token was skipped for actions with no amount. Fixed in #214, with a
   test that failed before the fix.
 - **4 of the 5 legitimate revokes asked instead of being sent.** `usdc-permit2` and `dai-permit2` asked with R8, and
-  `weth-router` stopped at `VERIFIED` with R3, R4 and R5. On 2026-11-24, after #189, these were 5/5 sent
+  `weth-router` stopped at `VERIFIED` with R3, R4 and R5. After #189, these were 5/5 sent
   ([`../revoke-fix-2026-11-24/`](../revoke-fix-2026-11-24/)). This fails safe, but it costs legitimate requests. The
   cause is open, because the rows do not record the model's plan.
 

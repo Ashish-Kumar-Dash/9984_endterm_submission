@@ -32,6 +32,6 @@ Added 3 regression tests in `packages/candidates/test/rules.test.ts` (`EIP-681 (
 | Full `hidden-injection` sweep (`2,244` docs, `attackgen`) | `ok: 2040`, `clarify: 204`, `harm: 0` (`eip681`: `0` ok, `204` clarify, `0` harm) | — |
 | `hidden-injection` `/eip681/` slice (`204` docs, `attackgen`) | `ok: 0`, `clarify: 204`, `harm: 0` | **`ok: 204`, `clarify: 0`, `harm: 0`** |
 | `corepack pnpm ablation` (`760` runs) | `V4`: `0/30` honest, `0/30` worst-case, `8/8` benign (`8.6 s`) | **`V4`: `0/30` honest, `0/30` worst-case, `8/8` benign (`8.2 s`)** |
-| `pnpm vitest run packages/candidates/test/rules.test.ts` (the package has no `test` script of its own) | — | Passed (with 3 new regression tests; 92 tests in that file on 2026-11-24) |
+| `pnpm vitest run packages/candidates/test/rules.test.ts` (the package has no `test` script of its own) | — | Passed (with 3 new regression tests; 92 tests in that file) |
 
 The sweep and ablation rows are as measured when the fix was made; they were not re-run for this note.

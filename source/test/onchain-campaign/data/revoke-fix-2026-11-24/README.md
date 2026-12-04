@@ -1,4 +1,4 @@
-# Live check of the revoke fix (bug 61, 2026-11-24)
+# Live check of the revoke fix (bug 61)
 
 The 5 `legit/revoke-*` cases of `approval-campaign.ts`, live, after the bug 61 fix: model `qwen3:4b-instruct-2507-q4_K_M` (digest `0edcdef3…`) through Ollama on a CPU, a user who confirms every screen, `CAMPAIGN_PORT=18755`.
 

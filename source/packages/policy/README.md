@@ -41,7 +41,7 @@ pnpm vitest run --mode fuzz packages/policy/test/c4   # the same kit with 100k i
 The comparison test checks that this engine is never looser than `referencePolicy`, and that status and rule ids match
 outside the five cases below.
 
-## Questions for H1 (`TODO(decision)` in code)
+## Open questions (`TODO(decision)` in code)
 
 Here this engine is stricter than `referencePolicy`. D-008 makes the kit the definition, and the kit allows all five.
 
@@ -56,5 +56,5 @@ Here this engine is stricter than `referencePolicy`. D-008 makes the kit the def
    against DAI limits would otherwise send 1000 ETH. The resolver already flags this (`CONFLICTING_VALUES`); this is
    the policy's own check. Found by the Z3 proof of bounded authority.
 
-`docs/INTERFACE_CHANGES.md` records the `PolicyInput` changes. `pasted` and `pasted_text` are now in `PolicyInput` (R9,
-v2.1 M3). One gap is open: R15 cannot name the known address, because `lookalike_of_known` is a boolean (v2.1 M9).
+`docs/INTERFACE_CHANGES.md` records the `PolicyInput` changes. `pasted` and `pasted_text` are now in `PolicyInput` (R9).
+One gap is open: R15 cannot name the known address, because `lookalike_of_known` is a boolean.

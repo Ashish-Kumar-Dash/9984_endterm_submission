@@ -5,17 +5,17 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 is authoritative and the doc is to be corrected.
 
-**Which code these docs describe.** These docs describe Heimdall at commit `65afe948` (`main`, 2026-12-03). The latest
-full test run, [`../../tests/results.json`](../../tests/results.json), was generated on 2026-12-02 on commit `9105e61d`
+**Which code these docs describe.** These docs describe Heimdall at commit `65afe948` (`main`). The latest
+full test run, [`../../tests/results.json`](../../tests/results.json), was generated on commit `9105e61d`
 (Windows 11, Node 26.13.1): 8,182 tests in 1,045 files, of which 8,161 passed, 21 were skipped and none failed. Setup
 and resource usage are summarised in [`../../docs/README.md`](../../docs/README.md). The policy rules are R1–R18
 (`packages/interfaces/src/invariants.ts`), and the bug ledger holds bugs 1–113.
 
-**How far each doc was checked.** On 2026-12-03 the docs were reviewed for formal language and for alignment with the
+**How far each doc was checked.** The docs were reviewed for formal language and for alignment with the
 code at commit `65afe948`: relative links and anchors were resolved, and cited paths, scripts, rule identifiers and
 counts were compared with the code. The policy-rule table in
 [`features.md`](features.md) was checked rule by rule against `packages/policy/src/policy.ts`. This review did not
-re-run the tests, the campaigns or the Sepolia transactions; results stated in a doc are as recorded on the date and
+re-run the tests, the campaigns or the Sepolia transactions; results stated in a doc are as recorded on the
 commit that doc gives. Docs that carry their own verification note (for example `features.md`) state its scope.
 
 ## Understand the system
