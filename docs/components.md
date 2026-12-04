@@ -158,5 +158,7 @@ looked up", never the value), why the app asked, and whether Tor carried it; a r
 These are ideas, not code. The handle-only planner and the quarantined reader follow the **Dual LLM pattern**
 (S. Willison, 2023) and **CaMeL** (Debenedetti et al., 2025). Provenance as a policy input follows CaMeL's
 capabilities and information-flow control (**FIDES**). The reader's datamarked windows are **Spotlighting** (Hines et
-al., 2024). Full citations, and what each one changed here:
+al., 2024). `OutcomeAssertions` emulates **EIP-7906** transaction assertions; **Proof-Gated Signing** (Ghosh, 2026)
+is prior work on the same idea for AI agents. The attack generator adapts **GPTFuzzer** (Yu et al., 2023), **AgentFuzz**
+(Liu et al., 2025) and **Sefz** (Li et al., 2026). Full citations, and what each one changed here:
 [`source/docs/heimdall-novelty.md`, Prior art](../source/docs/heimdall-novelty.md#prior-art-this-builds-on).

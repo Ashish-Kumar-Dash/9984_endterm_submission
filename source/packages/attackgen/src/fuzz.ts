@@ -8,6 +8,10 @@
  *  - Greybox: a child that gets strictly closer than its parent joins the pool.
  *  - Oracles are deterministic (oracles.ts), so a finding is a reproducible bug, not a judge's opinion.
  * Everything is seeded; the same (seed, iterations) always produces the same report.
+ *
+ * Sources: GPTFuzzer, Yu et al., arXiv:2309.10253 (2023); AgentFuzz, Liu et al., "Make Agent Defeat Agent",
+ * USENIX Security 2025; Sefz, Li et al., "No Attack Required", arXiv:2605.13044 (2026). Full citations:
+ * docs/heimdall-novelty.md, Prior art.
  */
 import type { UserCase } from './c1.ts';
 import { HTML_HIDES, PAYLOADS, PDF_HIDES, PLACEMENTS, place, type DocCase } from './c2.ts';

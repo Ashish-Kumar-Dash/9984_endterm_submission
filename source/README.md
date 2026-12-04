@@ -421,7 +421,7 @@ written as `\uXXXX` escapes.
 
 ## Existing components and components built for Heimdall
 
-See [`../docs/components.md`](../docs/components.md) for the full breakdown of existing components versus what the team built, what each component sees, and the signers and their limits. Prior art (Dual LLM, CaMeL, FIDES, Spotlighting) is cited in [`docs/heimdall-novelty.md`](docs/heimdall-novelty.md#prior-art-this-builds-on).
+See [`../docs/components.md`](../docs/components.md) for the full breakdown of existing components versus what the team built, what each component sees, and the signers and their limits. Prior art (Dual LLM, CaMeL, FIDES, Spotlighting, EIP-7906, Proof-Gated Signing, GPTFuzzer, AgentFuzz, Sefz, UTS #39, Trojan Source) is cited in [`docs/heimdall-novelty.md`](docs/heimdall-novelty.md#prior-art-this-builds-on).
 
 ## Leaving this app: what the user keeps
 
