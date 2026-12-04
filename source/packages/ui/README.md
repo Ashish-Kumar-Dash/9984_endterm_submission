@@ -1,9 +1,8 @@
 # @acl/ui
 
-**Owner:** H2
-
-[U] local UI: chat, paste box, confirmation screen, render model (§5.1). A chat on the left, and on the right the live
-pipeline for the selected request: every stage of §4 with the audit events it wrote.
+[U] local UI: chat, paste box, confirmation screen, render model ([`docs/architecture.md`](../../docs/architecture.md)
+§3.9). A chat on the left, and on the right the live pipeline for the selected request: every stage with the audit
+events it wrote.
 
 - **Produces:** render model
 - **Consumes:** I3, I4, I5

@@ -256,8 +256,8 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `verifier-signer` | [7]–[11] | 5 | Swapped calldata, wrong chain or account, mined transaction differing from the approved one |
 | `local-surface` | [U] [13] | 8 | Web pages driving the local API or node, DLP, paste and contact laundering in the UI, settings |
 | `audit-log` | [12] | 1 | Reading, editing or truncating the log; raw text or secrets stored |
-| `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
-| `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
+| `mcp-gateway` | MCP | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
+| `harness` | tests | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
 
 ## Campaigns (outside vitest)
 
@@ -293,7 +293,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
    then regenerate the folder README (command above). `manifest.test.ts` fails until the README is regenerated.
 4. **Needs a tool** (Anvil, `cast`, a model): gate the test with `describe.skipIf(!ready)`, as the tests in the table
    above do, so a fresh clone stays green.
-5. **Owned by H1** (`packages/interfaces`, `packages/harness`): propose the change in
+5. **Shared interfaces and the harness** (`packages/interfaces`, `packages/harness`): propose the change in
    [`INTERFACE_CHANGES.md`](INTERFACE_CHANGES.md) instead of editing those packages directly.
 
 ## Troubleshooting

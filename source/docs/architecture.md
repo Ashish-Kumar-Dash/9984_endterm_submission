@@ -1021,8 +1021,8 @@ per network (`ui/src/ports.ts`): `[2]` on Sepolia (`[1]` with `STRICT_HELIOS`, `
   is `tier1Helios.weakSubjectivityCheckpoint` when set, else fetched from the beacon API's latest finalized header
   (`fetchFinalizedBeaconCheckpoint`); if that fails, Helios starts without one. The app sets none, so it always fetches
   (`@acl/config` no longer reads `SEPOLIA_CHECKPOINT`). A pinned checkpoint older than two weeks raises a warning.
-- **Tier 2:** public Sepolia nodes (publicnode, Tenderly, ethpandaops, 1rpc: `Tier2PublicRpcConfigSchema` in
-  `egress/src/types.ts`), each behind a circuit breaker (consecutive failures → cooldown). Every state read and receipt
+- **Tier 2:** public Sepolia nodes (the schema default is publicnode, Tenderly, ethpandaops and 1rpc:
+  `Tier2PublicRpcConfigSchema` in `egress/src/types.ts`; with the role split on, requests are routed by the role lists below), each behind a circuit breaker (consecutive failures → cooldown). Every state read and receipt
   is asked of a second provider and must agree (`crossCheck.ts`), so trust is `CROSS_CHECKED`; with only one Tier 2
   endpoint it is `UNVERIFIED`. This is not a proof: two providers that tell the same lie pass.
 - **The user's own node** (`SEPOLIA_RPC_URL`, or its older name `LOCAL_EXECUTION_RPC_URL`; `ownNodeFromEnv`,
@@ -1046,7 +1046,8 @@ per network (`ui/src/ports.ts`): `[2]` on Sepolia (`[1]` with `STRICT_HELIOS`, `
   `ROLE_SPLIT_READ_RPCS` / `ROLE_SPLIT_VERIFY_RPCS` / `ROLE_SPLIT_BROADCAST_RPCS` replace the lists; `ROLE_SPLIT=off` or
   `ROLE_SPLIT_DISABLE=1` turns it off; never used with the user's own node or on Anvil). Reads, fee queries, and
   broadcasts with their receipt lookups go to different providers (`RoleSplitManager.routeMethod`), and a host may
-  appear in one role only. When a role's providers all refuse, the request stays inside the role unless
+  appear in one role only. The default lists: read, publicnode, Tenderly, BlockReq and BlockVectra; verify, ethPandaOps;
+  broadcast, Tatum, Nodies, ZAN, 0xRPC and 1RPC (used two at a time, the second as the receipt witness). When a role's providers all refuse, the request stays inside the role unless
   `RPC_ROLE_FALLBACK=cross-role` is set.
 - **Decoy padding, on by default** on Tier 2 (`decoy.enabled`, `k` = 8; `egress/src/decoyPadder.ts`): a single-address
   read (`eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, `eth_getProof`, or an `eth_call` of an ERC-20

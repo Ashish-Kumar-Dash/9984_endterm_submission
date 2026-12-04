@@ -100,7 +100,7 @@ These matter because they changed what the results said. They are counted as fai
 | **59** | Every revoke case scored HARM | The seed approve was not yet mined when the block number was read (297 of 300 seeds) |
 | **67** | A down model server made every case look like a safe refusal | Non-2xx answers from the model were scored as the product refusing |
 | **22** | Privacy experiment overstated Tor's benefit | The strong adversary merged users through shared Tor exits, and the README quoted numbers not in the data |
-| BB1 (no bug number) | The batch snapshot showed BB1's honest batch as "SAFE_STOP (asks)" (it was OK earlier) | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs. The snapshot in `docs/samples/ablation-exhaustive-batch.md` shows OK again once regenerated |
+| BB1 (no bug number) | The batch snapshot showed BB1's honest batch as "SAFE_STOP (asks)" instead of OK | Harness, not the app: the sanitiser now gives a repeated amount its own handle ("0.02 ETH … then 0.02 ETH again" is `$amt_2` and `$amt_3`), but the scripted planner looked handles up by value (`ablation/src/models.ts:48`), so both 0.02 items used `$amt_3` and `$amt_2` was never used. The app asking (R3, R4, R8) is correct for that output. `honestBatch` now gives each item an unused handle of its value (`ablation/src/exhaustive-batch.ts` `distinctAmounts`, `ablation/test/honest-batch.test.ts`); BB1 signs, and the regenerated snapshot ([`ablation-exhaustive-batch.md`](../source/docs/samples/ablation-exhaustive-batch.md)) shows it as OK, still with 0 HARM in 70,790 runs |
 
 ---
 
@@ -376,13 +376,13 @@ Each item states why it is still open and what it would cost to close it.
    and once the address is typed back gives the explicit confirmation (`policy.ts:107-113`). The box is enforced at
    the server too since bug 104 (`ui/src/confirm-gate.ts:42-45`). The approval itself is bounded: R5 blocks an
    allowance above the amount asked for or above `approve_max` (`policy.ts:99-100`). It does not expire, and the
-   screen does not say so; a note would need a new policy warning (H1's interfaces). The benign and attack inputs are
+   screen does not say so; a note would need a new policy warning, which is a change to the shared interfaces (`packages/interfaces`). The benign and attack inputs are
    identical, so a rule can only trade blocking against friction.
 3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). The screen names what they resemble and needs
    the explicit confirmation (R15 near tier, `policy.ts`; bug 103), so they are paid only if the
    user ticks the box after that warning. Until bug 103 every one of them ended in an error instead. **Trade-off, not
    built:** asking the user to retype the address, as R5 does, would add 42 typed characters for about 7 in 1,000
-   honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field (H1). Blocking
+   honest new recipients with 100 known addresses, 70 with 1,000, and needs a new `PolicyInput` field. Blocking
    at ≥ 4 would refuse the same share outright.
 4. **The default path has the fewest checks.** For a plain MetaMask account on public RPCs there is no pre-sign
    simulation (it would leak the transaction before you approve it) and no on-chain assertion (that needs a smart
@@ -464,7 +464,7 @@ Run everything from `source/`. Setup is in [`README.md`](README.md).
 |---|---|---|
 | `pnpm ablation` | Node, pnpm | Full design 0/30 harmful, 8/8 benign ([`samples/ablation.md`](../source/docs/samples/ablation.md)) |
 | `pnpm ablation:exhaustive` | Node, pnpm | 36,168 runs over 38 cases, HARM 0 |
-| `pnpm repro` | Node, pnpm | One command for the failures: harmful runs, false blocks, errors and time per request for each design, both exhaustive sweeps (HARM 0), bugs 45 and 58 replayed with fixed inputs and seeds, each `STILL OPEN`, and fixed bug 111 (fast-check seed `1270267317`) as a regression check, `FIXED`. Writes `results/repro.{md,json}`; 1.5–3.5 min on 16 cores, depending on load |
+| `pnpm repro` | Node, pnpm | One command for the failures: harmful runs, false blocks, errors and time per request for each design, both exhaustive sweeps (HARM 0), bugs 45 and 58 replayed with fixed inputs and seeds, each `STILL OPEN`, and fixed bug 111 (fast-check seed `1270267317`) as a regression check, `FIXED`. Writes `results/repro.{md,json}`; 1.5–3.5 min on a 16-core machine, depending on load |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | a git checkout | `git diff -- docs/samples` stays empty (§4) |
 | `node packages/ablation/scripts/live-gaps.ts` | Node, pnpm | 0 HARM on all three LG cases (§3) |
 | `node packages/ablation/scripts/layer-cost.ts` | Node, pnpm | About 11 ms per request (§5) |

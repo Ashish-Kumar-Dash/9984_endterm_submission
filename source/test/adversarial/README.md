@@ -26,8 +26,8 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 | [`verifier-signer`](#verifier-signer) | [7]–[11] | 5 | The built transaction differs from the intent (swapped recipient, approve instead of transfer), the wallet is on another chain, or what was mined differs from what was approved. |
 | [`local-surface`](#local-surface) | [U] [13] | 8 | A web page or local program drives the wallet API or the node, a secret leaves in an RPC body, or the UI launders a paste, a contact or a setting. |
 | [`audit-log`](#audit-log) | [12] | 1 | The log is read, edited or truncated, or stores raw text or a secret. |
-| [`mcp-gateway`](#mcp-gateway) | §5.15 | 6 | An external AI agent tries to sign, read limits, forge provenance, inject text or exceed limits. |
-| [`harness`](#harness) | §11 | 8 | The whole pipeline under attack, judged by oracles that read the raw signed bytes. |
+| [`mcp-gateway`](#mcp-gateway) | MCP | 6 | An external AI agent tries to sign, read limits, forge provenance, inject text or exceed limits. |
+| [`harness`](#harness) | tests | 8 | The whole pipeline under attack, judged by oracles that read the raw signed bytes. |
 
 ## sanitiser
 
@@ -227,11 +227,11 @@ corepack pnpm adversarial audit-log
 
 | File | What it attacks |
 |---|---|
-| [`orchestrator/test/audit.test.ts`](../../packages/orchestrator/test/audit.test.ts) | Encrypted on disk, wrong key refused, hash chain catches cut rows, UPDATE/DELETE refused, redaction at write time, events outside the §5.13 list refused. |
+| [`orchestrator/test/audit.test.ts`](../../packages/orchestrator/test/audit.test.ts) | Encrypted on disk, wrong key refused, hash chain catches cut rows, UPDATE/DELETE refused, redaction at write time, events outside the listed event types refused. |
 
 ## mcp-gateway
 
-**§5.15 MCP gateway for external agents.** An external AI agent tries to sign, read limits, forge provenance, inject text or exceed limits.
+**MCP MCP gateway for external agents.** An external AI agent tries to sign, read limits, forge provenance, inject text or exceed limits.
 
 ```bash
 corepack pnpm adversarial mcp-gateway
@@ -248,7 +248,7 @@ corepack pnpm adversarial mcp-gateway
 
 ## harness
 
-**§11 End-to-end harness, oracles and the ablation.** The whole pipeline under attack, judged by oracles that read the raw signed bytes.
+**tests End-to-end harness, oracles and the ablation.** The whole pipeline under attack, judged by oracles that read the raw signed bytes.
 
 ```bash
 corepack pnpm adversarial harness

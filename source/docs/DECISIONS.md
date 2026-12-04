@@ -3,6 +3,16 @@
 Each entry: context → options considered → decision → consequences. An entry that changed the original design says so.
 Newest last. Changing a decision means adding a new entry that supersedes the old one, never editing history.
 
+**Reading the entries.** Entries are kept as recorded when each decision was made, so they use two kinds of reference
+that do not appear elsewhere:
+
+- **§ numbers** refer to the original design document, which is not part of this repository. The system as built is
+  described in [`architecture.md`](architecture.md).
+- **Work-area labels:** H1 (shared interfaces, the rule specification and the test harness), H2 (orchestrator, policy
+  engine, signer adapters and UI), AI1 (planner, resolver and model client, `wallet-access-layer`), AI2 (sanitiser,
+  documents, reader rules and look-alike checks), BC1 (builder, verifier and egress gateway) and BC2 (on-chain
+  assertions and the session signer process). M1–M9 are amendments to the original design.
+
 ## D-001 Node.js version: Node 24 LTS primary, CI also on Node 26
 - **Context.** The original design named Node 22; a later amendment (M1) named Node 24. Node 26 is Active LTS,
   Node 24 is Maintenance LTS until 2028-04-30, and Node 22 ends on 2027-04-30.

@@ -1,8 +1,7 @@
 # @acl/policy
 
-**Owner:** H2
-
-[6] policy engine R1–R18 (TypeScript, pure functions). Rule spec owned by H1: `@acl/interfaces` invariants + the C4 kit in `@acl/harness` (§5.7).
+[6] policy engine R1–R18 (TypeScript, pure functions). The rule specification is the invariant registry in
+`@acl/interfaces` plus the C4 kit in `@acl/harness` (D-008).
 
 - **Produces:** I4 PolicyVerdict
 - **Consumes:** PolicyInput (resolved slots, D-011)
@@ -31,12 +30,12 @@ The orchestrator calls this before the build, after verification with `verifier_
 ## Tests
 
 ```sh
-pnpm vitest run packages/policy                 # unit tests, H1's C4 kit (3k inputs) and a comparison with referencePolicy
+pnpm vitest run packages/policy                 # unit tests, the C4 kit (3k inputs) and a comparison with referencePolicy
 pnpm vitest run --mode fuzz packages/policy/test/c4   # the same kit with 100k inputs
 ```
 
-`test/c4.test.ts` runs H1's C4 kit from this package, so `@acl/harness` needs no change. `pnpm test` covers it in CI at
-3k inputs. To include this engine in `pnpm fuzz-ci` as well, H1 can add it to `ENGINES` in the harness C4 test.
+`test/c4.test.ts` runs the C4 kit from this package, so `@acl/harness` needs no change. `pnpm test` covers it in CI at
+3k inputs. To include this engine in `pnpm fuzz-ci` as well, add it to `ENGINES` in the harness C4 test.
 
 The comparison test checks that this engine is never looser than `referencePolicy`, and that status and rule ids match
 outside the five cases below.
@@ -49,7 +48,7 @@ Here this engine is stricter than `referencePolicy`. D-008 makes the kit the def
 2. **R9, empty slots:** "all sensitive slots trusted" must not pass when there are no sensitive slots.
 3. **R9 over R5/R6:** D-009 lets R9's ALLOW_AUTO replace any REQUIRE_CONFIRM, including R5's "new spender → confirm" and
    R6's "permission change + explicit confirm". Here R9 falls back to REQUIRE_CONFIRM in those cases.
-4. **R12:** also blocks a non-native token outside the registry or without a descriptor (§5.6, I-E2). The invariant
+4. **R12:** also blocks a non-native token outside the registry or without a descriptor (I-E2). The invariant
    registry lists `token` as read by R12, but `referencePolicy` only reads `contract_unknown`.
 5. **R4, unit vs action:** blocks an amount whose token does not match the action: a `TRANSFER_NATIVE` must move ETH,
    a `TRANSFER_ERC20` or `APPROVE` a token. The builder sends a native transfer's amount as wei, so 1000 DAI checked
