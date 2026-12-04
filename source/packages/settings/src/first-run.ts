@@ -115,7 +115,7 @@ export async function runFirstRun(io: Prompt, tokens: readonly TokenChoice[]): P
   const model: Privacy['model'] = 'LOCAL_ONLY';
   const tor = await yesNo(io, '   Broadcast transactions through Tor, so the RPC provider does not see your IP address?', false);
   const tor_proxy = tor ? (await io.ask(`   Tor SOCKS proxy [${DEFAULT_TOR_PROXY}]: `)).trim() || DEFAULT_TOR_PROXY : undefined;
-  const keep = await yesNo(io, '   Keep the text of your requests in the encrypted audit log?', true);
+  const keep = await yesNo(io, '   Keep the text of your requests? (Encrypted in the audit log; an unencrypted copy stays in this browser so a reload keeps the conversation.)', true);
 
   const settings = UserSettings.parse({
     version: 'US.v1',
@@ -142,7 +142,7 @@ export function summary(s: UserSettings): string {
   // A file from an older first-run step may say REMOTE_WITH_PREVIEW; the app still runs the model locally only.
   lines.push(`Model: this computer only${s.privacy.model === 'LOCAL_ONLY' ? '' : ' (the file allows a remote provider, but the app has none)'}.`);
   lines.push(`Broadcast: ${s.privacy.broadcast === 'TOR' ? `through Tor (${s.tor_proxy})` : 'direct to the RPC provider'}.`);
-  lines.push(`Request text in the audit log: ${s.privacy.transcripts === 'ON' ? 'kept (encrypted)' : 'not kept, only a keyed hash'}.`);
+  lines.push(`Request text in the audit log: ${s.privacy.transcripts === 'ON' ? 'kept (encrypted in the audit log, unencrypted in this browser)' : 'not kept, only a keyed hash'}.`);
   return lines.join('\n');
 }
 
