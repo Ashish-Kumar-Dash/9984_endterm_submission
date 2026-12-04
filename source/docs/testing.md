@@ -234,6 +234,11 @@ Two findings from writing those properties, not changed here:
   cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
 - **Reminder time "0:30 pm"** (`schedule.ts`): read as 00:30. Line 247 skips it as invalid, then the 24-hour matcher
   reads "0:30". It should ask instead. Minor.
+- **Invoice amount that cannot be compared is skipped** (`it.fails` in
+  `wallet-access-layer/test/resolver.properties.test.ts`, #273): when a typed amount and an invoice's amount due need a
+  fresh FX quote to compare (e.g. a "$500" invoice and a typed "50 USDC") and there is none, the check is skipped and
+  the request resolves with no conflict and no warning. The same gap on the user's side asks (`FX_QUOTE_UNAVAILABLE`,
+  CLARIFY), so this side should probably ask too. Low severity.
 - **Split key, word before each piece** (`it.fails`, same file): when every piece follows a word (`next <piece>`), the
   chain never forms, nothing is blocked, and 48 of 64 digits stay in the history.
 
