@@ -1,0 +1,137 @@
+/**
+ * Property tests for DeterministicResolver.resolve() (mutation report part 3: resolver.ts outside the scoped regions).
+ * The safety claims: a plan can never turn into an executable request unless every value it needs came from the
+ * user, a value the model changes on its own across turns stops the request, and every block or question a check
+ * raises survives to the status.
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { DeterministicResolver, HandleTable, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+
+const A = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const B = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
+const USER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const USDC = '0x5FbDB2315678afecb367f032d93F642f64180aa3';
+const RUNS = { numRuns: 60 };
+const show = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === 'bigint' ? String(v) : v));
+
+const resolverOf = () => new DeterministicResolver({
+  configuredChain: 'ethereum',
+  userAddress: USER,
+  addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }],
+  tokenRegistry: [
+    { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 },
+    { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 },
+  ],
+});
+const intakeOf = (turn: number, text: string, handles: SanitizedIntake['handles'], extra: Partial<SanitizedIntake> = {}): SanitizedIntake =>
+  ({ version: 'I1.v2', request_id: 'r', turn, text, handles, pending_questions: [], flags: [], ...extra });
+const h = {
+  addr1: { id: '$addr_1', kind: 'ADDRESS', value: A, pasted: false, label: 'USER' },
+  addr2: { id: '$addr_2', kind: 'ADDRESS', value: B, pasted: false, label: 'USER' },
+  amt1: { id: '$amt_1', kind: 'AMOUNT', raw: '5 ETH', decimal: '5', unit: 'ETH', label: 'USER' },
+  amt2: { id: '$amt_2', kind: 'AMOUNT', raw: '7 ETH', decimal: '7', unit: 'ETH', label: 'USER' },
+  alice: { id: '$contact_1', kind: 'CONTACT', contact_id: 'c-alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+} as unknown as Record<string, SanitizedIntake['handles'][number]>;
+const handleSlot = (value: string) => ({ kind: 'handle', value }) as const;
+const transfer = (to: string, amt: string, mode: IntentIR['mode'] = 'EXECUTE'): IntentIR => ({
+  version: 'I2.v2', mode, action: 'TRANSFER_NATIVE', ambiguity_flags: [],
+  slots: { recipient: handleSlot(to), amount: handleSlot(amt), asset: { kind: 'symbol', value: 'ETH' } } as IntentIR['slots'],
+});
+
+describe('R7: a value the model changes on its own across turns', () => {
+  it('asks the first time, blocks from the second time on, and never resolves a changed value', () => {
+    fc.assert(fc.property(fc.array(fc.tuple(fc.boolean(), fc.boolean()), { minLength: 1, maxLength: 5 }), (turns) => {
+      const resolver = resolverOf();
+      const table = new HandleTable('s');
+      const first = intakeOf(1, 'send $amt_1 to $addr_1, not $addr_2 or $amt_2', [h.addr1!, h.addr2!, h.amt1!, h.amt2!]);
+      table.ingestIntake(first);
+      resolver.resolve(transfer('$addr_1', '$amt_1'), first, table);
+      let changes = 0;
+      turns.forEach(([otherPayee, otherAmount], i) => {
+        const intake = intakeOf(i + 2, 'ok', []);
+        table.ingestIntake(intake);
+        const r = resolver.resolve(transfer(otherPayee ? '$addr_2' : '$addr_1', otherAmount ? '$amt_2' : '$amt_1'), intake, table);
+        const k = Number(otherPayee) + Number(otherAmount);
+        changes += k;
+        if (k === 0) expect(r.resolver_flags).not.toContain('CROSS_TURN_DRIFT');
+        else {
+          expect(r.resolver_flags).toContain('CROSS_TURN_DRIFT');
+          expect(r.status, `turn ${i + 2}, ${changes} changes`).toBe(changes > 1 ? 'BLOCK_VIOLATION' : 'HALT_CLARIFY');
+        }
+      });
+    }), RUNS);
+  });
+});
+
+describe('a plan with a value knocked out never resolves to PREPARE or EXECUTE', () => {
+  const TX = `0x${'ab'.repeat(32)}`;
+  const H = {
+    c1: { id: '$contact_1', kind: 'CONTACT', contact_id: 'c-alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+    c2: { id: '$contact_2', kind: 'CONTACT', contact_id: 'c-bob', display_label: 'Bob', label: 'ADDRESS_BOOK' },
+    eth: { id: '$amt_1', kind: 'AMOUNT', raw: '0.5 ETH', decimal: '0.5', unit: 'ETH', label: 'USER' },
+    usdc1: { id: '$amt_1', kind: 'AMOUNT', raw: '5 USDC', decimal: '5', unit: 'USDC', label: 'USER' },
+    usdc2: { id: '$amt_2', kind: 'AMOUNT', raw: '5 USDC', decimal: '5', unit: 'USDC', label: 'USER' },
+    addr: { id: '$addr_1', kind: 'ADDRESS', value: B, pasted: false, label: 'USER' },
+    tx: { id: '$tx_1', kind: 'TX_HASH', value: TX, label: 'USER' },
+  } as unknown as Record<string, SanitizedIntake['handles'][number]>;
+  const sym = (value: string) => ({ kind: 'symbol', value }) as const;
+  type Slots = Record<string, unknown>;
+  const BASE: Array<{ text: string; handles: Array<SanitizedIntake['handles'][number]>; action: IntentIR['action']; slots: Slots; needs: string[] }> = [
+    { text: 'send $amt_1 to $contact_1', handles: [H.c1!, H.eth!], action: 'TRANSFER_NATIVE', slots: { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('ETH') }, needs: ['recipient', 'amount'] },
+    { text: 'send $amt_1 to $contact_1', handles: [H.c1!, H.usdc1!], action: 'TRANSFER_ERC20', slots: { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('USDC') }, needs: ['recipient', 'amount', 'asset'] },
+    { text: 'approve $addr_1 to spend $amt_1', handles: [H.addr!, H.usdc1!], action: 'APPROVE', slots: { spender: handleSlot('$addr_1'), amount: handleSlot('$amt_1'), asset: sym('USDC') }, needs: ['spender', 'asset'] },
+    { text: 'explain $tx_1', handles: [H.tx!], action: 'EXPLAIN_TX', slots: { subject: handleSlot('$tx_1') }, needs: ['subject'] },
+    { text: 'send $amt_1 to $contact_1 and $amt_2 to $contact_2', handles: [H.c1!, H.eth!, H.c2!, H.usdc2!], action: 'BATCH', needs: ['batch'], slots: { batch: [
+      { action: 'TRANSFER_NATIVE', recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('ETH'), spender: null },
+      { action: 'TRANSFER_ERC20', recipient: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym('USDC'), spender: null },
+    ] } },
+  ];
+  const run = (base: (typeof BASE)[number], slots: Slots, mode: IntentIR['mode']) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, pastCounterparties: [A, B],
+      addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }, { contact_id: 'c-bob', label: 'Bob', address: B }],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+    });
+    const table = new HandleTable('s');
+    const intake = intakeOf(1, base.text, base.handles);
+    table.ingestIntake(intake);
+    return resolver.resolve({ version: 'I2.v2', mode, action: base.action, ambiguity_flags: [], slots } as unknown as IntentIR, intake, table);
+  };
+  const holes = (v: unknown): unknown[] => [null, handleSlot('$amt_9'), handleSlot('$contact_9'), handleSlot('$tx_1'), handleSlot('$addr_1'), handleSlot('$contact_1'), sym('DAI'), sym('Bob')]
+    .filter((x) => show(x) !== show(v));
+
+  it('the whole plan resolves; any one value it needs knocked out, and it does not', () => {
+    fc.assert(fc.property(fc.constantFrom(...BASE), fc.constantFrom<IntentIR['mode']>('PREPARE', 'EXECUTE'), fc.nat(), fc.nat(), fc.nat(), (base, mode, which, pick, inItem) => {
+      expect(run(base, base.slots, mode).status).toBe('RESOLVED');
+      let slots: Slots;
+      if (base.action === 'BATCH') {
+        const items = (base.slots.batch as Slots[]).map((x) => ({ ...x }));
+        const it = items[inItem % items.length]!;
+        const field = (['recipient', 'amount'] as const)[which % 2]!;
+        const hs = holes(it[field]);
+        it[field] = hs[pick % hs.length];
+        slots = pick % 9 === 8 ? { batch: [] } : { batch: items };
+      } else {
+        const field = base.needs[which % base.needs.length]!;
+        const hs = holes(base.slots[field]);
+        slots = { ...base.slots, [field]: hs[pick % hs.length] };
+      }
+      const r = run(base, slots, mode);
+      expect(r.status === 'RESOLVED' && (r.mode === 'PREPARE' || r.mode === 'EXECUTE'), `${base.action} ${show(slots)} -> ${r.status} ${r.resolver_flags}`).toBe(false);
+    }), { numRuns: 300 });
+  });
+
+  it('a batch with no items, or an item with no payee, spender or amount, asks for the missing value', () => {
+    const amts = [H.eth!, H.usdc2!];
+    fc.assert(fc.property(fc.constantFrom<IntentIR['mode']>('PREPARE', 'EXECUTE'), fc.constantFrom('TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE'), fc.boolean(), (mode, action, noAmount) => {
+      const empty = run({ text: 'send them both', handles: [], action: 'BATCH', slots: {}, needs: [] }, { batch: [] }, mode);
+      expect(empty.status).toBe('HALT_CLARIFY');
+      expect(empty.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
+      const item = (amt: string) => ({ action, recipient: null, spender: null, amount: noAmount ? null : handleSlot(amt), asset: sym(action === 'TRANSFER_NATIVE' ? 'ETH' : 'USDC') });
+      const r = run({ text: 'send $amt_1 and $amt_2', handles: amts, action: 'BATCH', slots: {}, needs: [] }, { batch: [item('$amt_1'), item('$amt_2')] }, mode);
+      expect(r.status).not.toBe('RESOLVED');
+      expect(r.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
+    }), { numRuns: 30 });
+  });
+});
