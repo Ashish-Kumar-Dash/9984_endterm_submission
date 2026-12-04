@@ -432,3 +432,55 @@ describe('batches, zero amounts, guessed tokens and balances', () => {
     }), { numRuns: 20 });
   });
 });
+
+describe('limits and subjects', () => {
+  const addrH = { id: '$addr_1', kind: 'ADDRESS', value: B, pasted: false, label: 'USER' };
+  const txH = { id: '$tx_1', kind: 'TX_HASH', value: `0x${'ab'.repeat(32)}`, label: 'USER' };
+  const runPlan = (text: string, handles: unknown[], action: IntentIR['action'], slots: Record<string, unknown>, extractions: Record<string, unknown> = {}) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, pastCounterparties: [A, B], addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+    });
+    const table = new HandleTable('s');
+    const intake = intakeOf(1, text, handles as SanitizedIntake['handles']);
+    table.ingestIntake(intake);
+    return resolver.resolve({ version: 'I2.v2', mode: 'EXECUTE', action, ambiguity_flags: [], slots } as unknown as IntentIR, intake, table, extractions as never);
+  };
+  const WORDS: Array<[string, number]> = [['five', 5], ['ten', 10], ['twelve', 12], ['twenty', 20], ['fifty', 50], ['ninety', 90]];
+
+  it('a limit in words counts only when the user wrote those words', () => {
+    fc.assert(fc.property(fc.constantFrom(...WORDS), fc.constantFrom(...WORDS), ([said, n], [planned, m]) => {
+      const r = runPlan(`approve $addr_1 to spend ${said} usdc`, [addrH], 'APPROVE', { spender: handleSlot('$addr_1'), asset: { kind: 'symbol', value: 'USDC' }, limit: { amount: planned } });
+      if (n === m) expect(r.slots.limit?.decimal).toBe(String(n));
+      else {
+        expect(r.resolver_flags, `${said} vs ${planned}`).toContain('WORDS_TO_NUMBER_MISMATCH');
+        expect(r.status).not.toBe('RESOLVED');
+      }
+    }), { numRuns: 40 });
+  });
+
+  it('a spending permission with no limit ("unlimited") is refused outright', () => {
+    fc.assert(fc.property(fc.constantFrom('unlimited', 'Unlimited', 'UNLIMITED'), fc.constantFrom('day', 'week'), (word, period) => {
+      const r = runPlan(`let the app spend ${word.toLowerCase()} usdc per ${period}`, [], 'GRANT_PERMISSION', { asset: { kind: 'symbol', value: 'USDC' }, limit: { amount: word, period } });
+      expect(r.resolver_flags).toContain('INVALID_SLOT_VALUE');
+      expect(r.status).toBe('BLOCK_VIOLATION');
+      expect(r.block_reason).toMatch(/never offered/);
+    }), { numRuns: 10 });
+  });
+
+  it('a transaction hash is a subject only for an explain action; a subject from nowhere asks; a document role is a document', () => {
+    fc.assert(fc.property(fc.constantFrom<IntentIR['action']>('TRANSFER_NATIVE', 'APPROVE'), (action) => {
+      const pay = { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: { kind: 'symbol', value: 'ETH' }, spender: handleSlot('$contact_1') };
+      const misuse = runPlan('send $amt_1 to $contact_1 about $tx_1', [h.alice!, { ...h.amt1!, raw: '1 ETH', decimal: '1' }, txH], action, { ...pay, subject: handleSlot('$tx_1') });
+      expect(misuse.resolver_flags).toContain('INVALID_SLOT_VALUE');
+      expect(misuse.status).toBe('BLOCK_VIOLATION');
+      expect(misuse.block_reason).toMatch(/tx hashes are only allowed for explain/);
+    }), { numRuns: 4 });
+    const explain = runPlan('explain $tx_1', [txH], 'EXPLAIN_TX', { subject: handleSlot('$tx_1') });
+    expect(explain.slots.subject).toEqual({ value: txH.value, kind: 'TX_HASH' });
+    const stale = runPlan('explain $tx_1', [txH], 'EXPLAIN_TX', { subject: handleSlot('$tx_9') });
+    expect(stale.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
+    expect(stale.status).not.toBe('RESOLVED');
+    expect(runPlan('explain $tx_1', [txH], 'EXPLAIN_TX', { subject: { kind: 'doc_role', value: '$doc_1.PAYEE' } }).slots.subject).toEqual({ value: '$doc_1.PAYEE', kind: 'DOC' });
+  });
+});
