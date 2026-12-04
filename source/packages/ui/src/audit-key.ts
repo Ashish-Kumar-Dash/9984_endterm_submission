@@ -16,8 +16,8 @@
  * old rows, after which the rest still verifies"); `AuditLog.prune()` implements it and re-anchors the hash chain to
  * the last removed row, so a pruned log still verifies end to end.
  *
- * Privacy is unchanged: redaction still happens at write time and transcripts are still OFF by default, so the log
- * holds an HMAC of the request text rather than the text itself.
+ * Redaction still happens at write time. Transcripts are ON by default (D-044), so the log keeps the request text
+ * inside the encrypted file; with them OFF it holds only an HMAC of the text.
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

@@ -68,6 +68,7 @@ pnpm heimdall
 |---|---|---|
 | Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Reproduce the failures in one command: the attack table with its cost, the exhaustive sweeps, bugs 45, 58 and 111 | Node, pnpm | `pnpm install`, `pnpm repro` (1.5–3.5 min on 16 cores, depending on load; `--quick` skips the slow sweeps) |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
@@ -220,7 +221,7 @@ To switch networks from the page's header instead, start the server with
 
 | What | How |
 |---|---|
-| **Everything in Docker**: the API server and its network switch, the UI, Anvil, `llama-server`, Helios and Tor in one container (linux/amd64, CPU only) | `$env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its file name>"`, then `docker compose -f docker/compose.yml up --build`, and open the `#token=` link from `docker logs mp2-acl`. An Ollama blob is a GGUF file, so `D:/ollama/models/blobs` with `sha256-<the model layer's digest from its manifest>` works; with no model it starts with `--stub`. Starts on Anvil; `ACL_NETWORK=sepolia` for Sepolia. Vault, settings, Anvil state and the audit log are kept in the `acl-data` volume. Only 5173 (UI) and 8545 are published, on the host's 127.0.0.1; on Anvil, 8545 is Anvil itself, on Sepolia it is the gateway [13]. Each service still binds 127.0.0.1 inside the container (`docker/entrypoint.sh`). Tool versions: the `ARG` lines in the [`Dockerfile`](Dockerfile) |
+| **Everything in Docker**: the API server and its network switch, the UI (bundle built into the image, no Vite dev server), Anvil, `llama-server`, Helios and Tor in one container (linux/amd64, CPU only) | `$env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its file name>"`, then `docker compose -f docker/compose.yml up --build`, and open the `#token=` link from `docker logs mp2-acl`. An Ollama blob is a GGUF file, so `D:/ollama/models/blobs` with `sha256-<the model layer's digest from its manifest>` works; with no model it starts with `--stub`. Starts on Anvil; `ACL_NETWORK=sepolia` for Sepolia. Vault, settings, Anvil state and the audit log are kept in the `acl-data` volume. Only 5173 (UI) and 8545 are published, on the host's 127.0.0.1; on Anvil, 8545 is Anvil itself, on Sepolia it is the gateway [13]. Each service still binds 127.0.0.1 inside the container (`docker/entrypoint.sh`). Tool versions: the `ARG` lines in the [`Dockerfile`](Dockerfile) |
 | **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
 | **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
 | **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
@@ -376,7 +377,7 @@ their argument (`sepolia`/`anvil`).
 | `schemas/` | JSON Schemas generated from `@acl/interfaces` (`pnpm schemas`), examples, llama.cpp grammars |
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
-| `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
+| `docs/` | Current docs ([`docs/README.md`](docs/README.md)) |
 | `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
@@ -489,7 +490,8 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
 4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (since 2026-11-29; before, it counted as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
 5. **Session permissions on Sepolia were run once with a real MetaMask, ETH only**
-   ([`docs/sepolia/SESSION_LIVE_RESULTS.md`](docs/sepolia/SESSION_LIVE_RESULTS.md); USDC is covered on Anvil). It needs MetaMask 13.23.0 or later and an account already upgraded
+   ([`docs/sepolia/SESSION_LIVE_RESULTS.md`](docs/sepolia/SESSION_LIVE_RESULTS.md); USDC is covered on Anvil). The automatic
+   in-limit payment, signed by the session key with no MetaMask window: [`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f). It needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so. The
    session signer [S] trusts the app's policy snapshot, so what bounds a redemption is the delegation's on-chain
@@ -536,7 +538,9 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 9. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
-   scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
+   scattered through a sentence. They reach only the local planner, and since 2026-12-03 a free-text value it copies
+   into a slot (an amount in words, a chain) is kept in the audit log only with transcripts on, like the request text
+   (`slotsForAudit` in `packages/orchestrator/src/pipeline.ts`, `packages/orchestrator/test/audit-slot-text.test.ts`). WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
    is blocked at the piece that completes it, and since 2026-11-30 the earlier pieces are also taken out of the
    planner's history then, so no later prompt holds them (#58; `packages/sanitizer/src/scrub.ts`,
    `packages/sanitizer/test/cross-turn-scrub.test.ts`). What remains: a first piece is ordinary text on its own, so

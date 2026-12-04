@@ -8,7 +8,23 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { Composer } from '../app/Composer.tsx';
 import { EMPTY, applyEdit, buildSegments } from '../app/provenance.ts';
-import { MAX_QUOTE, addQuote, quotableSelection, quoteText } from '../app/quote.ts';
+import { MAX_QUOTE, addQuote, markQuotes, quotableSelection, quoteText } from '../app/quote.ts';
+
+describe('markQuotes', () => {
+  const q = '> Blocked: R5\n';
+  it('marks only pasted segments the Quote button inserted', () => {
+    const segs = [{ text: 'what is this? ', pasted: false }, { text: q, pasted: true }];
+    expect(markQuotes(segs, [q])).toEqual([segs[0], { text: q, pasted: true, quote: true }]);
+  });
+  it('leaves "> " text alone when it did not come from the Quote button, typed or pasted', () => {
+    const segs = [{ text: '> typed\n', pasted: false }, { text: '> pasted from mail\n', pasted: true }];
+    expect(markQuotes(segs, [])).toEqual(segs);
+    expect(markQuotes(segs, [q])).toEqual(segs);
+  });
+  it('never marks typed text, even when it matches a quote', () => {
+    expect(markQuotes([{ text: q, pasted: false }], [q])).toEqual([{ text: q, pasted: false }]);
+  });
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,7 +108,7 @@ describe('Composer with a quote', () => {
     act(() => root.render(createElement(Composer, { ...props, insert })));
     act(() => root.render(createElement(Composer, { ...props, insert, quote: { text: '> Blocked\n', n: 1 } })));
     const area = host.querySelector('textarea')!;
-    expect(area.value).toBe('send 0.001 ETH to Alice\n> Blocked\n');
+    expect(area.value).toBe('send 0.001 ETH to Alice \n> Blocked\n');
     expect(document.activeElement).toBe(area);
     expect(host.querySelector('mark')?.textContent).toBe('\n> Blocked\n');
     expect(host.querySelector('#composer-paste-hint')).not.toBeNull();
@@ -102,7 +118,7 @@ describe('Composer with a quote', () => {
 
   it.each([
     ['quote', '> Blocked\n', '> Blocked\n'],
-    ['insert', 'Alice', 'send 0.001 ETH to Alice'],
+    ['insert', 'Alice', 'send 0.001 ETH to Alice '],
   ] as const)('keeps the %s when a key is pressed straight after it', async (prop, added, shown) => {
     // Real scheduling, as in the browser: under act every update flushes at once and hides the race.
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };

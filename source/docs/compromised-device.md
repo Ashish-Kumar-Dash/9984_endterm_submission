@@ -5,7 +5,7 @@
 If a malicious program already runs on the user's computer with the user's rights, no local tool, this one included,
 can fully protect them. That program can read the memory of every process the user runs, log keystrokes, read the
 screen, change files, and drive the browser. It can wait for the user to unlock the access layer and then use the
-unlocked state. Architecture v2 (`docs/archive/architecture_v2.md`, §10, item 9) lists this as out of scope, and it remains out of scope.
+unlocked state. The original v2 design (§10, item 9) listed this as out of scope, and it remains out of scope.
 
 What the design can do is ensure that:
 

@@ -124,7 +124,16 @@ describe('each rule', () => {
     expect(evaluatePolicy(approve).rule_ids).not.toContain('R13');
     expect(evaluatePolicy(on({ reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).status).toBe('REQUIRE_CONFIRM');
     expect(evaluatePolicy(on({ recipient: fromDoc })).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
-    expect(evaluatePolicy(on({ recipient: fromDoc, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).clarification_question).toMatch(/does not say this address is the one to pay/);
+    expect(evaluatePolicy(on({ recipient: fromDoc, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).clarification_question).toBe('Nothing marks this address as the one to pay. Check it with the sender, then tell me who to pay.');
+  });
+
+  // The same words whether the address came from a document, a paste or a quoted chat reply: none of them is named.
+  it('R13 names no source in its reason for an unlabelled payee', () => {
+    const fromDoc = { ...slot(ADDR.vendor, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT };
+    const v = evaluatePolicy(on({ recipient: fromDoc, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] }));
+    expect(v.reason).toContain('R13');
+    expect(v.reason).toContain('Nothing marks this address as the one to pay.');
+    expect(`${v.reason} ${v.clarification_question}`).not.toMatch(/document|message/i);
   });
 
   it('R15 points the user at the address-book screen', () => {

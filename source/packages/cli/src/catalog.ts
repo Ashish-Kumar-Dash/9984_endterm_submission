@@ -72,7 +72,7 @@ export const homeEnvPath = (): string => join(aclHome(), '.env');
 
 /** Linux x64 pinned llama.cpp release (matches source/Dockerfile). */
 export const LLAMA_CPP_LINUX_X64 = {
-  version: 'b12651',
-  url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12651/llama-b12651-bin-ubuntu-x64.tar.gz',
-  sha256: '17b242259181d5b1b1f7719aba27929700a8b0dab39bfaef1b971a992b397b38',
+  version: 'b12774',
+  url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz',
+  sha256: 'ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb',
 };

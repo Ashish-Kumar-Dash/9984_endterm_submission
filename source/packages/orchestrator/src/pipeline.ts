@@ -49,6 +49,8 @@ export interface Settings {
   max_fee_cap_wei?: bigint;
   expected_user_code_hash?: Hex;
   registry_tokens?: readonly string[];
+  /** The registry's symbol for each token address (lower case): the confirmation's Token row names it ("USDC"). */
+  registry_token_symbols?: Readonly<Record<string, string>>;
   known_spenders?: readonly string[];
   /** R18: the user's own preferences, compiled and accepted in settings. Read on every policy check, including at confirm. */
   preferences?: readonly UserPreference[];
@@ -185,18 +187,35 @@ export const pastedIn = (intake: SanitizedIntake): boolean =>
   || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
 
 /**
- * The help question without the reply the user quoted (the UI's Quote, "> " lines): when every pasted segment is a
- * quote and the sanitiser kept none inline, help answers the typed words alone. The quoted $docs leave the text, so the
+ * The help question without the reply the user quoted: when every pasted segment carries the UI's Quote marker
+ * (`quote: true`, set only by the Quote button) and the sanitiser kept none inline, help answers the typed words alone.
+ * Pasted text that merely starts with ">" is not a quote. The quoted $docs leave the text, so the
  * model never sees them, and nothing else changes trust. A quote with no typed words, or any other paste, stays pasted.
  */
-function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean }>): SanitizedIntake {
+function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean; quote?: true }>): SanitizedIntake {
   const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
-  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
-  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => quoted(s.text))) return intake;
+  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => s.quote === true)) return intake;
   const quotes = new Set(intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'PASTED').map((h) => h.id));
   const text = intake.text.replace(/\$doc_\d+/g, (id) => (quotes.has(id) ? '' : id)).trim();
   if (text === '') return intake;
   return { ...intake, text, handles: intake.handles.filter((h) => !quotes.has(h.id)), flags: intake.flags.filter((f) => f !== 'PASTE_QUARANTINED') };
+}
+
+/** Slot kinds whose value the I2 schema holds to a fixed pattern ($contact_1, $doc_1.PAYEE, ETH): no room for words. */
+const STRICT_SLOT_KINDS: ReadonlySet<string> = new Set(['handle', 'doc_role', 'symbol']);
+
+/**
+ * The planner's slots for `intent.proposed`. Any other string in them (an amount literal, chain, expiry, limit) can hold
+ * the user's own words, so a secret no detector reads (failure_analysis #8) was kept with transcripts off. Each one goes
+ * under `text`, which the audit store keeps only with transcripts on (RAW_TEXT_KEYS), like the request text.
+ */
+function slotsForAudit(v: unknown): unknown {
+  if (typeof v === 'string') return { text: v };
+  if (Array.isArray(v)) return v.map(slotsForAudit);
+  if (!v || typeof v !== 'object') return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o.kind === 'string' && STRICT_SLOT_KINDS.has(o.kind)) return o;
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, k === 'kind' ? x : slotsForAudit(x)]));
 }
 
 function questionWithUnits(intake: SanitizedIntake): string {
@@ -257,7 +276,7 @@ function batchItemWords(canonical: string, display: string, item: ReturnType<typ
  * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
  * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
  */
-function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
+function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }, tokenSymbols?: Readonly<Record<string, string>>): string {
   if (key.startsWith('item_')) return batchItemWords(canonical, display, batchSlotFor(key, resolved));
   // Session permissions: every value here is a decoded field from [9], put in words by code.
   if (key === 'delegate') return `This app's session key (${getAddress(canonical)})`;
@@ -274,6 +293,12 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
     return sameToken && typeof asset.decimals === 'number' ? `${formatUnits(BigInt(canonical), asset.decimals)} ${asset.symbol} (${canonical} base units)` : `${canonical} base units`;
   }
   if (key === 'token' && canonical === 'ETH') return 'ETH';
+  // A registry token is named by the registry's symbol, from settings, never from the request or the model; the full
+  // address stays next to it. A token outside the registry shows its address only.
+  if (key === 'token' && isAddress(canonical, { strict: false })) {
+    const symbol = tokenSymbols?.[canonical.toLowerCase()];
+    return symbol ? `${symbol} (${getAddress(canonical)})` : getAddress(canonical);
+  }
   if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
   if (key !== 'amount' && key !== 'allowance') return display;
   if (!/^\d+$/.test(canonical)) return display;
@@ -368,7 +393,7 @@ export function plainAssertions(spec: AssertionSpec): string[] {
   return lines;
 }
 
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }, maxFeeCapWei?: bigint): RenderModel {
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }, maxFeeCapWei?: bigint, tokenSymbols?: Readonly<Record<string, string>>): RenderModel {
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
@@ -410,7 +435,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset, tokenSymbols), ...sourceOf(f.key) })),
     warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](w === 'VENDOR_NAME_MATCH' ? resolved.vendor_contact_label ?? null : resolved.pasted_contact_label ?? contactLabel, resolved)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
     assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
@@ -445,6 +470,7 @@ export class Orchestrator {
   private readonly pastedText = new Set<string>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
+  private readonly walletOnGateway: (() => boolean) | undefined;
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: CatalogueCode }>)
     | undefined;
@@ -468,6 +494,8 @@ export class Orchestrator {
      * so a new approval counts at once. Absent: every spender is new, and R5 asks for a confirmation of each approval.
      */
     pastSpenders?: () => readonly string[];
+    /** True only when the wallet-route probe saw MetaMask's own reads arrive at this app's gateway (ui wallet-route.ts). */
+    walletOnGateway?: () => boolean;
   }) {
     this.registry = opts.registry;
     this.log = opts.log;
@@ -478,6 +506,7 @@ export class Orchestrator {
     this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
     this.permissions = opts.permissions;
     this.pastSpenders = opts.pastSpenders;
+    this.walletOnGateway = opts.walletOnGateway;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -601,8 +630,10 @@ export class Orchestrator {
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
     // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
     // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
+    // Both help routes look at the typed words only: a quote (marked by the UI's Quote button) is not part of the question.
+    const help = withoutQuotes(intake, input.segments ?? []);
     const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
-    const codeOnly = helpable && intake.handles.length === 0 && isCodeQuestion(intake.text);
+    const codeOnly = helpable && help.handles.length === 0 && isCodeQuestion(help.text);
     let { intent, resolved } = codeOnly
       ? helpRoute(request_id)
       : await c.understand(intake, {
@@ -614,11 +645,11 @@ export class Orchestrator {
         ...(input.initiated ? { initiated: true } : {}),
       });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
-    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: slotsForAudit(intent.slots), ambiguity_flags: intent.ambiguity_flags });
     // The backup route for a help question ("how do I…?"): it only replaces a plan that asked, did nothing, or only
     // explains (mode EXPLAIN never signs) something other than a transaction or a signature, so it never overrides an action.
     const placed = intent.mode === 'EXPLAIN' ? ['EXPLAIN_TX', 'EXPLAIN_SIGNATURE', 'NONE'].includes(intent.action) : intent.mode !== 'CLARIFY' && intent.action !== 'NONE';
-    if (codeOnly || (helpable && !placed && isHelpQuestion(intake.text, intake.handles.length))) {
+    if (codeOnly || (helpable && !placed && isHelpQuestion(help.text, help.handles.length))) {
       this.log.append({ request_id, event: 'intent.help_routed', data: codeOnly ? { from: 'CATALOGUE_CODE' } : { from_mode: intent.mode, from_action: intent.action } });
       ({ intent, resolved } = helpRoute(request_id));
     }
@@ -640,7 +671,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), withoutQuotes(intake, input.segments ?? []));
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), help);
   }
 
   /**
@@ -991,7 +1022,7 @@ export class Orchestrator {
     }
     out.verdict = finalVerdict;
     const maxFeeCapWei = this.settings.max_fee_cap_wei ?? DEFAULT_MAX_FEE_CAP_WEI;
-    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset, maxFeeCapWei);
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset, maxFeeCapWei, this.settings.registry_token_symbols);
     this.shown.set(request_id, renderModel);
     devStep('render_model', () => renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
@@ -1153,9 +1184,10 @@ export class Orchestrator {
 
   /** Broadcast to on chain: the receipt, then K6 on the mined transaction (and, for a revoke, the chain's own answer). */
   private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex, signerKind: SignerAdapter['kind']): Promise<Submission> {
-    // Who broadcast it, not by what route: MetaMask uses whatever RPC it is set to, and the app's own broadcasts are in
+    // Who broadcast it. MetaMask uses whatever RPC it is set to; `wallet_route: gateway` only when the route probe saw
+    // its reads reach this app's gateway, whose own egress rows then show where the broadcast went. Otherwise and the app's own broadcasts are in
     // the gateway's egress events for this request with the provider and whether Tor carried them (ui egress-ledger.ts).
-    this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash } });
+    this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash, ...(signerKind === 'MetaMask' && this.walletOnGateway?.() === true ? { wallet_route: 'gateway' } : {}) } });
 
     const { receipt, lastError } = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.', ...(lastError ? { last_error: lastError } : {}) });
@@ -1169,7 +1201,8 @@ export class Orchestrator {
     // token, the recipient and the amount, which sit in calldata, not in `to`/`value`). The generic list is the fallback.
     const disclosed = s.pending?.render_model.public_disclosure ?? s.auto?.render_model.public_disclosure;
     const public_fields = disclosed && disclosed.length > 0 ? [...disclosed] : ['from', 'to', 'value', 'gas', 'time'];
-    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields } });
+    // chain_id: on the local test chain (31337) nothing became public; the privacy receipt says so (ui privacy-receipt.ts).
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields, chain_id: this.settings.chain_id } });
 
     const rawFeeCap = s.pending?.render_model.max_fee_cap_wei ?? s.auto?.render_model.max_fee_cap_wei;
     const maxFeeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;

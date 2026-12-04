@@ -42,7 +42,7 @@ describe('first-run step', () => {
     const io = scripted(['', '', '', '', '', '', '']);
     const s = await runFirstRun(io, TOKENS);
     expect(s.permission).toBe('CONFIRM_ALL');
-    expect(s.privacy).toEqual({ model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'OFF' });
+    expect(s.privacy).toEqual({ model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'ON' });
     expect(s.limits).toEqual([
       { token: 'ETH', symbol: 'ETH', decimals: 18, per_tx: '100000000000000000', daily: '500000000000000000', hard_cap: '500000000000000000', approve_max: '100000000000000000' },
       { token: ADDR.usdc, symbol: 'USDC', decimals: 6, per_tx: '100000000', daily: '500000000', hard_cap: '500000000', approve_max: '100000000' },

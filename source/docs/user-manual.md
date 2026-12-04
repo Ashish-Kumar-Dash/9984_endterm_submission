@@ -9,6 +9,8 @@ Steps are bullets.
 - Type what you want your wallet to do in the message box at the bottom and press Enter (or the arrow button).
 - You can send ETH or a token, approve or revoke a token allowance, grant or revoke a session permission, pay an invoice you attach, or explain a transaction or a signature.
 - You can also ask how to do something ("how do I add a contact?"), what a code means ("R5"), or why your last request was stopped ("why?").
+- Ask "what is my USDC balance?" or "how much ETH do I have?" and the app reads the balance from the chain and shows the exact amount. No model sees that question.
+- Ask "what is my wallet address?" and the app shows the connected account. It reads only your own account, so a question about someone else's balance gets a short note instead.
 - Nothing is signed until you press Sign on the confirmation screen, or until a session permission you granted allows it.
 - Type /help to list the chat commands: /save, /contacts, /forget and /help.
 
@@ -56,7 +58,7 @@ Steps are bullets.
 - The tokens this network supports are the ones listed under Settings, Limits per token.
 - A token with no limit set is stopped ("No limit set: every amount is stopped"). Set a limit in Settings first.
 - Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction, all or nothing, on a MetaMask smart account.
-- On any other account, a plain list like that, with no document attached, runs one payment at a time: the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
+- On any other account, a plain list like that, with no document attached, runs one payment at a time. First a checklist lists them; uncheck any you do not want, then press Proceed. Then the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
 - Any other wording with several payments is refused on such an account (BATCH_NOT_ATOMIC): send them one at a time.
 
 ## contacts: Contacts and the Typed and Pasted labels
@@ -66,7 +68,7 @@ Steps are bullets.
 - In the chat, /save <name> <address> saves a contact, /contacts lists them and /forget <name> deletes one (it asks first).
 - A contact whose address you typed is labelled Typed. One whose address was pasted or dropped into the field is labelled Pasted: it may have come from a message or a document, and payments to it ask you to check it again.
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
-- Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
+- Click a contact to write its name into the message, with a space after it; punctuation or a space added straight after, typed or pasted, takes that space's place (a pasted comma stays marked pasted; the name does not). Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
 ## contact-names: Contact names
@@ -87,7 +89,7 @@ Steps are bullets.
 ## quote: Quoting a reply
 
 - To ask about a reply, select text in it and press Quote: the message box gets the text, each line starting with "> ", after anything you typed. Select within one reply; over 1,000 characters is cut. A quote counts as pasted, since a reply can show outside data such as token names.
-- Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text.
+- Help answers only the words you type under a quote; the quoted lines are not given to the model. A message that is only a quote gets the manual text. Only the Quote button makes a quote: "> " lines you paste from elsewhere count as ordinary pasted text.
 
 ## approve-revoke: Approving and revoking a token allowance
 
@@ -110,7 +112,7 @@ Steps are bullets.
 
 ## documents: Invoices and documents
 
-- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
+- Press the paperclip next to the message box to attach a document: PDF, HTML, text, Markdown or CSV, or a payment QR code as a PNG or JPEG image (only the QR is read, not other text in the picture), up to 5 MB, at most 3 per message. You can also paste a copied file into the message box. Send waits until the upload finishes.
 - Then type for example: pay this invoice.
 - A document is always read as untrusted: instructions in it are never followed, and its contents never count as your own words.
 - If the document is unclear (two payees, amounts that do not agree, an address not marked as the one to pay), the app asks you to choose and shows what the document says next to each option.
@@ -124,7 +126,7 @@ Steps are bullets.
 - Warnings appear with a warning sign, for example "You have never paid this address before."
 - The shield lines say what is checked on chain: if any check fails, the whole transaction reverts and nothing is sent.
 - "Public on chain" lists what anyone can see once it is sent. The network fee is shown too; it is not part of what you approve.
-- The approval digest is shown in groups; the first group is also on the Sign button. The wallet gets exactly the payload bound to it.
+- The approval digest is shown in groups that wrap whole in a narrow window; the first group is also on the Sign button. The wallet gets exactly the payload bound to it.
 - Press Sign (or Sign in MetaMask) to approve, or Reject to stop. Nothing is signed if you reject.
 - If your message corrected itself ("actually"), asked to explain, simulate or estimate ("dry run"), or sounded unsure ("maybe"), the screen says so and Sign stays off until you tick "Yes, send it".
 - After mining, the app checks the mined transaction matches what you approved (K6).
@@ -142,7 +144,7 @@ Steps are bullets.
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Shivam_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: write a rule in your own words (for example "never pay Morgan_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
 - The network menu in the header switches between Anvil and Sepolia when both are available.
 - Settings, Gas speed sets Slow, Medium or Fast for the next transaction. Fees are not part of what you approve.
@@ -156,7 +158,15 @@ Steps are bullets.
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it, encrypted. Changing this starts a new conversation.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
-- Privacy receipt, under each finished reply: every outside party it reached, what each saw, why, and if Tor carried it.
+- Privacy receipt, under each finished reply: a table of every outside party it reached (Who, What it saw, Why), with repeats merged into one row, one line saying whether Tor hid your IP address, and what stayed on this computer.
+
+## independence: The independence check
+
+- Settings, Independence check, at the top, lists the four parts this app needs: Language model, Chain access (RPC), Wallet and Exit kit.
+- Each is marked On this computer, Partly outside, Outside service or Not running. The marks are read from the running server each time Settings opens.
+- Under a part that is not only on this computer, To remove it says what to change, for example your own node in SEPOLIA_RPC_URL, or MetaMask through this computer's gateway.
+- While a session permission is live, Exit kit asks you to save the revoke kit, so you can end it without this app.
+- A wallet that reads through this computer's gateway is On this computer only when Chain access is. The revoke is sent by your wallet, through the RPC it uses, so Exit kit is On this computer only when both are.
 
 ## history: History, Session and the trace
 

@@ -47,7 +47,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
       <div className="panel-in flex h-full flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
           <h2 className="text-sm font-semibold">Pipeline</h2>
-          <span className="ml-auto" />
+          <span className="ml-auto font-mono text-[11px] text-ink-3" title="0 ms">0 ms</span>
           {onClose && (
           <button onClick={onClose} className="-mr-2 hidden size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink lg:grid" aria-label="Hide the pipeline panel" title="Hide the pipeline (bring it back with the button at the top right)">
             <X size={16} />
@@ -69,7 +69,8 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
   }
 
   const t0 = turn.events[0] ? Date.parse(turn.events[0].ts) : 0;
-  const elapsed = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) - t0 : 0;
+  const tLast = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) : t0;
+  const elapsed = Number.isFinite(tLast - t0) ? Math.max(0, tLast - t0) : 0;
 
   return (
     <div className="scroll-thin panel-in flex h-full flex-col overflow-y-auto">

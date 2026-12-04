@@ -33,6 +33,7 @@ const BY_EVENT: Record<string, StageKey> = {
   'intent.proposed': 'understand',
   'intent.mode_lowered': 'understand',
   'intent.help_routed': 'understand',
+  'balance.answered': 'understand',
   'explain.summary_dropped': 'policy',
   'help.answer_dropped': 'policy',
   'reader.labels': 'understand',
@@ -274,6 +275,7 @@ export function describe(e: EventLike): string {
     // An RPC read the gateway sent for this request carries methods, not a transaction hash.
     case 'egress': return typeof d['tx_hash'] === 'string' ? `Broadcast ${short(d['tx_hash'])}` : d['kind'] === 'model' ? 'Model request' : `RPC ${Array.isArray(d['methods']) ? (d['methods'] as string[]).join(', ') : 'request'}${d['tor'] === true ? ' via Tor' : ''}`;
     case 'intent.help_routed': return 'Answered as a help question';
+    case 'balance.answered': return `Balance read from the chain${Array.isArray(d['assets']) && d['assets'].length ? ` (${(d['assets'] as string[]).join(', ')})` : ''}, no model`;
     case 'help.answer_dropped': return `Help answer withheld by its check${Array.isArray(d['reasons']) && d['reasons'].length ? ` (${(d['reasons'] as string[]).join(', ')})` : ''}`;
     case 'on_chain': return `Mined in block ${Number(d['block'])}`;
     case 'post_verified': return 'K6 match: mined tx equals approved payload';
@@ -289,6 +291,13 @@ export function describe(e: EventLike): string {
 
 /** The digest as 8 groups of 8 hex digits, the fingerprint the confirmation card and the sign button both show. */
 export const digestGroups = (digest: string): string[] => digest.replace(/^0x/, '').match(/.{1,8}/g) ?? [];
+
+/**
+ * The approval digest's layout: as many columns as the chat column fits, each at least one 8-character chunk plus its
+ * padding wide. Sized by the container, not by window breakpoints, since a wide window can hold a narrow chat column;
+ * chunks then wrap whole instead of overlapping.
+ */
+export const DIGEST_GRID = 'mt-2 grid grid-cols-[repeat(auto-fill,minmax(10ch,1fr))] gap-x-3 gap-y-1 font-mono text-[13px]';
 
 /** What the newest request is busy with, in words; null when nothing is in progress. */
 export function activityOf(turn: { local?: unknown; running: boolean; view: { state?: string; sign_request?: unknown } | null } | undefined): string | null {

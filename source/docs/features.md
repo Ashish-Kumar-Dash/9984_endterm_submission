@@ -97,7 +97,7 @@ are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT
 #212 and #223 (`bdd18ae`, 2026-12-03). Two runs
 reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
-[`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
+[`test/onchain-campaign/README.md`](../test/onchain-campaign/README.md).
 
 | Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
 |---|---|---|---|---|---|---|
@@ -141,9 +141,17 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Queries, settings and what is out of scope
 
-- [ ] **Check balances, transaction history, or current allowances by chat.** Not by chat. Balances (ETH, USDC, WETH) and
-  today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
-  shown anywhere.
+- [x] **Check balances by chat (D-044).** "What is my USDC balance?", "how much ETH do I have?" or "my balance" is
+  answered from a chain read: the exact ETH and registry-token amounts (USDC, WETH), with no model, no plan and nothing
+  to sign (`ui/src/balance-question.ts`, `startBalanceAnswer` in `ui/src/server.ts`). Only letters, spaces and an
+  apostrophe match, so the message cannot carry a secret, an address or an amount. A pasted message, an attachment, a reply to an open
+  question, a how-to question ("how do I check my balance?") or a token the app does not read goes the usual way. The
+  reads are filed under the request, so the privacy receipt lists them. Balances and today's spend are also in the header.
+  "What is my wallet address?" is answered the same way with the connected account, with no chain read; "what is
+  bob's balance?" gets a short reply that the app reads only your own account (`accountQuestion`,
+  `startAccountAnswer`). "Send to my address" still goes to the pipeline.
+- [ ] **Check transaction history or current allowances by chat.** Not by chat. Sent transactions with their receipt
+  status are in the History panel. Allowances are not shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
   chat and the Contacts panel; a pasted address is saved as untrusted for good. A name starts with an ASCII letter,
   then has only letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`); names match without case,
@@ -278,10 +286,16 @@ The 3,110-attack injection campaign is committed and summarised in
   pasted values stay untrusted.
 - **Quote:** text selected inside one assistant reply goes into the message box as "> " lines (at most 1,000
   characters), marked pasted and untrusted, since a reply can show outside data. A help question under a quote is
-  answered from the typed words alone; the quoted lines never reach the model (`ui/app/quote.ts`,
-  `orchestrator/src/pipeline.ts` `withoutQuotes`).
+  answered from the typed words alone, on both help routes (a bare code, and the backup route when the planner asks);
+  the quoted lines never reach the model (`ui/app/quote.ts`, `orchestrator/src/pipeline.ts` `withoutQuotes`). A quote
+  is known by the Quote button's own marker on its segment (`quote: true`, `markQuotes`), not by its "> " lines: text
+  typed or pasted from elsewhere that starts with ">" is ordinary pasted text. The marker adds no trust.
+- **Contacts → message box:** clicking a contact adds its name and a space; punctuation or a space added next,
+  typed or pasted, takes that space's place, and a pasted trailing comma stays pasted without marking the typed name
+  pasted (`ui/app/contact-insert.ts`, `effectiveMask` in `ui/app/provenance.ts`).
 - **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
-  (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
+  (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted. A registry token's row
+  shows the registry's symbol next to its full address ("USDC (0x…)"; `registry_token_symbols` in the pipeline settings).
 - **Help mode:** a how/what/why question or a code alone is answered from the user manual and the error catalogue (see
   the checklist above); the book icon in the header opens the manual itself.
 - **Retry button** under a stopped or failed reply when `/api/retry` would accept it (`retryable` in the request view,
@@ -290,10 +304,20 @@ The 3,110-attack injection campaign is committed and summarised in
 - **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused,
   names follow the rules in the checklist above),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
-- **Privacy receipt** folded under each finished request: every outside party it reached, what each saw (in kind, never
-  the value), why the app asked, and whether Tor carried it; what stayed on this computer (the local model, a local
-  chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
+- **Privacy receipt** folded under each finished request: a Who / What it saw / Why table (stacked cards in a narrow
+  column) of every outside party it reached, with its job in plain words, what it saw (in kind, never the value) and why
+  the app asked; rows for the same provider and job are merged, and one line says whether Tor carried it; what stayed on this computer (the local model, a local
+  chain, a transaction mined on the local test chain) is listed too, and a request that reached no one says "nothing left this machine" (`ui/app/PrivacyReceipt.tsx`,
   `ui/app/privacy-receipt.ts`).
+- **Independence check** at the top of Settings: the model, chain access (RPC), the wallet and the exit kit, each
+  marked On this computer, Partly outside, Outside service or Not running, with how to remove the dependency. The
+  server builds it from the running config each time Settings opens (`/api/independence` in `ui/src/server.ts`,
+  `independenceCheck` in `ui/app/independence.ts`): the model provider's `leavesDevice`, the egress mode (Anvil,
+  `USER_NODE`, `HELIOS`, `PUBLIC_RPC`) and Tor (a `SEPOLIA_RPC_URL` node counts as this computer only on a loopback host;
+  a LAN host is partly outside, and a hosted service such as Infura is an outside service), the wallet and its route (MetaMask's own RPC, or only this computer's
+  gateway), and how many session permissions are live (the revoke kit is asked for only then). A wallet that reads only through
+  the gateway is On this computer only when chain access is; a live exit kit only when both are, since the revoke is
+  sent by your wallet, through the RPC it uses.
 - **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a

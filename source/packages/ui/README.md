@@ -8,7 +8,7 @@ pipeline for the selected request: every stage of §4 with the audit events it w
 - **Produces:** render model
 - **Consumes:** I3, I4, I5
 
-Spec: [`architecture_v3.md`](../../architecture_v3.md) (as built; the original v2 design is in `docs/archive/`). Shared types come from `@acl/interfaces`; never redefine them locally.
+Spec: [`architecture_v3.md`](../../architecture_v3.md) (as built). Shared types come from `@acl/interfaces`; never redefine them locally.
 
 ## Run it
 

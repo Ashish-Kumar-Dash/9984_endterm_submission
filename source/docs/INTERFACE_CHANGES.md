@@ -106,3 +106,15 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 - **Impact.** `policy-input.ts`, `invariants.ts` (R9 text and inputs; `docs/INVARIANTS.md` regenerated),
   `schemas/policy.PolicyInput.schema.json`, `@acl/policy` R9, the bridge, the orchestrator. Optional, so existing
   producers and the C4 arbitraries are unchanged. Raised by H2 for the deadline; please review this commit separately.
+
+## Submit segments `quote` marker (UI → orchestrator), raised by H2, 2026-12-04
+
+- **Status.** Implemented on `fix/privacy-proposals`.
+- **Problem.** The help route left out a quoted reply by guessing: any pasted segment whose lines all start with ">"
+  counted as a quote, so a "> " email thread pasted from elsewhere was treated like the Quote button's text.
+- **Change.** A segment may carry `quote: true` (`/api/submit` schema `z.literal(true).optional()`;
+  `SubmissionInput.segments`). Only the UI's Quote button sets it (`ui/app/quote.ts` `markQuotes`, on pasted segments
+  whose text it inserted). `withoutQuotes` in `orchestrator/src/pipeline.ts` reads the marker instead of the "> " guess.
+  The marker never raises trust: a quoted segment stays `pasted: true`, and the planner still gets the whole message.
+- **Impact.** `ui/app/provenance.ts` `Segment`, `ui/app/Composer.tsx`, `ui/src/server.ts`, `orchestrator/src/registry.ts`.
+  Callers that send no marker get the cautious result: their pasted text is not removed from help questions.

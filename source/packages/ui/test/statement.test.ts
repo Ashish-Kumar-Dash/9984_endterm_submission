@@ -27,7 +27,7 @@ describe('account statement', () => {
 });
 
 describe('statement files', () => {
-  const many = Array.from({ length: 60 }, (_, i) => e(`2026-11-${String(1 + (i % 28)).padStart(2, '0')}T${String(8 + (i % 10)).padStart(2, '0')}:00:00`, `${i + 1} USDC`, i % 7 ? 'CONFIRMED' : 'FAILED', i === 3 ? 'Shivam (work) \\ é 你' : null));
+  const many = Array.from({ length: 60 }, (_, i) => e(`2026-11-${String(1 + (i % 28)).padStart(2, '0')}T${String(8 + (i % 10)).padStart(2, '0')}:00:00`, `${i + 1} USDC`, i % 7 ? 'CONFIRMED' : 'FAILED', i === 3 ? 'Morgan (work) \\ é 你' : null));
 
   it('writes a PDF whose cross-reference table points at every object, across several pages', async () => {
     const { statementPdf } = await import('../app/statement-files.ts');
@@ -41,7 +41,7 @@ describe('statement files', () => {
     offsets.forEach((o, i) => expect(pdf.slice(o, o + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`));
     expect(Number(/\/Count (\d+)/.exec(pdf)![1])).toBeGreaterThan(1);
     // Brackets and backslashes are escaped; letters the built-in fonts lack become "?".
-    expect(pdf).toContain('Shivam \\(work\\) \\\\ \xe9 ?');
+    expect(pdf).toContain('Morgan \\(work\\) \\\\ \xe9 ?');
   });
 
   it('writes a CSV that a spreadsheet cannot run as a formula', async () => {
