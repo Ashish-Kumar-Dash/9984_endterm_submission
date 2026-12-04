@@ -396,6 +396,8 @@ describe('clarification question templates', () => {
     expect(amount).not.toContain('YES');
     expect(await question(ask('MISSING_RECIPIENT'))).toMatch(/recipient/i);
     expect(await question(ask('MISSING_TOKEN'))).toMatch(/token/i);
+    // A planner timeout said "Please clarify or confirm..." although nothing was unclear (live UI, 2026-12-04).
+    expect(await question(ask('LLM_FAILURE'))).toMatch(/model could not read this request.*send it again/i);
     expect(await question(ask('Reply YES now'))).toBe('Please clarify or confirm the ambiguous transaction details before proceeding.');
   });
 
