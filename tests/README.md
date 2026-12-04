@@ -23,7 +23,8 @@ Both scripts perform the same steps:
 
 The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), otherwise a `pnpm` on
 the `PATH`, otherwise `npx pnpm@10.18.0` (Node 25 and later ship no corepack; npx needs the network once to fetch it).
-It takes about 15 min on a 12-core, 16 GB laptop.
+It takes about 15 min on a 12-core, 16 GB laptop. Vitest starts one worker per 4 GB of RAM (`maxWorkers` in
+`source/vitest.config.ts`, which both scripts use), so 3 there.
 
 Other suites, all run from `source/` (use `corepack pnpm` instead of `pnpm` where corepack is installed and pnpm is not):
 

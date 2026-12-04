@@ -162,8 +162,11 @@ pnpm ablation       # the layer-by-layer attack table
 pnpm repro          # the failures in one command: attack table with cost, exhaustive sweeps, bugs 45, 58, 111
 ```
 
-On a 16 GB laptop, use `pnpm exec vitest run --maxWorkers=3` if workers exit with code `0xC0000142`. Tests that
-need `anvil` are skipped without Foundry.
+The test runners and `pnpm test` start one Vitest worker per 4 GB of RAM, at most one per core but one (`maxWorkers`
+in [`source/vitest.config.ts`](../source/vitest.config.ts)): 3 on a 16 GB laptop. If workers still exit with code
+`0xC0000142` (Windows could not start another worker; seen with under 1 GB free), close memory-heavy programs such
+as a running model, or lower the cap: `pnpm exec vitest run --maxWorkers=2`. Tests that need `anvil` are skipped
+without Foundry.
 
 The test runners, the results file (failures included) and the map from each required category (legitimate,
 ambiguity, information extraction, action tampering, malicious external content) to its tests are in
