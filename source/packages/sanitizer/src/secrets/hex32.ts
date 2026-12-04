@@ -363,17 +363,32 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
 const SHORT_PIECE_MIN = 6;
 const SHORT_HEX_TURN = /^\s*(?:0[xX])?[0-9a-fA-F]{2,47}(?:[ \t:._-]+(?:0[xX])?[0-9a-fA-F]{2,47})*\s*$/;
 
+/** Digits a piece of only decimal digits needs: shorter ones ("500000", "1000000") are amounts. */
+const DECIMAL_PIECE_MIN = 8;
+/** A turn of one to three words, then one piece of hex ("next 504f905fac", "part: 006a3370"). Group 1 is the piece. */
+const LED_HEX_TURN = /^\s*(?:\p{L}+[:,]?\s+){1,3}(?:0[xX])?([0-9a-fA-F]{6,15})\s*[.!]?\s*$/u;
+
 /**
- * A turn that is only hex in pieces too short to be a run (findHexRuns), as one piece for the split-value tail; null
- * otherwise. Only a piece with both a digit and a letter starts a tail: an amount ("1000000") or a word ("decade")
- * typed as a whole reply is not part of a key. A tail already started takes any piece.
+ * A turn that is only hex in pieces too short to be a run (findHexRuns), or a few words and one such piece, as one
+ * piece for the split-value tail; null otherwise. A piece that could be part of a key has a digit and a letter, or is
+ * DECIMAL_PIECE_MIN+ decimal digits (a key may hold those): an amount ("1000000", "pay 500000") or a word ("decade")
+ * is not. Only such a piece starts a tail or follows words; a tail already started takes any piece of a hex-only turn,
+ * and after words also 8+ letters a-f.
  */
 function shortHexTurn(text: string, continuing: boolean): HexRun | null {
-  if (!SHORT_HEX_TURN.test(text)) return null;
-  const hex = text.replace(/0[xX](?=[0-9a-fA-F])/g, '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
-  if (hex.length < SHORT_PIECE_MIN || hex.length >= PARTIAL_HEX_REDACT) return null;
-  if (!continuing && !(/[a-f]/.test(hex) && /[0-9]/.test(hex))) return null;
-  return { start: text.search(/\S/), end: text.trimEnd().length, hex };
+  // In a started tail, also 8+ letters a-f: no English word is ("defaced", "acceded" are 7), "facade" is.
+  const keyLike = (hex: string) => (/[a-f]/.test(hex) && /[0-9]/.test(hex)) || (/^[0-9]+$/.test(hex) && hex.length >= DECIMAL_PIECE_MIN)
+    || (continuing && /^[a-f]+$/.test(hex) && hex.length >= DECIMAL_PIECE_MIN);
+  if (SHORT_HEX_TURN.test(text)) {
+    const hex = text.replace(/0[xX](?=[0-9a-fA-F])/g, '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+    if (hex.length < SHORT_PIECE_MIN || hex.length >= PARTIAL_HEX_REDACT) return null;
+    if (!continuing && !keyLike(hex)) return null;
+    return { start: text.search(/\S/), end: text.trimEnd().length, hex };
+  }
+  const led = LED_HEX_TURN.exec(text);
+  if (!led || !keyLike(led[1]!.toLowerCase())) return null;
+  const end = led.index + led[0].replace(/[\s.!]+$/, '').length;
+  return { start: end - led[1]!.length, end, hex: led[1]!.toLowerCase() };
 }
 
 export interface SplitHexResult {

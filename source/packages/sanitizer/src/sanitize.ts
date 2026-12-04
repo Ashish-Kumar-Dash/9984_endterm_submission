@@ -321,9 +321,9 @@ export class Sanitizer {
       return handle_id;
     };
     // 4a. A pasted segment that looks pasted on its own (an email between typed words) becomes its own $doc in
-    //     place, so the typed words around it stay the user's. It is found by its normalised text; if redaction
-    //     changed it, the whole-message heuristics below still catch it (every segment signal is also a
-    //     whole-message signal), only less precisely.
+    //     place, so the typed words around it stay the user's. It is found by its normalised text, redacted like
+    //     the message when redaction changed it; if it still cannot be found, the whole-message heuristics below
+    //     are the fallback (every segment signal is also a whole-message signal), only less precisely.
     let beforeSplit = redacted;
     let unlocated = false;
     // A pasted span that is not moved into a $doc stays in the user's words: the planner reads it as theirs (R9).
@@ -336,13 +336,24 @@ export class Sanitizer {
         pastedInline = true;
         continue;
       }
-      const at = beforeSplit.indexOf(seg);
+      let text = seg;
+      let at = beforeSplit.indexOf(seg);
+      if (at < 0) {
+        // Redaction changed the segment (a 32-byte value became [PENDING_HEX32_1]): redact it the same way and look
+        // for that. Only when every replacement lies wholly inside it; the doc keeps the redacted text.
+        const p = work.indexOf(seg);
+        const inside = p < 0 ? [] : reps.filter((r) => r.end > p && r.start < p + seg.length);
+        if (p >= 0 && inside.every((r) => r.start >= p && r.end <= p + seg.length)) {
+          text = applyReplacements(seg, inside.map((r) => ({ ...r, start: r.start - p, end: r.end - p })));
+          at = beforeSplit.indexOf(text);
+        }
+      }
       if (at < 0) {
         unlocated = true;
         pastedInline = true;
         continue;
       }
-      beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
+      beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text, signals })}${beforeSplit.slice(at + text.length)}`;
     }
     // 4b. The whole-message heuristics: the only defence when there are no paste events. With paste events the
     //     UI says what was typed, and typed text (a 6-line instruction list) is never quarantined (audit SEC-02),
