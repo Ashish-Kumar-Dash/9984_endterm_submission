@@ -272,6 +272,12 @@ Property tests for these follow in #273.
 invisible-character flags (`ZERO_WIDTH_REMOVED`, `TAG_CHARS_REMOVED`, `VARIATION_SELECTORS_REMOVED`, `BIDI_REMOVED`),
 pasted provenance across segments, the cross-turn secret buffers, and the EIP-55 `UNCHECKSUMMED` marking.
 
+**Rest of `resolver.ts`** (2026-12-04, lines 1-389 and 696-2422; 3,256 mutants without `StringLiteral`, 113 minutes
+with 8 runners): 1,973 killed, 1,049 survived, 234 not covered. Score 60.6 %, 65.3 % of covered ones. 241 survivors
+on 169 lines remove a check, nearly all inside `DeterministicResolver.resolve()`: the PREPARE / EXECUTE and drift
+gates (46 lines), recipient and amount choice (20), the token-guess, revoke and batch checks (15), limit / expiry /
+subject (16), asset and recipient resolution (13), and the clarification templates (31, mostly wording).
+
 ## Adversarial tests
 
 93 test files attack the system. They stay next to their code in `packages/*/test`.
