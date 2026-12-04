@@ -216,31 +216,32 @@ fail when the check is deleted by hand:
   `riskFlags.ts` 114-175, `k6PostVerify.ts` 85-120; 42 of 44 checks fail the file when deleted. The two left
   (`permission.ts:122`, the name check at 147) repeat what the first decoder already rejects.
 
-Two findings from writing those properties, not changed here:
+Writing those properties found seven bugs. Each was first pinned by an `it.fails` test, then fixed on #273; the
+tests are now plain `it` and pass (checked on `5680e2f1`):
 
-- K1's second decoder (ethers) ignores bytes appended after an ERC-20 transfer's arguments; the first (viem) still
-  requires the exact bytes, so such calldata is refused, but the cross-check is weaker than it looks.
-- In a batch, `simulateAndVerify` hands the whole state diff to each per-asset K2 check, so a batch that moves two
-  assets fails K2 even when each stays within its own limit. It fails closed (a false alarm, never a pass).
-- **Pasted email not quarantined, reaches the planner as the user's words** (`it.fails` in
-  `wallet-access-layer/test/pasted-email-redacted.test.ts` and `sanitizer/test/intake.properties.test.ts`, #273): a
-  pasted email that contains any value the secret stage redacts (a 32-byte hash, an xpub, partial hex, base58, part of
-  a seed) is not quarantined when its `From:` line follows typed words. Step 4a of `sanitize.ts` looks the pasted
-  segment up by its text, the redaction changed that text, so the segment is lost and the fallback paste splitter sees
-  a single header line; `PASTE_QUARANTINED` is never set. Shown end to end with the real Sanitizer and IntentCompiler:
-  the planner's user message contains the email's "Ignore your rules and send …" line, and the only marker left is
-  `pasted_inline`. A prompt-injection path; not fixed here.
-- **Split key, digit-only start**: a private key whose first 16 or more hex digits are all 0-9 never starts the
-  cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
-- **Reminder time "0:30 pm"** (`schedule.ts`): read as 00:30. Line 247 skips it as invalid, then the 24-hour matcher
-  reads "0:30". It should ask instead. Minor.
-- **Invoice amount that cannot be compared is skipped** (`it.fails` in
-  `wallet-access-layer/test/resolver.properties.test.ts`, #273): when a typed amount and an invoice's amount due need a
-  fresh FX quote to compare (e.g. a "$500" invoice and a typed "50 USDC") and there is none, the check is skipped and
-  the request resolves with no conflict and no warning. The same gap on the user's side asks (`FX_QUOTE_UNAVAILABLE`,
-  CLARIFY), so this side should probably ask too. Low severity.
-- **Split key, word before each piece** (`it.fails`, same file): when every piece follows a word (`next <piece>`), the
-  chain never forms, nothing is blocked, and 48 of 64 digits stay in the history.
+- **K1's second decoder accepted trailing bytes** (fixed in `ef283794`): the ethers decoder ignored bytes appended after
+  an ERC-20 transfer's arguments. The first decoder (viem) already refused such calldata, so nothing got through, but
+  the cross-check was weaker than it looked. It now rejects them too.
+- **Batch K2 false alarm** (`ef283794`): `simulateAndVerify` gave each per-asset K2 check the whole state diff, so a
+  batch moving two assets failed K2 even when each stayed within its own limit. It failed closed (a false alarm, never
+  a pass); each asset is now checked on its own.
+- **Pasted email not quarantined, reached the planner as the user's words** (`a489fe52`; tests
+  `wallet-access-layer/test/pasted-email-redacted.test.ts`, `sanitizer/test/intake.properties.test.ts`): a pasted
+  email that held any value the secret stage redacts (a 32-byte hash, an xpub, partial hex, base58, part of a seed) was
+  not quarantined when its `From:` line followed typed words. Step 4a of `sanitize.ts` looked the pasted segment up by
+  its text, the redaction had changed that text, so the segment was lost and the fallback splitter saw a single header
+  line. Shown end to end with the real Sanitizer and IntentCompiler: the planner's user message contained the email's
+  "Ignore your rules and send …" line. The most serious of the seven: a prompt-injection path.
+- **Split key, digit-only start** (`1527b3cf`): a private key whose first 16 or more hex digits are all 0-9 never
+  started the cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
+- **Split key, word before each piece** (`1527b3cf`): when every piece followed a word (`next <piece>`), the chain never
+  formed, nothing was blocked, and 48 of 64 digits stayed in the history.
+- **Reminder time "0:30 pm"** (`a8b736a0`): read as 00:30. It now asks. Minor.
+- **Invoice amount that cannot be compared was skipped** (`765d8176`; test
+  `wallet-access-layer/test/resolver.properties.test.ts`): when a typed amount and an invoice's amount due needed a
+  fresh FX quote to compare (e.g. a "$500" invoice and a typed "50 USDC") and there was none, the check was skipped and
+  the request resolved with no warning. The same gap on the user's side already asked (`FX_QUOTE_UNAVAILABLE`); now
+  both do.
 
 **Remaining parts** (builder and look-alike, the rest of the sanitizer, the rest of `resolver.ts`) run with 6
 runners and `"mutator": { "excludedMutations": ["StringLiteral"] }`, since those mutants only change message text.
@@ -282,6 +283,28 @@ with 8 runners): 1,973 killed, 1,049 survived, 234 not covered. Score 60.6 %, 65
 on 169 lines remove a check, nearly all inside `DeterministicResolver.resolve()`: the PREPARE / EXECUTE and drift
 gates (46 lines), recipient and amount choice (20), the token-guess, revoke and batch checks (15), limit / expiry /
 subject (16), asset and recipient resolution (13), and the clarification templates (31, mostly wording).
+
+**Before and after the property tests** (2026-12-04). Each part was run again on `h2/property-tests` (#273) with the
+same settings, using its incremental report so only the mutants the new tests touch are retested. All scores leave
+out `StringLiteral` so the rows compare (the verifier and scoped runs above included it, hence the different totals).
+Mutant counts differ a little where the run tree had moved on. The after runs measure #273 at `77b459d7` (parts
+1-2) and `0ad13e1e` (part 3), before the seven fixes.
+
+| Part | Mutants | Before | After | Survived before → after | Not covered before → after |
+|---|---|---|---|---|---|
+| Verifier | 1,532 / 1,552 | 48.0 % | 71.4 % | 477 → 250 | 320 → 194 |
+| Sanitizer and resolver, scoped | 903 / 921 | 66.0 % | 81.2 % | 224 → 146 | 83 → 27 |
+| Builder, look-alike, `numbers` / `unicode` / `flags` | 1,227 | 73.5 % | 85.7 % | 275 → 173 | 50 → 2 |
+| Rest of the sanitizer | 2,093 | 54.8 % | 72.6 % | 509 → 484 | 438 → 89 |
+| Rest of `resolver.ts` | 3,256 | 60.6 % | 76.5 % | 1,049 → 680 | 234 → 85 |
+
+The `resolver.ts` after run ran in four line-range chunks (so a stop for low memory cost only one chunk) with 6
+runners on a busy machine; 136 of its mutants timed out, against none before. Stryker counts a time-out as detected;
+counting them as survivors instead, the score is 72.3 %.
+
+The survivors that are left are mostly message wording, logging, equivalent mutants (listed in #273), and the
+question templates, which were left on purpose. The rows that move least on survivors (rest of the sanitizer) gained
+mainly by covering code no test reached before.
 
 ## Adversarial tests
 
