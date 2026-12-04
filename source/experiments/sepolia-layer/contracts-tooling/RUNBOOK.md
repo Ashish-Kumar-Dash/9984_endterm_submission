@@ -2,7 +2,7 @@
 
 This runbook documents the exact, safe procedure to deterministically deploy and verify `OutcomeAssertions.sol` on Sepolia (Chain ID `11155111`).
 
-Spec: `architecture_v3.md` §8.2 (assertions). Rules for this runbook:
+Spec: `docs/architecture.md` §8.2 (assertions). Rules for this runbook:
 - **Safety First**: Never pass `--private-key` on the command line or store private keys in `.env` files. Always use encrypted Foundry keystores (`--account <name>`).
 - **Deterministic CREATE2**: Deployed via the canonical EIP-2470 Singleton Factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with fixed salt `keccak256("ef-access-layer.OutcomeAssertions.v1")`.
 - **Chain Allowlist**: Strictly chain ID `11155111` (Sepolia) and `31337` (Anvil). Mainnet (`1`) is prohibited.

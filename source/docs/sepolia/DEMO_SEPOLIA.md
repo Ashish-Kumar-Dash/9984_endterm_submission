@@ -1,6 +1,6 @@
 # Live Demonstration Script: Ethereum Sepolia Testnet Layer
 
-This document is the official, end-to-end presentation and rehearsal guide for the Sepolia testnet live demonstration, written against the original v2.1 design (no longer in the repository; see [`architecture_v3.md`](../../architecture_v3.md) for the system as built). It covers pre-flight system checks, scripted execution of scenarios T1 through T5, live attack drills, expected outputs, failure fallbacks, and the on-chain public-disclosure notices.
+This document is the official, end-to-end presentation and rehearsal guide for the Sepolia testnet live demonstration, written against the original v2.1 design (no longer in the repository; see [`architecture.md`](../architecture.md) for the system as built). It covers pre-flight system checks, scripted execution of scenarios T1 through T5, live attack drills, expected outputs, failure fallbacks, and the on-chain public-disclosure notices.
 
 > [!IMPORTANT]
 > **Safety Notice**: This demonstration runs strictly against Ethereum Sepolia Testnet (`Chain ID: 11155111`) using isolated throwaway accounts. Private keys, seed phrases, and live secrets are never stored, displayed, or broadcast.

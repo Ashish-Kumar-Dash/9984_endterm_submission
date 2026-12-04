@@ -270,7 +270,7 @@ smart account (`atomic_supported`, `packages/ui/src/server.ts`; `packages/orches
 account, the default, gets no on-chain assertion: its request is built "simulation-only", and what catches a
 different outcome is K6, after mining. On Sepolia the contract at the configured address was built from an earlier
 version of this source and is not verified against it yet
-([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)); the Anvil runs
+([`docs/analysis/outcomeassertions-deployment.md`](analysis/outcomeassertions-deployment.md)); the Anvil runs
 deploy the current source.
 
 `assertPre` snapshots the pre-state into **EIP-1153 transient storage** — `tstore`, keyed by
@@ -355,7 +355,7 @@ ignores presentational attributes and has no layout, so those are modelled by ha
 transforms, `scale` and `zoom` are multiplied (`css:scaled-down` under 4 px, `transformScale`), `filter: invert()`
 flips the text colour against its background, letters spaced onto each other, a heavy blur, a `clip-path` with no area (`clipPathHides`), an empty opaque box stretched over the text (`css:covered`) and the
 options a closed drop-down does not show are all hidden. Each of these was read as visible until bug 68
-([`test/BUGS.md`](test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
+([`test/BUGS.md`](../test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
 
 Hidden text is not deleted — it is quarantined as a block with its `hidden_reasons`, so the reader never sees it as a
 candidate and the user can be told what was hidden and how. That is the WYSIWYR property ("what you see is what the
@@ -756,7 +756,7 @@ places a reviewer should examine.
    the Tier-2 path with account proofs enabled (on by default on Sepolia through `accountProofsOnBoot` in `packages/ui/src/server.ts`, turned off by `ACL_ACCOUNT_PROOFS=0`; the package default `accountProofs` is `false`) and a cross-check provider configured
    (`rpcBackendManager.ts` `accountProofsActive`), covering balance, nonce and contract code (`codeHash` in `provenAccountRead`); elsewhere a read is blinded and padded but not proved. §9 describes the proved path,
    not every read.
-4. **The pre-broadcast approval gate covers gateway traffic only.** `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`) wired into `rawTxValidator` (`packages/egress/src/index.ts`, with `recoverTransactionAddress`) checks signed `eth_sendRawTransaction` broadcasts against approved calls, recovered sender, fee cap and redemption/batch rules before forwarding; a wallet configured to use an external RPC instead of the gateway bypasses it ([`docs/SUBMISSION_EVIDENCE.md`](docs/SUBMISSION_EVIDENCE.md)).
+4. **The pre-broadcast approval gate covers gateway traffic only.** `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`) wired into `rawTxValidator` (`packages/egress/src/index.ts`, with `recoverTransactionAddress`) checks signed `eth_sendRawTransaction` broadcasts against approved calls, recovered sender, fee cap and redemption/batch rules before forwarding; a wallet configured to use an external RPC instead of the gateway bypasses it ([`docs/SUBMISSION_EVIDENCE.md`](SUBMISSION_EVIDENCE.md)).
 5. **The sandbox is the Node permission model.** `--permission`, a read allow-list, no code generation from strings, a
    memory cap and a timeout (`sandbox.ts` `runChild`) contain a malicious parser. That is not a VM, not seccomp, and not a
    defence against a kernel bug.

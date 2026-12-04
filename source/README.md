@@ -14,8 +14,8 @@ RPC gateway, a pre-broadcast gate checks the signed bytes before they reach a no
 destination, amount and calldata), the session key's redemption, an approved batch's self-call, or the session key's gas
 sweep is let out (`packages/ui/src/broadcast-gate.ts`). The model has no authority at any step.
 
-**Docs:** [`docs/README.md`](docs/README.md) indexes every current doc. The short system map is
-[`docs/architecture.md`](docs/architecture.md), the full as-built description is [`architecture_v3.md`](architecture_v3.md),
+**Docs:** [`docs/README.md`](docs/README.md) indexes every current doc. The as-built architecture is
+[`docs/architecture.md`](docs/architecture.md),
 and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the results: [`docs/reproducing.md`](docs/reproducing.md)). Decisions are in [`docs/DECISIONS.md`](docs/DECISIONS.md), and the rule registry is
 [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
@@ -321,7 +321,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ACL_CAST_PATH` | `~/.foundry/bin`, `~/.cargo/bin`, then `PATH` | Foundry `cast` for K1 |
 | `ACL_ANVIL` | `~/.foundry/bin`, then `PATH` | Foundry `anvil` for `pnpm anvil` |
 
-**Files** (defaults and protection in [`docs/architecture.md`](docs/architecture.md#state-on-disk))
+**Files** (defaults in [Environment variables](#environment-variables))
 
 | Variable | Default |
 |---|---|
@@ -384,7 +384,6 @@ their argument (`sepolia`/`anvil`).
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
 | `Dockerfile`, `docker/` | The whole app in one image: `docker/compose.yml` runs it, `docker/entrypoint.sh` starts each service ([Optional tools](#optional-tools), "Everything in Docker") |
 | `.demo/` | Files of the command-line demo (`runOrchestratedDemo.ts`); gitignored. The app's audit log is in `~/.acl` |
-| `architecture_v3.md` | The system as built, component by component |
 
 ## Packages
 
@@ -422,7 +421,7 @@ written as `\uXXXX` escapes.
 
 ## Existing components and components built for Heimdall
 
-See [`../docs/components.md`](../docs/components.md) for the full breakdown of existing components versus what the team built, what each component sees, and the signers and their limits. Prior art (Dual LLM, CaMeL, FIDES, Spotlighting) is cited in [`heimdall-novelty.md`](heimdall-novelty.md#prior-art-this-builds-on).
+See [`../docs/components.md`](../docs/components.md) for the full breakdown of existing components versus what the team built, what each component sees, and the signers and their limits. Prior art (Dual LLM, CaMeL, FIDES, Spotlighting) is cited in [`docs/heimdall-novelty.md`](docs/heimdall-novelty.md#prior-art-this-builds-on).
 
 ## Leaving this app: what the user keeps
 

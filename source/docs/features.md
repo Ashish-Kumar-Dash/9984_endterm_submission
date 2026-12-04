@@ -1,7 +1,7 @@
 # Features: what a user can do, and how each part works
 
 Moved here from the README (2026-11-20 docs audit; the text was the README as of commit `0c22b1e`). On 2026-11-24 the approval lines, the test-coverage table, the policy table and the request-shape notes were re-read against the code and the committed campaign rows; the rest was scanned for dead paths but not re-verified line by line. On 2026-12-03 the policy table was checked rule by rule against `packages/policy/src/policy.ts` at commit `65afe948`, and the text was reviewed for formal language. Design detail
-per component is in [`architecture.md`](architecture.md) and [`architecture_v3.md`](../architecture_v3.md).
+per component is in [`architecture.md`](architecture.md).
 
 ## Checklist
 

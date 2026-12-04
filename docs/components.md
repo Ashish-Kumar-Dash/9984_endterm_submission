@@ -159,4 +159,4 @@ These are ideas, not code. The handle-only planner and the quarantined reader fo
 (S. Willison, 2023) and **CaMeL** (Debenedetti et al., 2025). Provenance as a policy input follows CaMeL's
 capabilities and information-flow control (**FIDES**). The reader's datamarked windows are **Spotlighting** (Hines et
 al., 2024). Full citations, and what each one changed here:
-[`source/heimdall-novelty.md`, Prior art](../source/heimdall-novelty.md#prior-art-this-builds-on).
+[`source/docs/heimdall-novelty.md`, Prior art](../source/docs/heimdall-novelty.md#prior-art-this-builds-on).
