@@ -189,7 +189,7 @@ describe('the coverage guard does not stop ordinary messages', () => {
   });
 });
 
-// The demo's clarification step (docs/demo-script.md, step 1): a missing amount asks, the reply gives it, and the same
+// The demo's clarification step: a missing amount asks, the reply gives it, and the same
 // request goes on to the confirmation screen.
 describe('a missing detail is asked for, and the reply completes the request', () => {
   it('"pay Alice" asks how much; the reply "0.01 ETH" reaches the confirmation screen', async () => {
