@@ -294,6 +294,27 @@ describe('a typed amount is compared with the amount due on an attached invoice'
     }), RUNS);
   });
 
+  // BUG 7 (found here, to be fixed with the others at the end): when the invoice's amount cannot be converted to the
+  // payment's token (no fresh quote), resolver.ts:1613 skips the comparison (`docBase === null -> continue`): no
+  // conflict, no warning. The same gap on the user's side raises FX_QUOTE_UNAVAILABLE and asks. Fail closed: it should ask.
+  it.fails('an invoice amount that cannot be compared (no fresh quote) asks instead of passing', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 1, max: 999 }), fc.boolean(), (x, y, stale) => {
+      fc.pre(x !== y);
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [A],
+        tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+        fxQuotes: (stale ? { USDC: { ...usdcQuote, updated_at: NOW - 10_000 } } : {}) as never, nowUnixSec: NOW, fxMaxStaleSec: 3600,
+      });
+      const table = new HandleTable('s');
+      const intake = intakeOf(1, 'send $amt_1 to $contact_1', [h.alice!, { id: '$amt_1', kind: 'AMOUNT', raw: x + ' USDC', decimal: String(x), unit: 'USDC', label: 'USER' } as never]);
+      table.ingestIntake(intake);
+      const base = transfer('$contact_1', '$amt_1');
+      const intent = { ...base, action: 'TRANSFER_ERC20', slots: { ...base.slots, asset: { kind: 'symbol', value: 'USDC' } } } as IntentIR;
+      const r = resolver.resolve(intent, intake, table, { '$doc_1': invoice('$' + y) as never });
+      expect(r.status).not.toBe('RESOLVED');
+    }), { numRuns: 20 });
+  });
+
   it('an ETH payment is compared with a dollar invoice at the fresh ETH price', () => {
     const ethQuote = { ...usdcQuote, quote_currency: 'ETH', rate_scaled: '200000000000', rate_display: '2000' };
     fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 1, max: 999 }), (x, y) => {
@@ -311,5 +332,103 @@ describe('a typed amount is compared with the amount due on an attached invoice'
         else expect(r.conflict_fields ?? [], eth + ' ETH vs ' + dollars).not.toContain('amount_document');
       }
     }), RUNS);
+  });
+});
+
+describe('batches, zero amounts, guessed tokens and balances', () => {
+  const B2 = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
+  const book = [{ contact_id: 'c-alice', label: 'Alice', address: A }, { contact_id: 'c-bob', label: 'Bob', address: B }, { contact_id: 'c-carol', label: 'Carol', address: B2 }];
+  const contact = (n: number) => ({ id: `$contact_${n}`, kind: 'CONTACT', contact_id: book[n - 1]!.contact_id, display_label: book[n - 1]!.label, label: 'ADDRESS_BOOK' });
+  const amt = (n: number, dec: string, unit?: string) => ({ id: `$amt_${n}`, kind: 'AMOUNT', raw: unit ? `${dec} ${unit}` : dec, decimal: dec, ...(unit ? { unit } : {}), label: 'USER' });
+  const sym = (value: string) => ({ kind: 'symbol', value }) as const;
+  const runWith = (text: string, handles: unknown[], intent: Partial<IntentIR> & { slots: Record<string, unknown> }, balances?: Record<string, bigint>) => {
+    const resolver = new DeterministicResolver({
+      configuredChain: 'ethereum', userAddress: USER, addressBook: book, pastCounterparties: [A, B, B2],
+      tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+      ...(balances ? { accountBalances: balances } : {}),
+    });
+    const table = new HandleTable('s');
+    const intake = intakeOf(1, text, handles as SanitizedIntake['handles']);
+    table.ingestIntake(intake);
+    return resolver.resolve({ version: 'I2.v2', mode: 'EXECUTE', action: 'BATCH', ambiguity_flags: [], ...intent } as IntentIR, intake, table);
+  };
+  const itemArb = fc.record({ token: fc.constantFrom('ETH', 'USDC'), units: fc.integer({ min: 1, max: 50 }) });
+
+  it('a batch is checked against the balance of each token it moves, all its items together', () => {
+    fc.assert(fc.property(fc.array(itemArb, { minLength: 2, maxLength: 3 }), fc.integer({ min: 0, max: 120 }), fc.integer({ min: 0, max: 120 }), (items, ethBal, usdcBal) => {
+      const scale = { ETH: 10n ** 18n, USDC: 10n ** 6n } as const;
+      const handles = items.flatMap((it, i) => [contact(i + 1), amt(i + 1, String(it.units), it.token)]);
+      const text = items.map((_, i) => `$amt_${i + 1} to $contact_${i + 1}`).join(' and ');
+      const batch = items.map((it, i) => ({ action: it.token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20', recipient: handleSlot(`$contact_${i + 1}`), amount: handleSlot(`$amt_${i + 1}`), asset: sym(it.token), spender: null }));
+      const r = runWith(`send ${text}`, handles, { slots: { batch } }, { ETH: BigInt(ethBal) * scale.ETH, USDC: BigInt(usdcBal) * scale.USDC });
+      const total = (t: 'ETH' | 'USDC') => items.filter((x) => x.token === t).reduce((s, x) => s + x.units, 0);
+      const short = total('ETH') > ethBal || total('USDC') > usdcBal;
+      expect(r.resolver_flags.includes('INSUFFICIENT_BALANCE'), `${show(items)} eth ${ethBal} usdc ${usdcBal}`).toBe(short);
+      const oneToken = items.every((x) => x.token === items[0]!.token);
+      if (oneToken) expect(r.slots.amount?.value, 'one-token batch total').toBe(BigInt(total(items[0]!.token as 'ETH' | 'USDC')) * scale[items[0]!.token as 'ETH' | 'USDC']);
+      else expect(r.slots.amount ?? null, 'no total across tokens').toBeNull();
+      expect(r.slots.recipient?.value).toBe(A);
+      expect(r.slots.asset?.symbol).toBe(items[0]!.token);
+    }), RUNS);
+  });
+
+  it('an approval in a batch moves nothing, so it never counts against the balance', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 50 }), fc.integer({ min: 51, max: 10_000 }), (pay, allowance) => {
+      const handles = [contact(1), amt(1, String(pay), 'USDC'), contact(2), amt(2, String(allowance), 'USDC')];
+      const r = runWith('send $amt_1 to $contact_1 and approve $contact_2 for $amt_2', handles, { slots: { batch: [
+        { action: 'TRANSFER_ERC20', recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('USDC'), spender: null },
+        { action: 'APPROVE', recipient: null, spender: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym('USDC') }] } }, { ETH: 0n, USDC: 50n * 10n ** 6n });
+      expect(r.resolver_flags, show(r.resolver_flags)).not.toContain('INSUFFICIENT_BALANCE');
+    }), RUNS);
+  });
+
+  it('a transfer of zero, single or in a batch, is never prepared', () => {
+    fc.assert(fc.property(fc.constantFrom('ETH', 'USDC'), fc.boolean(), (token, inBatch) => {
+      const action = token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+      const r = inBatch
+        ? runWith('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [contact(1), amt(1, '0', token), contact(2), amt(2, '1', token)], { slots: { batch: [
+          { action, recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym(token), spender: null },
+          { action, recipient: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym(token), spender: null }] } })
+        : runWith('send $amt_1 to $contact_1', [contact(1), amt(1, '0', token)], { action: action as IntentIR['action'], slots: { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym(token) } });
+      expect(r.resolver_flags).toContain('AMOUNT_ZERO');
+      expect(r.status).not.toBe('RESOLVED');
+    }), RUNS);
+  });
+
+  it('a bare number paid in a token the words never name is a guess, single or in a batch; named, it is not', () => {
+    fc.assert(fc.property(fc.constantFrom('ETH', 'USDC'), fc.integer({ min: 1, max: 99 }), fc.boolean(), fc.boolean(), (token, n, inBatch, named) => {
+      const action = token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+      const word = named ? ` ${token.toLowerCase()}` : '';
+      const r = inBatch
+        ? runWith(`send $amt_1${word} to $contact_1 and $amt_2${word} to $contact_2`, [contact(1), amt(1, String(n)), contact(2), amt(2, String(n + 1))], { slots: { batch: [
+          { action, recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym(token), spender: null },
+          { action, recipient: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym(token), spender: null }] } })
+        : runWith(`send $amt_1${word} to $contact_1`, [contact(1), amt(1, String(n))], { action: action as IntentIR['action'], slots: { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym(token) } });
+      if (named) expect(r.resolver_flags, `${token} ${inBatch}`).not.toContain('MISSING_REQUIRED_SLOT');
+      else {
+        expect(r.resolver_flags, `${token} ${inBatch}`).toContain('MISSING_REQUIRED_SLOT');
+        expect(r.status).not.toBe('RESOLVED');
+      }
+    }), RUNS);
+  });
+
+  it('a batch item the words never asked for asks; a list under a single action is a batch (two or more) or asks (one)', () => {
+    fc.assert(fc.property(fc.constantFrom('APPROVE', 'GRANT_PERMISSION', 'REVOKE_APPROVAL'), fc.constantFrom<IntentIR['action']>('TRANSFER_NATIVE', 'TRANSFER_ERC20'), (extra, single) => {
+      const handles = [contact(1), amt(1, '1', 'ETH'), contact(2), amt(2, '2', 'USDC')];
+      const pay = { action: 'TRANSFER_NATIVE', recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('ETH'), spender: null };
+      const sneaky = runWith('send $amt_1 to $contact_1 and $amt_2 to $contact_2', handles, { slots: { batch: [pay,
+        { action: extra, recipient: null, spender: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym('USDC') }] } });
+      expect(sneaky.resolver_flags).toContain('ACTION_NOT_IN_REQUEST');
+      expect(sneaky.status).not.toBe('RESOLVED');
+      // A list of two or more under a transfer action is taken as the batch it is (both payments kept, never folded into one).
+      const second = { action: 'TRANSFER_ERC20', recipient: handleSlot('$contact_2'), amount: handleSlot('$amt_2'), asset: sym('USDC'), spender: null };
+      const listed = runWith('send $amt_1 to $contact_1 and $amt_2 to $contact_2', handles, { action: single, slots: { ...pay, batch: [pay, second] } });
+      expect(listed.action).toBe('BATCH');
+      expect(listed.slots.batch?.map((b) => b.recipient?.value)).toEqual([A, B]);
+      // A list of one under a single action is not that action: ask.
+      const folded = runWith('send $amt_1 to $contact_1', handles.slice(0, 2), { action: single, slots: { ...pay, batch: [pay] } });
+      expect(folded.conflict_fields, show([folded.status, folded.resolver_flags])).toContain('action');
+      expect(folded.status).not.toBe('RESOLVED');
+    }), { numRuns: 20 });
   });
 });
