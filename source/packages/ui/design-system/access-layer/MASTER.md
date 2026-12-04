@@ -1,4 +1,4 @@
-# Heimdall access-layer UI: decisions (read this first; it overrides the generated data below)
+# Heimdall UI: decisions (read this first; it overrides the generated data below)
 
 The generated recommendation below was filtered, not adopted. The UI uses the following:
 
@@ -36,7 +36,7 @@ The generated recommendation below was filtered, not adopted. The UI uses the fo
 
 ---
 
-**Project:** Access Layer
+**Project:** Heimdall
 **Category:** Fintech/Crypto
 **Design Dials:** Variance 4/10 (Balanced / Modern) | Motion 4/10 (Standard) | Density 6/10 (Standard)
 
