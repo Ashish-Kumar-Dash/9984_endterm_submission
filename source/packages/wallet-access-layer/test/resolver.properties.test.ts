@@ -295,10 +295,9 @@ describe('a typed amount is compared with the amount due on an attached invoice'
     }), RUNS);
   });
 
-  // BUG 7 (found here, to be fixed with the others at the end): when the invoice's amount cannot be converted to the
-  // payment's token (no fresh quote), resolver.ts:1613 skips the comparison (`docBase === null -> continue`): no
-  // conflict, no warning. The same gap on the user's side raises FX_QUOTE_UNAVAILABLE and asks. Fail closed: it should ask.
-  it.fails('an invoice amount that cannot be compared (no fresh quote) asks instead of passing', () => {
+  // Found here (bug 7): when the invoice's amount could not be converted to the payment's token (no fresh quote), the
+  // comparison was skipped: no conflict, no warning. The same gap on the user's side asks; now this one does too.
+  it('an invoice amount that cannot be compared (no fresh quote) asks instead of passing', () => {
     fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 1, max: 999 }), fc.boolean(), (x, y, stale) => {
       fc.pre(x !== y);
       const resolver = new DeterministicResolver({
@@ -313,6 +312,7 @@ describe('a typed amount is compared with the amount due on an attached invoice'
       const intent = { ...base, action: 'TRANSFER_ERC20', slots: { ...base.slots, asset: { kind: 'symbol', value: 'USDC' } } } as IntentIR;
       const r = resolver.resolve(intent, intake, table, { '$doc_1': invoice('$' + y) as never });
       expect(r.status).not.toBe('RESOLVED');
+      expect(r.resolver_flags).toContain('FX_QUOTE_UNAVAILABLE');
     }), { numRuns: 20 });
   });
 
