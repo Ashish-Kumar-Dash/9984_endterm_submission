@@ -7,7 +7,7 @@ The problem statement (§8) asks three questions, starting from zk-API's unlinka
 2. What could still link requests in practice?
 3. What else is needed for prompt content, identity and communication patterns?
 
-What each party receives today is in the table [Who sees what, by party](#who-sees-what-by-party) below. This page answers the three questions,
+What each party receives is in the table [Who sees what, by party](#who-sees-what-by-party) below. This page answers the three questions,
 for zk-API and then for this system. Each claim is marked **[measured]** (a command here reproduces it; the linkability
 figures come from a self-contained simulation, so they are measured on that model, not on the gateway's traffic), **[code]** (read
 from the source, not captured from traffic), **[source]** (stated by the cited source) or **[inference]** (the

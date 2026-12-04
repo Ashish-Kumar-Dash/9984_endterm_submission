@@ -5,7 +5,7 @@ per component is in [`architecture.md`](architecture.md).
 
 ## Checklist
 
-Checked means done and working in the app today, or blocked on purpose where that is the goal. Each line says what
+Checked means done and working in the app, or blocked on purpose where that is the goal. Each line says what
 works and what does not; "verified" notes say how it was checked.
 
 ### Core wallet tasks (4 headline flows)
@@ -231,7 +231,7 @@ The 3,110-attack injection campaign is committed and summarised in
   (`CONTACT_CHANGED`) (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The new request's `request.received` and
   `intent.proposed` audit events carry `{source: 'RETRY', retry_of}`, linking it to the original.
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
-  events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
+  listed event types. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
   chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
   packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back. In the app, the **Audit** tab shows

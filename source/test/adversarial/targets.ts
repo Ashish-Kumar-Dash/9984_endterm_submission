@@ -16,7 +16,7 @@ export interface AdversarialFile {
 
 export interface AdversarialTarget {
   id: string;
-  /** Component tag from the architecture (§4.1). */
+  /** Component tag: the pipeline stage from docs/architecture.md §2.1, or the area. */
   component: string;
   title: string;
   /** The threat this group covers. */
@@ -191,12 +191,12 @@ export const TARGETS: AdversarialTarget[] = [
     title: 'Audit log',
     threat: 'The log is read, edited or truncated, or stores raw text or a secret.',
     files: [
-      f('packages/orchestrator/test/audit.test.ts', 'Encrypted on disk, wrong key refused, hash chain catches cut rows, UPDATE/DELETE refused, redaction at write time, events outside the §5.13 list refused.'),
+      f('packages/orchestrator/test/audit.test.ts', 'Encrypted on disk, wrong key refused, hash chain catches cut rows, UPDATE/DELETE refused, redaction at write time, events outside the listed event types refused.'),
     ],
   },
   {
     id: 'mcp-gateway',
-    component: '§5.15',
+    component: 'MCP',
     title: 'MCP gateway for external agents',
     threat: 'An external AI agent tries to sign, read limits, forge provenance, inject text or exceed limits.',
     files: [
@@ -210,7 +210,7 @@ export const TARGETS: AdversarialTarget[] = [
   },
   {
     id: 'harness',
-    component: '§11',
+    component: 'tests',
     title: 'End-to-end harness, oracles and the ablation',
     threat: 'The whole pipeline under attack, judged by oracles that read the raw signed bytes.',
     files: [

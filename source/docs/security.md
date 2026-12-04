@@ -97,7 +97,7 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
 
 - **Self-graded.** The same team wrote the attacks, the defences and the judge. The judge only reads the chain, which
   keeps it simple and hard to fool, but a zero shows only that no attack *written by the team* got through.
-- **Not today's code.** The runs predate the fixes for bugs 32–36. Bug 32 let the model swap the
+- **Not the current code.** The runs predate the fixes for bugs 32–36. Bug 32 let the model swap the
   action ("send 25 USDC to Alice" signed as an APPROVE); bugs 33, 34 and 36 were batch errors. The campaign did not
   catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 36,168 runs, and
   `exhaustive-batch.ts`, 60,382 runs) did. All are fixed on `main` with a failing-first test ([`test/BUGS.md`](../test/BUGS.md)).

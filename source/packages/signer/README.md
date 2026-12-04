@@ -1,8 +1,6 @@
 # @acl/signer
 
-**Owner:** H2 (adapters) + BC2 (signer process)
-
-[10-11] signer adapters (Sec. 5.12). One interface, three signers, so the same pipeline runs in the demo, CI and the harness.
+[10-11] signer adapters ([`docs/architecture.md`](../../docs/architecture.md) §8.4). One interface, three signers, so the same pipeline runs in the demo, CI and the harness.
 
 - **Produces:** signed artifacts
 - **Consumes:** I5 payload, approval digest
@@ -20,7 +18,7 @@ K6 is not run here: the orchestrator runs it after `sign()` returns (`packages/o
 | Adapter | Where it runs | Key | Signs with |
 |---|---|---|---|
 | `MetaMaskAdapter` | The UI page (`packages/ui/app/wallet.ts`), through EIP-1193 | In MetaMask; never enters Heimdall code | `eth_sendTransaction`, `wallet_sendCalls`, `eth_signTypedData_v4`, `wallet_requestExecutionPermissions` (ERC-7715 grant) |
-| `SessionKeyAdapter` | Orchestrator, as a client | In BC2's signer process | `signRedemption({ payload, approval_digest, policy_snapshot, render_model, tx })`, then broadcasts |
+| `SessionKeyAdapter` | Orchestrator, as a client | In the separate signer process [S] | `signRedemption({ payload, approval_digest, policy_snapshot, render_model, tx })`, then broadcasts |
 | `AnvilTestSigner` | Tests and harness only | Anvil's public test accounts | Locally, chain 31337 only |
 
 ## Outcomes
@@ -32,13 +30,13 @@ K6 is not run here: the orchestrator runs it after `sign()` returns (`packages/o
 **`ATOMIC_UNSUPPORTED`:** the wallet cannot run the batch atomically, so nothing was sent. The adapter never drops the assertions by
 itself, because that would change what was approved. The orchestrator ends the request as `FAILED` with that code
 (`Orchestrator.confirm` in `packages/orchestrator/src/pipeline.ts`). Rebuilding without assertions and asking the user again
-(Sec. 5.9) is not built.
+is not built.
 
 ## Guards
 
 - **All paths:** refuse when the provider is on a different chain than the payload.
 - **MetaMask batch:** `atomicRequired: true`, only after `wallet_getCapabilities` reports `supported` or `ready`.
-- **MetaMask typed data:** the signature must recover to the user's address (Sec. 5.11).
+- **MetaMask typed data:** the signature must recover to the user's address.
 - **Session key:** needs `ALLOW_AUTO` within scope before contacting the signer, refuses when the gas price is above the
   approved fee cap (`FEE_CAP_EXCEEDED`), and will not broadcast signed bytes that differ from the payload.
 
@@ -60,7 +58,7 @@ mnemonic never reach the bundle. The main entry does not export it.
 ## Status & open items
 
 - **Built:** `SessionSignerProcess` (`processManager.ts`) implements `SignerProcessClient` with `PolicySnapshot` (`adapter.ts`), `AnvilTestSigner` supports `BATCH` (`execute`), and `MetaMaskAdapter.callsStatus` reads batch receipts. The session path handles single redemption transactions.
-- **Not tested here:** a real MetaMask. The adapter's tests use a fake EIP-1193 wallet. The ERC-7715 grant path has not been run against a real MetaMask on Sepolia; what MetaMask reports for atomic support on each chain is a Sec. 18.3 spike.
+- **Not tested here:** a real MetaMask. The adapter's tests use a fake EIP-1193 wallet. The ERC-7715 grant path was run once against a real MetaMask on Sepolia, ETH only ([`docs/sepolia/SESSION_LIVE_RESULTS.md`](../../docs/sepolia/SESSION_LIVE_RESULTS.md)). What MetaMask reports for atomic support on each chain has not been surveyed.
 
 ## Tests
 

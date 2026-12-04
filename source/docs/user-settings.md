@@ -179,7 +179,8 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`
   and `SESSION_AUTO`. Never offered: `REMOTE_WITH_PREVIEW` (the app's model client is local-only). `TOR` is offered;
-  Tor itself starts only when chosen.
+  Tor itself starts only when chosen; how it is started, and what to install, is in
+  [`README.md`, Optional tools](../README.md#optional-tools).
 - Transcripts is live: switching it reopens the audit log with `auditLogOptions(privacy)` and starts a new conversation.
 
 ## PolicyInput changes (proposal 1 in `INTERFACE_CHANGES.md`)

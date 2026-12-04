@@ -1,13 +1,11 @@
 # @acl/resolver-bridge
 
-**Owner:** H2 (plumbing), AI1 (intent checks), AI2 (reader post-rules)
-
-[5] resolver (Sec. 5.6).
+[5]→[6] bridge from the resolver to the policy engine ([`docs/architecture.md`](../../docs/architecture.md) §7.1).
 
 - **Produces:** `PolicyInput` (D-011)
-- **Consumes:** the output of AI1's resolver in #7
+- **Consumes:** the output of the resolver (`wallet-access-layer`, `DeterministicResolver`)
 
-AI1's `DeterministicResolver` in #7 already does the resolving: contacts, units, look-alikes, drift, literal corroboration. This
+`DeterministicResolver` already does the resolving: contacts, units, look-alikes, drift, literal corroboration. This
 package therefore does not repeat it; it holds the bridge from that output to the shared `PolicyInput`, so the policy engine [6] makes
 the decision.
 

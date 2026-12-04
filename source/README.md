@@ -68,11 +68,11 @@ pnpm heimdall
 |---|---|---|
 | Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
-| Reproduce the failures in one command: the attack table with its cost, the exhaustive sweeps, bugs 45, 58 and 111 | Node, pnpm | `pnpm install`, `pnpm repro` (1.5–3.5 min on 16 cores, depending on load; `--quick` skips the slow sweeps) |
+| Reproduce the failures in one command: the attack table with its cost, the exhaustive sweeps, bugs 45, 58 and 111 | Node, pnpm | `pnpm install`, `pnpm repro` (1.5–3.5 min on a 16-core machine, depending on load; `--quick` skips the slow sweeps) |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
-| The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
-| The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
-| The whole app in one container, nothing else installed | Docker (linux/amd64) and the GGUF | "Everything in Docker" in §6 |
+| The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | [3. Configure the model](#3-configure-the-model), then [Run on a local Anvil chain](#run-on-a-local-anvil-chain) |
+| The app on Sepolia | + MetaMask with Sepolia ETH | [3. Configure the model](#3-configure-the-model), then [Run on Sepolia](#run-on-sepolia-the-default) |
+| The whole app in one container, nothing else installed | Docker (linux/amd64) and the GGUF | "Everything in Docker" in [Optional tools](#optional-tools) |
 
 ### 2. Install
 
@@ -108,7 +108,7 @@ Then edit `.env` (it is gitignored). The provider is already llama.cpp (`ACL_LLM
 | Variable | Set it to | Why |
 |---|---|---|
 | `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) | `pnpm llama` loads it |
-| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"` | `llama-server` is started with it and the model client refuses a llama-server without one (§5.15), so no other local program can use the model |
+| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"` | `llama-server` is started with it and the model client refuses a llama-server without one, so no other local program can use the model |
 
 Optional, all read by `pnpm llama`:
 
@@ -227,6 +227,7 @@ To switch networks from the page's header instead, start the server with
 | **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
 | **First-run settings** in the terminal (preset, limits, privacy) | `pnpm settings`, or the gear icon in the UI |
 | **No model at all** (the stub planner, for the pipeline's spine) | `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` |
+| **Tor** for privacy mode (Settings, _Broadcast: Through Tor_) | Tor must listen on `127.0.0.1:9050` (or on the `tor_proxy` address in the settings file). When Tor is selected, the API server and `pnpm app:*` start it if nothing listens there, from `source/.cache/tor/bin/tor.exe` with `source/.cache/tor/torrc`; `pnpm tor` does the same by hand (`packages/ui/scripts/tor.ts`). On other systems, or without that file, start Tor yourself (for example the Tor Expert Bundle, or the `tor` service). While Tor is selected and unreachable, every outside RPC request fails closed. The Docker image includes Tor |
 | **Terminal UI** for exercising the pipeline by hand | `pnpm tui`, then `/help` |
 | **Command-line demo** | `pnpm demo` (Anvil, stubs) |
 | **Read the audit log** without the app: what the model proposed, what the user authorised, what was signed and what left this computer | `pnpm audit:log report [out-dir]` writes `ledger.md` and `ledger.json`; `pnpm audit:log verify` checks the hash chain; `pnpm audit:log export` prints every event as JSONL (`packages/ui/scripts/audit-log.ts`). The **Audit** tab in the UI shows the same ledger |
@@ -408,16 +409,14 @@ written as `\uXXXX` escapes.
 | `signer` | [10–11] | MetaMask adapter, session-key adapter and its separate signer process [S], Anvil test signer (test builds only). K6 itself is in `verifier` and is run by the orchestrator |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, the ERC-7715 permission-request spike page, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, the privacy receipt under each reply, panels, MetaMask, network switch, developer trace page |
 | `help` | help mode | The user manual's sections and their BM25 search, the error catalogue, the recent outcomes as catalogue codes, and the backup route for a help question; code only (the answerer is in `wallet-access-layer/src/help.ts`) |
-| `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
-| `attackgen` | §11.4b | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat and document channels |
-| `harness` | §11 | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
-| `ablation` | §11 | The layer-by-layer attack table |
+| `mcp-gateway` | external agents | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
+| `attackgen` | tests | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat and document channels |
+| `harness` | tests | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
+| `ablation` | tests | The layer-by-layer attack table |
 | `devtui` | dev tool | A terminal UI for testing by hand |
-| `help` | — | Help mode: the error catalogue, the user manual's sections and their retrieval, and the help route; code only, no model |
 | `cli` | setup | The interactive `heimdall` setup and launcher CLI (`pnpm heimdall`; installers in [`installer/`](installer/README.md)) |
 
 ## Existing components and components built for Heimdall
@@ -463,21 +462,11 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 
 ## Known limits and open bugs
 
-**Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
+**Environment issues:**
 
-1. **Fixed: builds could predict a different CREATE2 address for `OutcomeAssertions`** (e.g.
-   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc` under
-   WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
-   `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
-   checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
-2. **Closed: the Sepolia `OutcomeAssertions` code is this source's build.** The old address
-   `0x1495188052DeeF78c8772e438173419c7534bD21` held an older source. It was redeployed by CREATE2 to `0x8a1141408359B0418B464Da748Ed9560CD9aBcF3` ([`0xa0c28d11…`](https://sepolia.etherscan.io/tx/0xa0c28d11df3a9c56933d288a38683244e8badd95f7697e57e2bcc847930d2b9a)).
-   Check it with `node packages/assertions/scripts/check-deployment.ts` (byte-for-byte `MATCH`); source on [Sourcify](https://repo.sourcify.dev/11155111/0x8a1141408359B0418B464Da748Ed9560CD9aBcF3).
-   Deploying needs about 5.5M gas on Sepolia; `forge script` simulates about 0.85M and runs out of gas, so send it
-   with `cast send … --gas-limit 7000000`.
-3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
+1. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
-**Other known limitations (some **Not implemented**):**
+**Other known limitations** (some not implemented):
 
 1. **ENS on Sepolia is a read before confirmation.** A `.eth` name the user typed in the message, or a visible `.eth` candidate selected by the planner or reader from a document, is resolved on chain through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`) before confirmation, so the read provider sees the name even if the user never signs. Hidden or unselected document `.eth` names are not looked up. The lookup is
    not padded with decoys and carries the user's IP address unless Tor is on; the Audit tab lists it as an ENS name lookup. On Anvil the

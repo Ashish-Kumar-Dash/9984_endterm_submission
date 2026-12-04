@@ -7,9 +7,9 @@ code. It only changes who can read the prompt.
 
 | `kind` | Where | Key | Prompt leaves the device? |
 |---|---|---|---|
-| `llamacpp` (default) | llama-server on `127.0.0.1:8080` | required (§5.15) | no |
+| `llamacpp` (default) | llama-server on `127.0.0.1:8080` | required | no |
 | `ollama` | Ollama on `127.0.0.1:11434`, needs `model` (e.g. `qwen3:4b`) | none | no |
-| `remote` | any OpenAI-compatible API over `https`, or a relay on `127.0.0.1` that forwards to one (e.g. a zkAPI client, §9.6); needs `model` | required unless the relay is local | yes |
+| `remote` | any OpenAI-compatible API over `https`, or a relay on `127.0.0.1` that forwards to one (e.g. a zkAPI client, [`PRIVACY.md`](PRIVACY.md)); needs `model` | required unless the relay is local | yes |
 
 What the running app can reach: `llamacpp` and `ollama` only. `remote` works when code builds the client itself (the
 first example below, and `packages/wallet-access-layer/test/providers.test.ts`); the app refuses it (see Limits).
@@ -69,7 +69,7 @@ question, as for any other model failure.
 - **What the provider still sees.** It sees the user's own words, apart from contact labels and the values above: the
   reason for a payment, names that are not in the address book, and writing style. That is why the preview exists.
 - **What the provider learns about the user.** A remote provider learns the user's IP address and request timing. Tor
-  or a zkAPI relay addresses that (§9.6).
+  or a zkAPI relay addresses that ([`PRIVACY.md`](PRIVACY.md)).
 - **Strict JSON-schema mode.** Remote providers that enforce strict JSON-schema mode may reject schemas with optional
   fields. The request then fails and the planner asks a clarification question; nothing unsafe is sent or accepted.
 - **Recordings.** A recording made against a non-default provider has its own fingerprint (provider and model are part

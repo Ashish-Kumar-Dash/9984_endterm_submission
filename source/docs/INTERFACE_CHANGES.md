@@ -1,8 +1,9 @@
 # Proposed interface changes
 
-Proposals for the interface owner. A proposal is implemented only after the owner accepts it; each entry states its current status.
+Proposed changes to the shared interfaces (`@acl/interfaces` and the API between the UI and the orchestrator). A
+proposal is implemented only after it is accepted; each entry states its current status.
 
-## PolicyInput (`@acl/interfaces`, owner H1), raised by H2
+## PolicyInput (`@acl/interfaces`)
 
 ### 1. Add `pasted` to sensitive slots
 
@@ -52,7 +53,7 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 - **Impact.** `rules.ts` and INVARIANTS.md regenerated (R15's outcome column). The C4 reference policy could add the
   near tier, with a property that `near_lookalike` is never ALLOW_AUTO.
 
-## I5 UnsignedPayload and SignOutcome (owner BC1/BC2), raised for session permissions
+## I5 UnsignedPayload and SignOutcome (for session permissions)
 
 ### 1. `PERMISSION_REQUEST` payload and `GRANTED` outcome
 
@@ -90,7 +91,9 @@ Proposals for the interface owner. A proposal is implemented only after the owne
 - **Impact.** `policy-input.ts`, `rules.ts`, `invariants.ts` (R18, docs regenerated), `@acl/policy`, the bridge's
   `PolicyContext.user_preferences`, the orchestrator's `Settings.preferences`, `schemas/policy.PolicyInput.schema.json`.
 
-## PolicyInput `recipient_is_grant_recipient` (owner H1), raised by H2 (bug 108)
+## PolicyInput `recipient_is_grant_recipient` (bug 108)
+
+- **Status.** Implemented on `main` (`recipient_is_grant_recipient` in `packages/interfaces/src/policy-input.ts`).
 
 - **Problem.** In the live MetaMask session test on Sepolia, R9 refused to auto-sign a payment inside the session
   grant only because its recipient was a contact saved from a paste (`ADDRESS_BOOK_FROM_EXTERNAL`). Yet the user had
@@ -105,11 +108,11 @@ Proposals for the interface owner. A proposal is implemented only after the owne
   policy, audit and C4 could no longer see that it was pasted.
 - **Impact.** `policy-input.ts`, `invariants.ts` (R9 text and inputs; `docs/INVARIANTS.md` regenerated),
   `schemas/policy.PolicyInput.schema.json`, `@acl/policy` R9, the bridge, the orchestrator. Optional, so existing
-  producers and the C4 arbitraries are unchanged. Raised by H2 for the deadline; please review this commit separately.
+  producers and the C4 arbitraries are unchanged.
 
-## Submit segments `quote` marker (UI → orchestrator), raised by H2
+## Submit segments `quote` marker (UI → orchestrator)
 
-- **Status.** Implemented on `fix/privacy-proposals`.
+- **Status.** Implemented on `main` (`quote` in the `/api/submit` schema, `packages/ui/src/server.ts`).
 - **Problem.** The help route left out a quoted reply by guessing: any pasted segment whose lines all start with ">"
   counted as a quote, so a "> " email thread pasted from elsewhere was treated like the Quote button's text.
 - **Change.** A segment may carry `quote: true` (`/api/submit` schema `z.literal(true).optional()`;
