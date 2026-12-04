@@ -81,6 +81,7 @@ describe('config-writer', () => {
       expect(env1.ACL_LLM_URL).toBe('http://127.0.0.1:11434');
       expect(env1.ACL_LLM_MODEL).toBe('qwen3:4b-instruct-2507-q4_K_M');
       expect(env1.ACL_LLAMA_GPU).toBe('on');
+      expect(env1.ACL_LLM_TIMEOUT_MS).toBe('300000');
       expect(env1.ACL_LLM_API_KEY).toMatch(/^[0-9a-f]{64}$/);
       expect(JSON.parse(readFileSync(computePath, 'utf8'))).toEqual({ gpu: true });
 
@@ -112,6 +113,14 @@ describe('config-writer', () => {
       expect(env3.ACL_RUN_MODE).toBe('docker');
       expect(env3.ACL_DEFAULT_NETWORK).toBe('sepolia');
       expect(env3.ACL_LLAMA_MODEL).toBe('C:/models/qwen3.gguf');
+
+      // The old 120 s default moves to the new one; a value the user chose stays.
+      writeFileSync(envPath, readFileSync(envPath, 'utf8').replace(/ACL_LLM_TIMEOUT_MS=\d+/, 'ACL_LLM_TIMEOUT_MS=120000'));
+      writeAclConfig({ envPath, provider: 'ollama', gpu: false });
+      expect(parseEnvText(readFileSync(envPath, 'utf8')).ACL_LLM_TIMEOUT_MS).toBe('300000');
+      writeFileSync(envPath, readFileSync(envPath, 'utf8').replace(/ACL_LLM_TIMEOUT_MS=\d+/, 'ACL_LLM_TIMEOUT_MS=600000'));
+      writeAclConfig({ envPath, provider: 'ollama', gpu: false });
+      expect(parseEnvText(readFileSync(envPath, 'utf8')).ACL_LLM_TIMEOUT_MS).toBe('600000');
     } finally {
       delete process.env.ACL_MODEL_COMPUTE;
     }

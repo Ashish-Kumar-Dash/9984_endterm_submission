@@ -8,7 +8,7 @@ code. It only changes who can read the prompt.
 | `kind` | Where | Key | Prompt leaves the device? |
 |---|---|---|---|
 | `llamacpp` (default) | llama-server on `127.0.0.1:8080` | required | no |
-| `ollama` | Ollama on `127.0.0.1:11434`, needs `model` (e.g. `qwen3:4b`) | none | no |
+| `ollama` | Ollama on `127.0.0.1:11434`, needs `model` (e.g. `qwen3:4b`). Uses Ollama's own `/api/chat` with `num_ctx` 8192 and `keep_alive` 30m: its OpenAI-compatible route ignores `num_ctx`, and the 4096 default cuts the ~4k-token planner prompt | none | no |
 | `remote` | any OpenAI-compatible API over `https`, or a relay on `127.0.0.1` that forwards to one (e.g. a zkAPI client, [`PRIVACY.md`](PRIVACY.md)); needs `model` | required unless the relay is local | yes |
 
 What the running app can reach: `llamacpp` and `ollama` only. `remote` works when code builds the client itself (the
@@ -25,7 +25,7 @@ new HardenedLLMClient({
 The running app builds its clients from the environment with `llmConfigFromEnv()` (`llm.ts`; `createModelClients` for
 the planner and reader, and one more client for the preference compiler in `packages/ui/src/server.ts`):
 `ACL_LLM_PROVIDER=llamacpp|ollama`, `ACL_LLM_URL`, `ACL_LLM_API_KEY`, `ACL_LLM_MODEL`, `ACL_LLM_THINKING=on|off`
-(default `off`) and `ACL_LLM_TIMEOUT_MS` (default `120000`). It always sets `localOnly: true`, so
+(default `off`) and `ACL_LLM_TIMEOUT_MS` (default `300000`). It always sets `localOnly: true`, so
 `ACL_LLM_PROVIDER=remote` makes the client's constructor throw and the server does not start. The `privacy.model`
 setting in the settings file is not read by any code: the app is local-only whatever it says.
 

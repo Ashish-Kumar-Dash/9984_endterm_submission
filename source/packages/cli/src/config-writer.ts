@@ -85,7 +85,8 @@ export function writeAclConfig(opts: WriteConfigOptions): void {
   const updates: Record<string, string | null> = {
     ACL_LLM_API_KEY: apiKey,
     ACL_LLM_THINKING: 'off',
-    ACL_LLM_TIMEOUT_MS: existing.ACL_LLM_TIMEOUT_MS ?? '120000',
+    // 120000 was the old default, too short for a cold CPU model: move it to the new one.
+    ACL_LLM_TIMEOUT_MS: existing.ACL_LLM_TIMEOUT_MS && existing.ACL_LLM_TIMEOUT_MS !== '120000' ? existing.ACL_LLM_TIMEOUT_MS : '300000',
     ACL_DEFAULT_NETWORK: opts.defaultNetwork ?? existing.ACL_DEFAULT_NETWORK ?? 'sepolia',
     ACL_MODEL_PROFILE: opts.profile ?? null,
     ACL_RUN_MODE: opts.provider,

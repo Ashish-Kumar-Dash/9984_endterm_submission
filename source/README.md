@@ -120,7 +120,7 @@ Optional, all read by `pnpm llama`:
 | `ACL_LLAMA_GPU` | `off` | `on` runs the model on a dedicated GPU. Alternatively, **Settings → Model hardware** in the UI restarts `llama-server` and then takes precedence over `.env` |
 | `ACL_LLAMA_DEVICE` | the discrete GPU with the most memory | Force a device from `llama-server --list-devices`, e.g. `Vulkan1`; integrated graphics are never picked on their own |
 | `ACL_LLM_THINKING` | `off` | Qwen3's hidden reasoning; off keeps CPU latency down |
-| `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
+| `ACL_LLM_TIMEOUT_MS` | `300000` | Per model call |
 
 A variable set in the shell takes precedence over `.env`. The `cast` path and the rest are in `.env.example`.
 
@@ -287,7 +287,7 @@ variable below was traced to the code that reads it.
 | `ACL_LLM_API_KEY` | — (required for llama.cpp) | Shared secret for `llama-server`; `pnpm llama` refuses `change-me` |
 | `ACL_LLM_MODEL` | unset | Model name. Required for Ollama (e.g. `qwen3:4b-instruct-2507-q4_K_M`; `resolveProvider` in `wallet-access-layer/src/provider.ts` throws without it); not needed for llama.cpp, which serves the file it loaded |
 | `ACL_LLM_THINKING` | `off` | `on` enables Qwen3 hidden reasoning |
-| `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
+| `ACL_LLM_TIMEOUT_MS` | `300000` | Per model call |
 | `ACL_LLAMA_MODEL` | — (required for `pnpm llama`) | Full path to the `.gguf` file with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) |
 | `ACL_LLAMA_SERVER` | winget's install folder (Windows), else `llama-server` on PATH (`llamaServerBinary` in `packages/ui/src/model-compute.ts`) | Path to `llama-server` when it is elsewhere (`pnpm llama` only) |
 | `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads (`pnpm llama` only); hyper-threads do not help |
