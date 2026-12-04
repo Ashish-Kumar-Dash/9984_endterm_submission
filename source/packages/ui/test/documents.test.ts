@@ -154,7 +154,7 @@ describe('browser pre-check', () => {
 describe('/api/submit document-only validation', () => {
   it('accepts empty segments when documents are attached, and rejects empty segments with no documents', () => {
     const serverSrc = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-    expect(serverSrc).toMatch(/const Submit = z\.strictObject\(\{\s*segments:\s*z\.array\(z\.strictObject\(\{ text: z\.string\(\)\.max\(MAX_TEXT\), pasted: z\.boolean\(\) \}\)\)\.max\(40\)/);
+    expect(serverSrc).toMatch(/const Submit = z\.strictObject\(\{\s*segments:\s*z\.array\(z\.strictObject\(\{ text: z\.string\(\)\.max\(MAX_TEXT\), pasted: z\.boolean\(\)(?:, quote: z\.literal\(true\)\.optional\(\))? \}\)\)\.max\(40\)/);
     expect(serverSrc).toMatch(/const hasDocs = \(input\?\.documents\?\.length \?\? 0\) > 0;\s*if \(!input \|\| \(!text\.trim\(\) && !hasDocs\) \|\| text\.length > MAX_TEXT\) return bad;/);
   });
 });

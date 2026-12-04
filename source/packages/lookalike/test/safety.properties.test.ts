@@ -13,7 +13,7 @@ const RUNS = { numRuns: 80 };
 const letters = (chars: string, min: number, max: number) => fc.array(fc.constantFrom(...chars), { minLength: min, maxLength: max }).map((c) => c.join(''));
 const ascii = letters('abcdefghijklmnopqrstuvwxyz0123456789', 1, 10);
 /** Lower-case letters that IDNA leaves as they are (no mapping, no normalisation change). */
-const unicode = letters('абвгдежзиклмнопрстуфхцчшэюяαβγδεζηθικλμνξοπρτυφχψωéèüöñçåøęłž', 1, 6);
+const unicode = letters('\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u044D\u044E\u044F\u03B1\u03B2\u03B3\u03B4\u03B5\u03B6\u03B7\u03B8\u03B9\u03BA\u03BB\u03BC\u03BD\u03BE\u03BF\u03C0\u03C1\u03C4\u03C5\u03C6\u03C7\u03C8\u03C9éèüöñçåøęłž', 1, 6);
 
 describe('normaliseHost', () => {
   it('decodes punycode labels to what the URL standard encoded', () => {

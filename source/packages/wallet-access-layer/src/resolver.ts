@@ -378,6 +378,7 @@ export {
   WORD_DIGITS,
 } from './words.ts';
 import {
+  numberWordPhrases,
   parseWordsToNumber,
   WORD_NUMBERS,
 } from './words.ts';
@@ -1436,6 +1437,9 @@ export class DeterministicResolver {
     const decimals = resolvedAsset?.decimals ?? 18;
     const assetSymbol = resolvedAsset?.symbol ?? 'ETH';
     let resolvedAmount: ResolvedAmount | null = null;
+    // Values the plan read from number words in the message ("send one ETH"): checked below against every other number
+    // phrase there, as a typed amount is checked against the other typed amounts.
+    const wordAmounts: number[] = [];
     const nowSec = this.env.nowUnixSec ?? Math.floor(Date.now() / 1000);
     const maxStaleSec = this.env.fxMaxStaleSec;
     const maxSlippageBps = this.env.fxMaxSlippageBps ?? DEFAULT_FX_MAX_SLIPPAGE_BPS;
@@ -1706,6 +1710,7 @@ export class DeterministicResolver {
           resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
           return null;
         }
+        wordAmounts.push(corr.numericValue);
         const decStr = String(corr.numericValue);
         checkUserVsDocAmountConflict(decStr, undefined, onlyDocs);
         try {
@@ -1920,6 +1925,7 @@ export class DeterministicResolver {
         } else {
           const corr = corroborateLiteralWords(lim.amount, intake.text, intake.flags);
           if (corr.ok && corr.numericValue !== undefined) {
+            wordAmounts.push(corr.numericValue);
             limDec = String(corr.numericValue);
             try {
               limBig = decimalToBaseUnits(limDec, decimals);
@@ -2329,6 +2335,19 @@ export class DeterministicResolver {
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
         if (h.unit === undefined) numbers.push(h.raw);
         else asked.push(h.raw);
+      }
+
+      // An amount written in words is never a handle, so the loop above cannot see a second one: "send one ETH to
+      // Alice, she's turning five" with the plan reading "five ETH" would pay 5. Every number phrase in the message
+      // but the ones the plan used is a value it does not use, and asks. A grant's "for two weeks" is its expiry.
+      if (wordAmounts.length > 0) {
+        const unused = [...wordAmounts];
+        for (const phrase of numberWordPhrases(intake.text)) {
+          const at = unused.indexOf(phrase.value);
+          if (at !== -1) unused.splice(at, 1);
+          else if (intent.action === 'GRANT_PERMISSION' && phrase.after !== undefined && /^(second|minute|hour|day|week|month|year)s?$/.test(phrase.after)) continue;
+          else asked.push(phrase.raw);
+        }
       }
 
       if (asked.length > 0) {
