@@ -114,11 +114,11 @@ describe('permission K1 decoder B: a builder that lies is still caught', () => {
       const e = transferExecution(s, to, n);
       return { to: DM, value: 0n, data: redeemData([encodePermissionContext([d])], [zeroHash], [packed({ ...e, value: e.value + 1n })]) };
     },
-    // ETH only: decoder B ignores bytes after a token transfer's two words (ethers' parseTransaction does), which a
-    // standard ERC-20 ignores too. Decoder A still requires the exact bytes.
-    'adds calldata to an ETH transfer': (d, s, to, n) => {
+    // Extra bytes after the call: none at all for ETH, after the two words of a token transfer (ethers' parseTransaction
+    // alone ignores them, so decoder B checks the length too).
+    'adds calldata to the transfer': (d, s, to, n) => {
       const e = transferExecution(s, to, n);
-      return { to: DM, value: 0n, data: redeemData([encodePermissionContext([d])], [zeroHash], [packed({ ...e, data: '0x00' })]) };
+      return { to: DM, value: 0n, data: redeemData([encodePermissionContext([d])], [zeroHash], [packed({ ...e, data: `${e.data}00` as Hex })]) };
     },
     'redeems twice': (d, s, to, n) => {
       const e = packed(transferExecution(s, to, n));
@@ -135,7 +135,7 @@ describe('permission K1 decoder B: a builder that lies is still caught', () => {
     await fc.assert(fc.asyncProperty(
       fc.constantFrom(...Object.keys(twists)), fc.constantFrom(scope, ethScope), addr, fc.bigInt({ min: 1n, max: 10n ** 18n }),
       async (name, s, to, n) => {
-        fc.pre(to !== ATTACKER && (name !== 'adds calldata to an ETH transfer' || s.token === 'ETH'));
+        fc.pre(to !== ATTACKER);
         const d = signed(s);
         const b = await withLie(() => { lie.redeem = (x) => twists[name]!(x, s, to, n); }, () =>
           verify(tx(SESSION, buildRedeemCall(d, transferExecution(s, to, n))), { kind: 'REDEEM', delegation: d, scope: s, transfer: { to, amount: n } }));
@@ -186,10 +186,10 @@ describe('simulateAndVerify: a batch K2 checks every asset', () => {
     kind: 'TX', chain_id: CHAIN, from: USER,
     calls: [{ to: items[0]!.token, value: '0', data: encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [ALICE, items[0]!.amount] }) }],
   });
-  const run = (items: Array<{ token: Address; amount: bigint }>, loss: { token: Address; amount: bigint }) => simulateAndVerify({
+  const run = (items: Array<{ token: Address; amount: bigint }>, loss: { token: Address; amount: bigint } | Array<{ token: Address; amount: bigint }>) => simulateAndVerify({
     requestId: 'req-b', payload: batchOf(items), action: 'BATCH', user: USER, token: items[0]!.token, target: ALICE, amount: items[0]!.amount,
     assertionSpec: null, configuredChainId: CHAIN, knownContracts: [], atomicCapability: 'unsupported', renderModelJson: '',
-    simulatedStateDiff: [{ account: USER, asset: loss.token, before: String(loss.amount), after: '0', delta: String(-loss.amount) }],
+    simulatedStateDiff: [loss].flat().map((l) => ({ account: USER, asset: l.token, before: String(l.amount), after: '0', delta: String(-l.amount) })),
     simulatedEvents: [],
     batchItems: items.map((x) => ({ action: 'TRANSFER_ERC20' as const, token: x.token, target: ALICE, amount: x.amount })),
   });
@@ -211,6 +211,19 @@ describe('simulateAndVerify: a batch K2 checks every asset', () => {
       const allowed = allowedFor(xs, t);
       const b = await run(xs, { token: t, amount: allowed - (cut % allowed) });
       expect(b.checks.K2).toBe('PASS');
+    }), RUNS);
+  });
+  it('passes K2 when every asset the batch moves loses at most what the batch moves of it', async () => {
+    await fc.assert(fc.asyncProperty(fc.uniqueArray(addr, { minLength: 2, maxLength: 4 }), fc.array(fc.bigInt({ min: 1n, max: 10n ** 30n }), { minLength: 4, maxLength: 4 }), async (tokens, amounts) => {
+      const xs = tokens.map((token, i) => ({ token, amount: amounts[i]! }));
+      expect((await run(xs, xs)).checks.K2).toBe('PASS');
+    }), RUNS);
+  });
+
+  it('fails K2 when the user loses any asset the batch does not move', async () => {
+    await fc.assert(fc.asyncProperty(items, addr, fc.bigInt({ min: 1n, max: 10n ** 18n }), async (xs, other, n) => {
+      fc.pre(!xs.some((x) => x.token === other));
+      expect((await run(xs, [...xs, { token: other, amount: n }])).checks.K2).toBe('FAIL');
     }), RUNS);
   });
 });

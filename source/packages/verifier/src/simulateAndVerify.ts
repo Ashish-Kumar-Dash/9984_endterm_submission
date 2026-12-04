@@ -168,13 +168,14 @@ export async function simulateAndVerify(
             : item.amount + (item.action === 'TRANSFER_NATIVE' ? (item.ethGasBudgetWei ?? input.ethGasBudgetWei ?? 0n) : 0n);
         allowedByAsset.set(assetKey, curr + add);
       }
-      for (const [assetKey, maxDecrease] of allowedByAsset) {
-        const k2 = checkK2StateDiff(stateDiff, input.user, assetKey as any, maxDecrease);
-        if (k2 === 'FAIL') {
-          k2Result = 'FAIL';
-          break;
-        }
-      }
+      // Each asset's budget is checked against that asset's own diff entries (the whole diff would fail every
+      // multi-asset batch: one asset's loss is "another asset" to the next check). The rest may not lose anything.
+      const keyOf = (asset: string) => (asset === 'ETH' ? 'ETH' : asset.toLowerCase());
+      const checks: Array<[typeof stateDiff, string, bigint]> = [
+        ...[...allowedByAsset].map(([assetKey, maxDecrease]): [typeof stateDiff, string, bigint] => [stateDiff.filter((e) => keyOf(e.asset) === assetKey), assetKey, maxDecrease]),
+        [stateDiff.filter((e) => !allowedByAsset.has(keyOf(e.asset))), 'ETH', 0n],
+      ];
+      if (checks.some(([diff, assetKey, maxDecrease]) => checkK2StateDiff(diff, input.user, assetKey as any, maxDecrease) === 'FAIL')) k2Result = 'FAIL';
     } else {
       const maxDecrease =
         input.action === 'TRANSFER_NATIVE'
