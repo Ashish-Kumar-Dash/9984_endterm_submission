@@ -49,12 +49,17 @@ function extractPayees(handles: ReadonlyArray<Record<string, unknown>>): string[
   return out;
 }
 
+// The sanitizer's time units: "for 7 days" is an AMOUNT handle too, but a period, not a second amount.
+const DURATION_UNITS = new Set(['SECONDS', 'MINUTES', 'HOURS', 'DAYS', 'WEEKS', 'MONTHS', 'YEARS']);
+
 function extractAmounts(handles: ReadonlyArray<Record<string, unknown>>): string[] {
   const out: string[] = [];
   for (const h of handles) {
     if (h.kind === 'AMOUNT' && typeof h.raw === 'string') {
+      if (typeof h.unit === 'string' && DURATION_UNITS.has(h.unit)) continue;
       const unit = typeof h.unit === 'string' && h.unit ? ` ${h.unit}` : '';
-      const formatted = `${h.raw}${unit}`;
+      // `raw` can already hold the unit ("0.001 eth"), so the parsed `decimal` goes before the unit.
+      const formatted = `${typeof h.decimal === 'string' ? h.decimal : h.raw}${unit}`;
       if (!out.includes(formatted)) out.push(formatted);
     }
   }
