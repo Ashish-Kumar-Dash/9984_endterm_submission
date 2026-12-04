@@ -6,7 +6,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { DeterministicResolver, HandleTable, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+import { DeterministicResolver, HandleTable, READER_RULE_SEVERITY, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 const A = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const B = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
@@ -133,5 +133,53 @@ describe('a plan with a value knocked out never resolves to PREPARE or EXECUTE',
       expect(r.status).not.toBe('RESOLVED');
       expect(r.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
     }), { numRuns: 30 });
+  });
+});
+
+describe('every block or question a document raises reaches the status', () => {
+  const SEV = READER_RULE_SEVERITY as Record<string, string>;
+  const rules = Object.keys(SEV).filter((r) => r !== 'P6_USD');
+  const extraction = (status: 'OK' | 'CLARIFY' | 'BLOCK', rules_fired: string[]) => ({
+    version: 'I3.v2', doc_id: 'doc-1', doc_sha256: 'a'.repeat(64), origin: 'UPLOAD', requested_roles: ['PAYEE'], candidates: [],
+    llm: { called: false, labels: [], none_found: [] }, resolved: {}, rules_fired, status, doc_flags: [],
+    ...(status === 'CLARIFY' ? { clarify: { role: 'PAYEE', options: [] } } : {}),
+  });
+
+  it('the most severe of the extraction status and its fired rules wins over a clean typed transfer', () => {
+    fc.assert(fc.property(fc.constantFrom<'OK' | 'CLARIFY' | 'BLOCK'>('OK', 'CLARIFY', 'BLOCK'), fc.subarray(rules, { maxLength: 3 }), (status, fired) => {
+      const resolver = resolverOf();
+      const table = new HandleTable('s');
+      const intake = intakeOf(1, 'send $amt_1 to $contact_1', [h.alice!, { ...h.amt1!, raw: '0.5 ETH', decimal: '0.5' } as never]);
+      table.ingestIntake(intake);
+      const r = resolver.resolve(transfer('$contact_1', '$amt_1'), intake, table, { '$doc_1': extraction(status, fired) as never });
+      const sevs = [status === 'OK' ? 'INFO' : status, ...fired.map((x) => SEV[x])];
+      const want = sevs.includes('BLOCK') ? 'BLOCK_VIOLATION' : sevs.includes('CLARIFY') ? 'HALT_CLARIFY' : 'RESOLVED';
+      expect(r.status, `${status} ${fired}`).toBe(want);
+      if (want === 'HALT_CLARIFY' || want === 'BLOCK_VIOLATION') expect(r.status).not.toBe('RESOLVED');
+    }), RUNS);
+  });
+});
+
+describe('every amount the user wrote is used by the plan, or the request asks', () => {
+  it('a second amount with a unit the plan leaves out asks; a leftover bare number only lowers EXECUTE to PREPARE', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 99 }), fc.integer({ min: 1, max: 99 }), fc.boolean(), (x, y, bare) => {
+      fc.pre(x !== y);
+      const resolver = resolverOf();
+      const table = new HandleTable('s');
+      const second = bare ? { id: '$amt_2', kind: 'AMOUNT', raw: String(y), decimal: String(y), label: 'USER' }
+        : { id: '$amt_2', kind: 'AMOUNT', raw: `${y} ETH`, decimal: String(y), unit: 'ETH', label: 'USER' };
+      const intake = intakeOf(1, bare ? 'send $amt_1 to $contact_1 for $amt_2 pizzas' : 'send $amt_1 to $contact_1, also $amt_2',
+        [h.alice!, { ...h.amt1!, raw: `${x} ETH`, decimal: String(x) } as never, second as never]);
+      table.ingestIntake(intake);
+      const r = resolver.resolve(transfer('$contact_1', '$amt_1'), intake, table);
+      if (bare) {
+        expect(r.status).toBe('RESOLVED');
+        expect(r.mode).toBe('PREPARE');
+        expect(r.resolver_flags).toContain('NOT_A_COMMAND');
+      } else {
+        expect(r.status).toBe('HALT_CLARIFY');
+        expect(r.clarification_question).toContain(`${y} ETH`);
+      }
+    }), RUNS);
   });
 });
