@@ -7,4 +7,4 @@
 - **Produces:** unsigned payload
 - **Consumes:** I4
 
-Spec: [`architecture_v3.md`](../../architecture_v3.md) (as built). Shared types come from `@acl/interfaces`; never redefine them locally.
+Spec: [`docs/architecture.md`](../../docs/architecture.md) (as built). Shared types come from `@acl/interfaces`; never redefine them locally.
