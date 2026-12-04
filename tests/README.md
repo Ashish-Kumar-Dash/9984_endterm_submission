@@ -67,13 +67,13 @@ all 90 adversarial files, grouped by target.
 - **Property tests not yet in the recorded run.** The recorded run (commit `9b6e8abb`) predates the property tests and
   fixes of #273: 8 files, 142 tests, which pass (about 8 s, `pnpm test` includes them). Its `found_failures` list
   already includes bugs 114–120, which those tests found.
-- **Skipped tests (9 in the latest run).** The latest run (commit `9b6e8abb`, Windows 11, Node 24.22.1,
-  Foundry `anvil` installed) had 8,421 tests in 1,109 files: 8,412 passed, 9 skipped, 0 failed. Eight of the skips
-  depend on the machine: a test skips itself when `forge build` has not written `source/out/` (3, the Anvil backstop),
-  when no llama-server is running (2), when no RPC URL is set (1), or on a Windows file system (2). Without Foundry
-  `anvil`, 12 more skip.
-  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. The remaining
-  skip is a probe marked as an open specification question
+- **Skipped tests (5 in the latest run).** The latest run (commit `05df92d7` plus the three test fixes since merged
+  to main in `9998187a` and `508fe59f`; Windows 11, Node 24.22.1, Foundry on PATH, `forge build` done, `SEPOLIA_RPC_URL` set) had
+  8,717 tests in 1,207 files: 8,712 passed, 5 skipped, 0 failed. The Anvil, backstop, fx and Sepolia-fork tests all ran.
+  Four skips depend on the machine: no llama-server running (2, set `LLAMA_URL`) and the file-mode cases on a Windows
+  file system (2; both pass on Linux, run in Docker the same day). Without Foundry `anvil` on PATH, 15 more skip.
+  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one and how to run
+  it. The remaining skip is a probe marked as an open specification question
   (`wallet-access-layer/test/attackerAudit.test.ts`, Probe 7b).
 - **Failures found by attacking the system** are in these files:
   - [`source/test/BUGS.md`](../source/test/BUGS.md) lists every bug: its cause, its fix and what is still open.
