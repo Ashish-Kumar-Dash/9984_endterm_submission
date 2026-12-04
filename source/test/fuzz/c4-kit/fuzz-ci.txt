@@ -1,13 +1,7 @@
-
  RUN  v5.1.0 <repo root>
 
 
  Test Files  1 passed (1)
-      Tests  15 passed (15)
-   Start at  23:38:56
-   Duration  47.33s (tests 69%, import 23%, transform 8%)
-
-
-real	0m51.434s
-user	0m0.230s
-sys	0m0.308s
+      Tests  28 passed (28)
+   Start at  02:42:00
+   Duration  67.28s (tests 90%, import 7%, transform 3%)

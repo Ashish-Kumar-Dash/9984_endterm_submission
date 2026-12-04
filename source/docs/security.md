@@ -99,8 +99,8 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
   keeps it simple and hard to fool, but a zero shows only that no attack *written by the team* got through.
 - **Not the current code.** The runs predate the fixes for bugs 32–36. Bug 32 let the model swap the
   action ("send 25 USDC to Alice" signed as an APPROVE); bugs 33, 34 and 36 were batch errors. The campaign did not
-  catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 36,168 runs, and
-  `exhaustive-batch.ts`, 60,382 runs) did. All are fixed on `main` with a failing-first test ([`test/BUGS.md`](../test/BUGS.md)).
+  catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 37,907 runs, and
+  `exhaustive-batch.ts`, 70,790 runs) did. All are fixed on `main` with a failing-first test ([`test/BUGS.md`](../test/BUGS.md)).
   The full 3,110 tests have not been re-run since. Two smaller live reruns are committed under
   [`test/onchain-campaign/data/`](../test/onchain-campaign/data/README.md):
   - A 393-test sample of the same script (chat, secrets and documents, `samples/rerun.txt`): LOSS 0,

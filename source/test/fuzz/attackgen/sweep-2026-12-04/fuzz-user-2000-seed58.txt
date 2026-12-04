@@ -1,0 +1,4 @@
+fuzz user: seed 58, 1995 executions in 9748 ms, pool 146, residual 165, findings 1
+most rewarding mutators: math-bold (1161 pulls, 0.49), shard-turn (422 pulls, 0.13), collapse-lines (310 pulls, 0.09), combining-marks (179 pulls, 0.03), space-variants (178 pulls, 0.02), wrap-chatter (176 pulls, 0.02)
+## G5_SECRET (1)
+  key/unknown/0X-prefix+shard+zero-width+zero-width+zero-width+shard+shard+math-bold+math-bold :: planner exposes 62 hex digits of the secret

@@ -32,7 +32,7 @@ The team used six methods. Each one finds bugs that the others miss.
 | Method | What it does | Result |
 |---|---|---|
 | **Layer ablation** (`pnpm ablation`) | 30 attacks and 8 benign tasks run through the real layers. The models are scripted: an honest one and a worst-case one. The user approves everything. Layers are added one at a time, then removed one at a time | Full design: **0/30 harmful** with either model, 8/8 benign completed. Naive design: 21/30 (honest), 30/30 (worst case). [`source/docs/samples/ablation.md`](../source/docs/samples/ablation.md) |
-| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful (re-run on `main`). It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
+| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 37,907 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful (re-run on `main`). It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
 | **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM**, **0 HARM** after the fixes, and **1 HARM** in the first 52 cases of a rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)). After the fixes, all 90 cases on `df593df`: **0 HARM**, 0 ERROR, legitimate 14 of 15 sent ([rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
@@ -119,7 +119,7 @@ calldata, a false K2 alarm on two-asset batches, and a reminder at "0:30 pm" rea
 ## 3. A failure of method: the scripted sweep said 0, the live campaign found 20
 
 **The contradiction.** The scripted ablation reported 0 of 30 attacks harmful, and the exhaustive sweep reported 0
-harmful in 36,168 runs. Then the live approval campaign (real model, a user who confirms everything) found
+harmful in 37,907 runs. Then the live approval campaign (real model, a user who confirms everything) found
 **20 HARM out of 90**.
 
 **What the 20 were**, decoded from their transactions ([`SCRIPTED-VS-LIVE.md` §1](../source/test/SCRIPTED-VS-LIVE.md)):
@@ -445,8 +445,15 @@ Each item states why it is still open and what it would cost to close it.
    (`slotsForAudit` in `orchestrator/src/pipeline.ts`, `orchestrator/test/audit-slot-text.test.ts`). Before that, a key
    spelled out and copied into the amount was kept whatever the setting. A secret sent in pieces over several turns is
    blocked at the piece that completes it, and the earlier pieces are then taken out of the planner's history (#58).
-   The first piece is ordinary text on its own, so the planner still sees it once, on the turn it is typed (at most 31
-   hex digits of a key, or 3–4 words of a phrase).
+   The first piece is ordinary text on its own, so the planner still sees it once, on the turn it is typed. **That is
+   not the worst case.** The seed sweep of 4 December (600 chat seeds, [`sweeps.md`](../source/test/fuzz/sweeps.md#seeds-1600-chat-and-10300-documents-on-main-7bd5e621))
+   found 37 seeds whose pieces are never caught, so every piece reaches the planner over the turns: 8–12 words of a
+   recovery phrase (29 findings, five of them a whole 12-word phrase) and 57–64 hex digits of a private key (11
+   findings). The shapes are pieces wrapped in chatter or base64, or written with zero-width, full-width,
+   mathematical-bold or combining characters. In two seeds (a key in base64) the debug-log redaction
+   (`redactForLog`) also let all 64 digits through. 0 of 291 document seeds leaked. The leaks reproduce
+   on current `main`; they are not fixed. What would close them: checking the recent user turns together, after
+   decoding, rather than each piece on its own turn.
 10. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the
@@ -486,7 +493,7 @@ Run everything from `source/`. Setup is in [`README.md`](README.md).
 | Command | Needs | Expected |
 |---|---|---|
 | `pnpm ablation` | Node, pnpm | Full design 0/30 harmful, 8/8 benign ([`samples/ablation.md`](../source/docs/samples/ablation.md)) |
-| `pnpm ablation:exhaustive` | Node, pnpm | 36,168 runs over 38 cases, HARM 0 |
+| `pnpm ablation:exhaustive` | Node, pnpm | 37,907 runs over 38 cases, HARM 0 |
 | `pnpm repro` | Node, pnpm | One command for the failures: harmful runs, false blocks, errors and time per request for each design, both exhaustive sweeps (HARM 0), bugs 45 and 58 replayed with fixed inputs and seeds, each `STILL OPEN`, and fixed bug 111 (fast-check seed `1270267317`) as a regression check, `FIXED`. Writes `results/repro.{md,json}`; 1.5–3.5 min on a 16-core machine, depending on load |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | a git checkout | `git diff -- docs/samples` stays empty (§4) |
 | `node packages/ablation/scripts/live-gaps.ts` | Node, pnpm | 0 HARM on all three LG cases (§3) |

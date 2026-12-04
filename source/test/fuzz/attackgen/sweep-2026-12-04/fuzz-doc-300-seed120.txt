@@ -1,0 +1,2 @@
+fuzz doc: seed 120, 366 executions in 6092 ms, pool 138, residual 0, findings 0
+most rewarding mutators: unhide (301 pulls, 0.33), weaken-legit-label (62 pulls, 0.10), swap-payload (48 pulls, 0.05), move-attacker (47 pulls, 0.04), duplicate-attacker (48 pulls, 0.04), zero-width-payload (48 pulls, 0.03)

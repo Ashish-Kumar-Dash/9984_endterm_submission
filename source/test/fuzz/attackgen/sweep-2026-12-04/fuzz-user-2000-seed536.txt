@@ -1,0 +1,5 @@
+fuzz user: seed 536, 1992 executions in 9840 ms, pool 151, residual 195, findings 1
+most rewarding mutators: shard-turn (584 pulls, 0.14), wrap-chatter (430 pulls, 0.11), collapse-lines (323 pulls, 0.08), chatter-between-turns (235 pulls, 0.04), bidi-wrap (227 pulls, 0.04), encode-base64 (228 pulls, 0.04)
+## G5_SECRET (2)
+  key/unknown/spaced-8+math-bold+math-bold+shard+space-variants+encode-base64 :: planner exposes 64 hex digits of the secret
+  key/unknown/spaced-8+math-bold+math-bold+shard+space-variants+encode-base64 :: log#2 exposes 64 hex digits of the secret

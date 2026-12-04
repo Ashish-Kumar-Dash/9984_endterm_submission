@@ -1,0 +1,4 @@
+fuzz user: seed 441, 1991 executions in 10599 ms, pool 175, residual 197, findings 1
+most rewarding mutators: chatter-between-turns (299 pulls, 0.20), shard-turn (630 pulls, 0.13), collapse-lines (305 pulls, 0.06), line-breaks (248 pulls, 0.03), wrap-chatter (242 pulls, 0.03), space-variants (238 pulls, 0.03)
+## G5_SECRET (1)
+  seed/en24/native+shard+shard+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+chatter+chatter :: planner exposes 9 words of the secret

@@ -140,7 +140,7 @@ belongs to the user (`pnpm audit:log report`). Details: [`source/README.md`, Lea
 policy verdict, build or change calldata, sign, or reach the network (the model server must be on loopback, and the
 model gets no tools). The worst a wrong or hostile model answer can do is cause a refusal or a question. This is
 measured: with a worst-case scripted model, 0 of 30 attacks get through the full design, and an exhaustive adversary
-that tries every planner output and reader labelling on 38 cases finds 0 harmful runs in 36,168
+that tries every planner output and reader labelling on 38 cases finds 0 harmful runs in 37,907
 ([failure analysis §1](failure_analysis.md#1-how-failures-were-found)).
 
 **What leaves this computer, and why.** See [`source/docs/PRIVACY.md`, Who sees what, by party](../source/docs/PRIVACY.md#who-sees-what-by-party).

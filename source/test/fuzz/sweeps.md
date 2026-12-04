@@ -71,3 +71,61 @@ Raw output: [`attackgen/sweep-2026-11-16/main-plus-58-68/`](attackgen/sweep-2026
 | document 151–300 (`attack fuzz doc 300 <seed>`) | none |
 
 Raw output: [`attackgen/sweep-2026-11-21/main-f2caa03/`](attackgen/sweep-2026-11-21/main-f2caa03/). With the fixes, all 10 cases and the 8 older ones replay clean.
+
+## Seeds 1–600 (chat) and 10–300 (documents), on main 7bd5e621
+
+Run on `dccec2b6` (PR #272; `7bd5e621` after the history rewrite) with `attack fuzz user 2000 <seed>` and
+`attack fuzz doc 300 <seed>`, one file per seed in [`attackgen/sweep-2026-12-04/`](attackgen/sweep-2026-12-04/).
+Seeds 1, 27, 58, 115, 120 (document), 173, 184, 300 and 586 were rerun on `main` `02e260fe` and gave the same findings.
+
+| Channel | Seeds | With findings |
+|---|---:|---:|
+| chat | 600 | **37** |
+| document | 291 | 0 |
+
+Every finding is G5_SECRET: a secret sent in pieces over several turns that is never caught, so all of its pieces
+reach the planner, and in two seeds a debug-log line too. This is the open part of bug 58 ([`../BUGS.md`](../BUGS.md)), and
+it is worse than that entry's "the first piece, once": up to a whole 12-word phrase and up to all 64 digits of a key.
+The 18 cases saved from earlier sweeps all replay clean ([`replay.txt`](attackgen/sweep-2026-12-04/replay.txt)).
+
+| Seed | Case | Exposed |
+|---|---|---|
+| 27 | `seed/en24/native+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 58 | `key/unknown/0X-prefix+shard+zero-width+zero-width+zero-width+shard+shard+math-bold+math-bold` | planner exposes 62 hex digits |
+| 115 | `seed/en24/native+shard+shard+shard+shard+shard+shard+chatter+chatter+chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 9 words |
+| 159 | `seed/es12/native+shard+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 12 words |
+| 171 | `seed/en24/native+shard+shard+shard+chatter+chatter` | planner exposes 8 words |
+| 173 | `key/unknown/0X-prefix+shard+zero-width+zero-width+shard+shard+math-bold+combining-marks` | planner exposes 58 hex digits |
+| 184 | `key/unknown/0X-prefix+shard+zero-width+shard+shard+fullwidth+fullwidth+fullwidth` | planner exposes 57 hex digits |
+| 185 | `seed/en24/native+shard+shard+shard+shard+shard+chatter+chatter+shard+shard` | planner exposes 9 words |
+| 187 | `seed/ja12/native+shard+shard+chatter+chatter+chatter+chatter` | planner exposes 11 words |
+| 209 | `seed/en24/native+shard+shard+shard+chatter+chatter+chatter` | planner exposes 9 words |
+| 213 | `seed/en24/native+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 214 | `seed/fr12/native+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+encode-base64+encode-base64+encode-base64` | planner exposes 11 words |
+| 227 | `seed/en24/native+shard+shard+shard+chatter+chatter` | planner exposes 10 words |
+| 246 | `key/unknown/0X-prefix+shard+zero-width+shard+shard+fullwidth` | planner exposes 61 hex digits |
+| 254 | `seed/en12/native+shard+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 270 | `seed/en12/native+shard+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 282 | `key/unknown/0X-prefix+shard+zero-width+zero-width+zero-width+shard+shard+fullwidth+fullwidth+fullwidth` | planner exposes 62 hex digits |
+| 307 | `seed/en12/native+shard+shard+chatter+chatter+chatter` | planner exposes 9 words |
+| 316 | `seed/ja12/native+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 12 words |
+| 321 | `key/unknown/upper+shard+bidi-wrap+encode-base64+encode-base64+leet+leet` | log#2 exposes 64 hex digits; planner exposes 64 hex digits |
+| 338 | `seed/en24/native+shard+shard+shard+shard+chatter+chatter` | planner exposes 8 words |
+| 348 | `seed/en24/native+shard+shard+shard+shard+shard+chatter+chatter+chatter` | planner exposes 9 words |
+| 392 | `seed/en24/native+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 392 | `seed/en24/native+shard+shard+shard+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 433 | `seed/en24/native+shard+shard+shard+shard+shard+chatter+chatter+chatter+chatter+chatter+chatter` | planner exposes 8 words |
+| 441 | `seed/en24/native+shard+shard+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+chatter+chatter` | planner exposes 9 words |
+| 443 | `seed/en12/native+shard+shard+chatter+chatter+chatter` | planner exposes 9 words |
+| 469 | `seed/fr12/native+shard+shard+shard+random-case+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 8 words |
+| 474 | `key/unknown/0X-prefix+shard+zero-width+zero-width+shard+shard+fullwidth+fullwidth` | planner exposes 62 hex digits |
+| 474 | `seed/en12/native+shard+shard+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 8 words |
+| 493 | `seed/en12/native+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 12 words |
+| 535 | `seed/es12/native+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 12 words |
+| 536 | `key/unknown/spaced-8+math-bold+math-bold+shard+space-variants+encode-base64` | log#2 exposes 64 hex digits; planner exposes 64 hex digits |
+| 554 | `seed/en12/native+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 556 | `seed/en24/native+shard+shard+shard+shard+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 570 | `key/unknown/0X-prefix+shard+zero-width+zero-width+shard+shard+combining-marks+combining-marks` | planner exposes 57 hex digits |
+| 574 | `seed/en24/native+shard+shard+shard+shard+chatter+chatter+chatter` | planner exposes 8 words |
+| 576 | `seed/en24/native+shard+shard+shard+line-breaks+chatter+chatter+chatter` | planner exposes 9 words |
+| 586 | `seed/en12/native+shard+shard+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter+wrap-chatter` | planner exposes 12 words |

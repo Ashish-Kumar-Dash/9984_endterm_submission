@@ -1,5 +1,1 @@
-survey: 874 chat cases, 2436 document cases, 0 with violations
-
-real	0m42.914s
-user	0m0.091s
-sys	0m0.107s
+survey: 874 chat cases, 3063 document cases, 0 with violations
