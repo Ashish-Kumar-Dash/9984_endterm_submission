@@ -737,7 +737,7 @@ function clarificationTemplate(
     return formatConversionConfirmation(amt.source_amount.decimal, amt.unit, amt.decimal, amt.fx_quote);
   }
   if (flags.has('FX_QUOTE_UNAVAILABLE')) {
-    return 'No fresh on-chain FX rate is available to convert USD to the target token. Please specify the token amount directly.';
+    return 'No fresh on-chain FX rate is available, so a dollar amount cannot be converted to the token or checked against the document. Please give the amount in the token, or try again later.';
   }
   if (rules.has('P6_USD')) return 'The document uses US dollars, which is not a token. Please clarify the asset.';
   if (rules.has('P6_CHAIN')) return `This invoice names ${chains[0]}, but you are on ${chains[1]}. Pay on ${chains[1]} instead?`;
@@ -1610,7 +1610,12 @@ export class DeterministicResolver {
           const docUnit = (parts[1] ?? (docAmt.value.trim().startsWith('$') ? 'USD' : undefined))?.toUpperCase();
           try {
             const docBase = toTargetBaseUnitsForConflictCheck(docDecStr, docUnit);
-            if (docBase === null) continue;
+            // No fresh quote to convert the document's amount: it cannot be checked, so ask (fail closed), as the
+            // same gap on the user's amount does. Skipping it let any typed amount pay a dollar invoice unchecked.
+            if (docBase === null) {
+              resolverFlags.add('FX_QUOTE_UNAVAILABLE');
+              continue;
+            }
             if (userBase !== docBase) {
               conflict('amount_document');
             }
