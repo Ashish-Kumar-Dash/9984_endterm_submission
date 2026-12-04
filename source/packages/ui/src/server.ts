@@ -2888,7 +2888,19 @@ async function handler(path: string, body: string): Promise<Reply> {
 }
 
 const chainId = await client.getChainId().catch(() => null);
-if (chainId !== network.chainId) {
+// Tor chosen in Settings but not reachable: every outside request fails closed, so no node answers. Exiting here would
+// also shut the UI where Tor is turned off, so stay up instead. Requests answer wrong_chain until a node answers;
+// onConfiguredChain retries the nodes, and saving Settings starts Tor or turns it off.
+const torBlocksStart = chainId === null && network.chainId !== 31337 && initialTorEnabled;
+if (torBlocksStart) {
+  const proxy = initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050';
+  console.warn(
+    `[ui-server] Tor is selected in Settings, but no Sepolia node answered through ${proxy}. Every outside request fails ` +
+      'closed until Tor listens there: start Tor (README, Optional tools), or choose Directly in Settings -> How ' +
+      'transactions are sent. The UI stays available.',
+  );
+}
+if (chainId !== network.chainId && !torBlocksStart) {
   const why = backendManager?.getStatus().lastSwitchReason;
   const hint = network.chainId === 31337
     ? '; start one with: anvil --hardfork prague'

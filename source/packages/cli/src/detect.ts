@@ -207,6 +207,29 @@ function findCommand(name: string, extraPaths: string[] = []): string | null {
   return first || null;
 }
 
+/** Folder `installTor` gives winget for Tor Browser on Windows. */
+export const torBrowserDir = (): string => join(binDir(), 'tor-browser');
+
+/**
+ * Where a tor binary may be, before PATH. Keep in step with `torCandidates` in packages/ui/scripts/tor.ts,
+ * which starts the binary these find (it also checks the repo's .cache/tor, which only the app knows).
+ */
+export function torCandidates(env: Readonly<Record<string, string | undefined>>): string[] {
+  const exe = process.platform === 'win32' ? 'tor.exe' : 'tor';
+  const out: string[] = [];
+  if (env.TOR_BIN) out.push(env.TOR_BIN);
+  out.push(join(binDir(), exe));
+  if (process.platform === 'win32') {
+    const inBrowser = ['Browser', 'TorBrowser', 'Tor', 'tor.exe'];
+    out.push(join(torBrowserDir(), ...inBrowser));
+    out.push(join(homedir(), 'Desktop', 'Tor Browser', ...inBrowser));
+    // The Tor Expert Bundle unpacked to C:\tor (its archive holds tor\tor.exe).
+    const drive = env.SystemDrive || 'C:';
+    out.push(join(`${drive}\\`, 'tor', 'tor.exe'), join(`${drive}\\`, 'tor', 'tor', 'tor.exe'));
+  }
+  return out;
+}
+
 function findLlamaServer(env: Readonly<Record<string, string | undefined>>): string | null {
   const exe = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
   const extra: string[] = [];
@@ -333,7 +356,7 @@ export async function detectEnvironment(appRoot: string): Promise<EnvReport> {
   const ext = process.platform === 'win32' ? '.exe' : '';
   const anvil = findCommand(`anvil${ext}`, [join(homedir(), '.foundry', 'bin', `anvil${ext}`), join(binDir(), `anvil${ext}`)]);
   const cast = findCommand(`cast${ext}`, [join(homedir(), '.foundry', 'bin', `cast${ext}`), join(binDir(), `cast${ext}`)]);
-  const torBin = findCommand(`tor${ext}`, [join(binDir(), `tor${ext}`)]);
+  const torBin = findCommand(`tor${ext}`, torCandidates(process.env));
   const gpu = detectDiscreteGpu(llamaBin);
 
   const wsl = isWsl();

@@ -44,6 +44,7 @@ cd source
 | **A GGUF model file**                           | Tested with **Qwen3-4B-Instruct-2507, Q4_K_M** (2.33 GB). Runs on a CPU-only laptop. Search Hugging Face for "Qwen3-4B-Instruct-2507-GGUF"                   | the file exists          |
 | **MetaMask** with Sepolia test ETH              | Sepolia only. MetaMask signs; the app never holds a key. **Use a test account only**                                                                         | —                        |
 | **Foundry** (`anvil`, `cast`), optional         | `anvil` for the local chain; `cast` is the verifier's second decoder. Without it, an in-process ethers decoder is used instead                               | `anvil --version`        |
+| **Tor**, optional (Sepolia privacy mode)        | Hides your IP from RPC providers when Settings → _Through Tor_ is chosen. Not installed by `pnpm install`. Windows: `tor.exe --SocksPort 127.0.0.1:9050` from the Tor Expert Bundle, or Tor Browser's `Browser\TorBrowser\Tor\tor.exe` (the app finds it there and starts it; Tor Browser alone listens on 9150, not 9050); macOS: `brew install tor`; Linux: `sudo apt install tor`. Details: [`source/README.md`, Optional tools](../source/README.md#optional-tools) | `tor --version`          |
 | **Windows only:** Windows PowerShell (built in) | Protects the vault, audit and session keys with DPAPI                                                                                                        | —                        |
 
 To list what this machine has and what is missing, run:

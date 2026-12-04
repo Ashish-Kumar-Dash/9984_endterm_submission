@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { LLAMA_CPP_LINUX_X64, binDir } from './catalog.ts';
-import { WSL_WIN_DOCKER_EXE, isWsl, resolveSpawn } from './detect.ts';
+import { WSL_WIN_DOCKER_EXE, isWsl, resolveSpawn, torBrowserDir, torCandidates } from './detect.ts';
 import { installFoundryWindows, prependToPath, verifyFoundryBinaries } from './foundry-install.ts';
 import { clearProgressLine, renderProgress, startSpinner, statusLine } from './ui.ts';
 
@@ -225,13 +225,24 @@ export async function installFoundry(): Promise<boolean> {
 export async function installTor(): Promise<boolean> {
   statusLine('info', 'Installing Tor...');
   if (process.platform === 'win32') {
+    // winget has no Tor Expert Bundle, only Tor Browser. Its Browser\TorBrowser\Tor\tor.exe runs on its own,
+    // and the app starts it on 127.0.0.1:9050 (Tor Browser itself uses 9150 and only while open).
     const code = await runInherit('winget', [
-      'install', '-e', '--id', 'TorProject.TorBrowser',
+      'install', '-e', '--id', 'TorProject.TorBrowser', '--location', torBrowserDir(),
       '--accept-package-agreements', '--accept-source-agreements',
     ]);
-    return code === 0;
+    const tor = torCandidates(process.env).find((p) => existsSync(p));
+    if (tor) {
+      statusLine('ok', `Tor found at ${tor}. The app starts it when Settings -> How transactions are sent -> Through Tor is chosen.`);
+      return true;
+    }
+    statusLine('warn', code === 0
+      ? `Tor Browser installed, but no tor.exe was found under ${torBrowserDir()}. Set TOR_BIN to its Browser\\TorBrowser\\Tor\\tor.exe.`
+      : 'winget could not install Tor Browser. Install Tor (Expert Bundle or Tor Browser) and set TOR_BIN to its tor.exe.');
+    return false;
   }
   if (process.platform === 'darwin') {
+    // Installed only; the app starts tor itself when Tor is chosen in Settings.
     return (await runInherit('brew', ['install', 'tor'])) === 0;
   }
   return (await runInherit('sh', ['-c', 'sudo apt-get update && sudo apt-get install -y tor'])) === 0;

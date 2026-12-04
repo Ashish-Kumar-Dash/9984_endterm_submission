@@ -171,7 +171,7 @@ changes. Steps are written as bullets.
 ## privacy: Privacy
 
 - Settings, Privacy, Where the language model runs: Only on this computer keeps your requests on this machine.
-- How transactions are sent: Directly to the network node, or Through Tor. With Tor, requests fail if Tor is unreachable and never fall back to a direct connection. Tor must be running on this computer.
+- How transactions are sent: Directly to the network node, or Through Tor. With Tor, requests fail if Tor is unreachable and never fall back to a direct connection. Tor must be installed on this computer: the app starts it when you choose Through Tor, or you can start it yourself on 127.0.0.1:9050 first (commands for each system: [`README.md`, Optional tools](../README.md#optional-tools)). Tor Browser on its own is not enough, because it listens on port 9150.
 - MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, edit the Sepolia network in MetaMask, add the RPC URL http://127.0.0.1:8545 and select it.
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it (encrypted in the audit log, unencrypted in this browser). Changing this starts a new conversation.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve it.
