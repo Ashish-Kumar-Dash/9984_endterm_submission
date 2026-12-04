@@ -803,6 +803,11 @@ function clarificationTemplate(
   }
   const names = intake.handles.flatMap((h: Handle) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   if (names.length > 1) return `Which contact did you mean: ${names.join(', ')}?`;
+  // A payment with no amount we could read ("send some ether to Bob"): say what is missing instead of the generic text.
+  const payment = isTransfer || /\b(?:send|pay|transfer)\b/i.test(intake.text);
+  if (payment && !resolved.amount && !resolved.batch?.length && !intake.handles.some((h: Handle) => h.kind === 'AMOUNT')) {
+    return CLARIFY_TEXT.AMOUNT_MISSING;
+  }
   return 'Please clarify or confirm the ambiguous transaction details before proceeding.';
 }
 

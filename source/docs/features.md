@@ -84,6 +84,12 @@ works and what does not; "verified" notes say how it was checked.
   addresses and ENS names are never guessed: a near miss of a known one stays a look-alike (R15). Tests:
   `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`,
   `ui/test/typo-clarification.test.ts` (end to end).
+  Amounts may be typed in English words when a token follows ("one ETH", "two hundred fifty USDC", "one point five
+  eth"); "send one to Bob" or "one second" stay text. Ether takes a metric prefix or its old names ("one milli ether",
+  "5 milliether", "2 finney", "3 centi ether") and becomes the matching ETH amount; "ether", "tether", "chainlink" and
+  "uniswap" after a number are their token. Words that are not one clear number ("one two ETH", "minus one ETH") and a
+  prefix on anything else ("1 milli USDC", "5 million USDC") ask (`AMBIGUOUS_NUMBER`). A payment with no amount at all
+  asks `AMOUNT_MISSING`. Tests: `sanitizer/test/number-words.test.ts`, `wallet-access-layer/test/number-words.test.ts`.
 
 ### 5-category test coverage per core task
 
