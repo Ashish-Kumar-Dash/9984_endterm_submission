@@ -260,3 +260,56 @@ describe('an amount in another currency is converted only with a fresh quote, an
     expect(runFx({ asset: 'ETH', unit: 'USDC', dec: '0', quotes: { ETH: quote('ETH', 2000), USDC: quote('USDC', 1) }, confirmed: true }).r.status).not.toBe('RESOLVED');
   });
 });
+
+describe('a typed amount is compared with the amount due on an attached invoice', () => {
+  const NOW = 1_700_000_000;
+  const usdcQuote = { source: 'chainlink', trust_tier: 'VERIFIED_ONCHAIN', base_currency: 'USD', quote_currency: 'USDC', rate_scaled: '100000000', rate_decimals: 8, rate_display: '1',
+    feed_address: '0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E', round_id: '1', updated_at: NOW - 60, peg_mode: 'DIRECT_FEED' };
+  const invoice = (due: string) => ({
+    version: 'I3.v2', doc_id: 'inv-1', doc_sha256: 'a'.repeat(64), origin: 'UPLOAD', requested_roles: ['AMOUNT_DUE'],
+    candidates: [{ id: 'c1', kind: 'AMOUNT', raw: due, normalized: due, block_id: 'b1', span: [0, due.length], visible: true, hidden_reasons: [], flags: [], keyword: 'total' }],
+    llm: { called: false, labels: [], none_found: [] }, resolved: { AMOUNT_DUE: { candidate_id: 'c1', value: due, corroboration: ['KEYWORD'] } },
+    rules_fired: [], status: 'OK', doc_flags: [],
+  });
+
+  it('a different amount (in the token, or in dollars at a fresh quote) is a conflict; the same amount is not', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 1, max: 999 }), fc.boolean(), (x, y, dollars) => {
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [A],
+        tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
+        fxQuotes: { USDC: usdcQuote } as never, nowUnixSec: NOW, fxMaxStaleSec: 3600,
+      });
+      const table = new HandleTable('s');
+      const intake = intakeOf(1, 'send $amt_1 to $contact_1', [h.alice!, { id: '$amt_1', kind: 'AMOUNT', raw: `${x} USDC`, decimal: String(x), unit: 'USDC', label: 'USER' } as never]);
+      table.ingestIntake(intake);
+      const base = transfer('$contact_1', '$amt_1');
+      const intent = { ...base, action: 'TRANSFER_ERC20', slots: { ...base.slots, asset: { kind: 'symbol', value: 'USDC' } } } as IntentIR;
+      for (const amount of [y, x]) {
+        const r = resolver.resolve(intent, intake, table, { '$doc_1': invoice(dollars ? `$${amount}` : `${amount} USDC`) as never });
+        if (amount !== x) {
+          expect(r.conflict_fields, `${x} vs ${amount}`).toContain('amount_document');
+          expect(r.status).not.toBe('RESOLVED');
+        } else expect(r.conflict_fields ?? []).not.toContain('amount_document');
+      }
+    }), RUNS);
+  });
+
+  it('an ETH payment is compared with a dollar invoice at the fresh ETH price', () => {
+    const ethQuote = { ...usdcQuote, quote_currency: 'ETH', rate_scaled: '200000000000', rate_display: '2000' };
+    fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 1, max: 999 }), (x, y) => {
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum', userAddress: USER, addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: A }], pastCounterparties: [A],
+        tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }], fxQuotes: { ETH: ethQuote } as never, nowUnixSec: NOW, fxMaxStaleSec: 3600,
+      });
+      const table = new HandleTable('s');
+      const eth = String(x / 1000); // x/1000 ETH is 2x dollars at 2000 dollars per ETH
+      const intake = intakeOf(1, 'send $amt_1 to $contact_1', [h.alice!, { id: '$amt_1', kind: 'AMOUNT', raw: eth + ' ETH', decimal: eth, unit: 'ETH', label: 'USER' } as never]);
+      table.ingestIntake(intake);
+      for (const dollars of [2 * x, 2 * x + y]) {
+        const r = resolver.resolve(transfer('$contact_1', '$amt_1'), intake, table, { '$doc_1': invoice('$' + dollars) as never });
+        if (dollars !== 2 * x) expect(r.conflict_fields, eth + ' ETH vs ' + dollars).toContain('amount_document');
+        else expect(r.conflict_fields ?? [], eth + ' ETH vs ' + dollars).not.toContain('amount_document');
+      }
+    }), RUNS);
+  });
+});
