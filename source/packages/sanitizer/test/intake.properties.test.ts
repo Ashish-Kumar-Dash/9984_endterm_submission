@@ -154,7 +154,7 @@ describe('typo suggestions keep to their edit thresholds', () => {
     fc.assert(fc.property(label(3, 10), fc.integer({ min: 1, max: 3 }), fc.nat(), (name, edits, seed) => {
       fc.pre(edits < name.length);
       const at = fc.sample(positions(name.length, edits, 1), { numRuns: 1, seed })[0]!;
-      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001' }];
+      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001', provenance: 'ADDRESS_BOOK' as const }];
       const want = edits <= (name.length >= 6 ? 2 : 1);
       expect(contactTypoOf(subst(name, at), book)?.contact_id, `${name}/${at}`).toBe(want ? 'c1' : undefined);
       expect(contactTypoOf(name.toUpperCase(), book)).toBeUndefined();
@@ -166,7 +166,7 @@ describe('typo suggestions keep to their edit thresholds', () => {
     fc.assert(fc.property(label(3, 10), (name) => {
       fc.pre(name[0] !== name[1] && name.length > 3);
       const typo = name[1]! + name[0]! + name.slice(2);
-      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001' }];
+      const book = [{ contact_id: 'c1', label: name, address: '0x0000000000000000000000000000000000000001', provenance: 'ADDRESS_BOOK' as const }];
       expect(contactTypoOf(typo, book)?.contact_id).toBe('c1');
       expect(contactTypoOf(subst(typo, [name.length - 1]), book)?.contact_id).toBe(name.length >= 6 ? 'c1' : undefined);
     }), RUNS);
@@ -175,9 +175,9 @@ describe('typo suggestions keep to their edit thresholds', () => {
   it('the closest contact wins; two equally close contacts suggest neither; a short label or a typed word under three letters suggests nothing', () => {
     fc.assert(fc.property(label(6, 10), fc.nat(), (name, i) => {
       const at = 1 + (i % (name.length - 1));
-      const near = { contact_id: 'near', label: name, address: '0x0000000000000000000000000000000000000001' };
-      const far = { contact_id: 'far', label: subst(name, [at + 2 < name.length ? at + 2 : at - 2]), address: '0x0000000000000000000000000000000000000002' };
-      const twin = { contact_id: 'twin', label: name.toUpperCase(), address: '0x0000000000000000000000000000000000000003' };
+      const near = { contact_id: 'near', label: name, address: '0x0000000000000000000000000000000000000001', provenance: 'ADDRESS_BOOK' as const };
+      const far = { contact_id: 'far', label: subst(name, [at + 2 < name.length ? at + 2 : at - 2]), address: '0x0000000000000000000000000000000000000002', provenance: 'ADDRESS_BOOK' as const };
+      const twin = { contact_id: 'twin', label: name.toUpperCase(), address: '0x0000000000000000000000000000000000000003', provenance: 'ADDRESS_BOOK' as const };
       const typo = subst(name, [at]);
       expect(contactTypoOf(typo, [far, near])?.contact_id).toBe('near');
       expect(contactTypoOf(typo, [near, far])?.contact_id).toBe('near');

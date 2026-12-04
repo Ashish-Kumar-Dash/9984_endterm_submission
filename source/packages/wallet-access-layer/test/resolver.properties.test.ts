@@ -342,7 +342,7 @@ describe('batches, zero amounts, guessed tokens and balances', () => {
   const contact = (n: number) => ({ id: `$contact_${n}`, kind: 'CONTACT', contact_id: book[n - 1]!.contact_id, display_label: book[n - 1]!.label, label: 'ADDRESS_BOOK' });
   const amt = (n: number, dec: string, unit?: string) => ({ id: `$amt_${n}`, kind: 'AMOUNT', raw: unit ? `${dec} ${unit}` : dec, decimal: dec, ...(unit ? { unit } : {}), label: 'USER' });
   const sym = (value: string) => ({ kind: 'symbol', value }) as const;
-  const runWith = (text: string, handles: unknown[], intent: Partial<IntentIR> & { slots: Record<string, unknown> }, balances?: Record<string, bigint>) => {
+  const runWith = (text: string, handles: unknown[], intent: Omit<Partial<IntentIR>, 'slots'> & { slots: Record<string, unknown> }, balances?: Record<string, bigint>) => {
     const resolver = new DeterministicResolver({
       configuredChain: 'ethereum', userAddress: USER, addressBook: book, pastCounterparties: [A, B, B2],
       tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 1 }],
