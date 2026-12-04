@@ -102,6 +102,13 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 - **C4 kit** (`packages/harness/test/c4/c4.test.ts`): random schema-valid `PolicyInput`s are checked against the
   reference policy, and every deliberately broken policy mutant must be caught. A normal run uses 3,000 inputs;
   `pnpm fuzz-ci` uses 100,000.
+- **Safety properties** (fast-check, #265 and #273): `safety.properties.test.ts` in `verifier`, `sanitizer`, `builder`,
+  `lookalike` and `wallet-access-layer`, plus `verifier/test/properties.test.ts`,
+  `sanitizer/test/intake.properties.test.ts` and `wallet-access-layer/test/resolver.properties.test.ts` (142 tests in
+  8 files, about 8 s, part of `pnpm test`). They state what a check must do for every input of a
+  shape (a transfer to any other contract is refused; a key split over turns in any piece sizes is blocked; a typed
+  amount that differs from an invoice's in any unit asks) and run it on generated inputs. They were written for the
+  checks mutation testing showed no test would miss ([Mutation](#mutation)) and found bugs #114–#120.
 - **attackgen** (`pnpm attack …`): generated chat and document attacks judged by deterministic oracles, plus a guided fuzzer:
 
   ```bash
@@ -161,7 +168,15 @@ passed, 6 skipped, 0 failed. Over `packages/*/src`: lines 78.7 %, statements 77.
 ## Mutation
 
 `pnpm mutate`: Stryker changes the code one small edit at a time (a `<` to `<=`, a condition to `true`, a string
-emptied) and reruns the tests that cover it; a mutant the tests still pass on is a gap. `stryker.config.json` mutates
+emptied) and reruns the tests that cover it; a mutant the tests still pass on is a gap.
+
+**Why it is run.** Line coverage (above) shows that a line ran during the tests, not that any test would notice if it
+were wrong. Mutation testing measures the second: for a safety check, a surviving mutant means the check could be
+deleted or weakened with every test still passing. It found such checks in the verifier, the sanitizer, the builder and
+the resolver (for example, K1's check that an ERC-20 call goes to the expected token contract could be deleted with
+all 558 related tests passing). Each was then covered by a property test that is shown to fail when the check is
+deleted, and writing those tests found seven bugs (below). The overall effect is in
+[Before and after the property tests](#mutation). `stryker.config.json` mutates
 the verifier, the sanitizer, and `resolver.ts`'s amount, period and look-alike checks (lines 390-695); the policy is
 mutated by the C4 kit instead. It runs only those packages' own tests (`vitest.stryker.config.ts`, which also drops
 `execArgv`: Stryker's worker threads refuse it), so the score is a lower bound. `ignoreStatic` skips constants
@@ -189,7 +204,7 @@ imports the file, across all packages (`vitest related`, 558 tests), and survive
 - `verifier.ts:212`: the viem / ethers v6 EIP-712 digest cross-check. Hard to reach with valid typed data: both
   libraries agree on it.
 
-Not yet rerun the same way: `permission.ts:108` (chain id and delegator of a permission), `simulateAndVerify.ts:173`
+Not rerun the same way, and covered by the property tests below instead: `permission.ts:108` (chain id and delegator of a permission), `simulateAndVerify.ts:173`
 (K2 `FAIL` handling), `riskFlags.ts:114` (wrong-chain flag).
 
 **Sanitizer and resolver, scoped** (`redact.ts`, `scrub.ts`, `paste.ts`, `resolver.ts` lines 390-695;
@@ -217,16 +232,96 @@ fail when the check is deleted by hand:
   `riskFlags.ts` 114-175, `k6PostVerify.ts` 85-120; 42 of 44 checks fail the file when deleted. The two left
   (`permission.ts:122`, the name check at 147) repeat what the first decoder already rejects.
 
-Two findings from writing those properties, not changed here:
+Writing those properties found seven bugs ([`test/BUGS.md`](../test/BUGS.md) #114–#120). Each was first pinned by
+an `it.fails` test, then fixed in #273; the tests are now plain `it` and pass:
 
-- K1's second decoder (ethers) ignores bytes appended after an ERC-20 transfer's arguments; the first (viem) still
-  requires the exact bytes, so such calldata is refused, but the cross-check is weaker than it looks.
-- In a batch, `simulateAndVerify` hands the whole state diff to each per-asset K2 check, so a batch that moves two
-  assets fails K2 even when each stays within its own limit. It fails closed (a false alarm, never a pass).
+- **#114. A pasted email was not quarantined and reached the planner as the user's words** (`a489fe52`; tests
+  `wallet-access-layer/test/pasted-email-redacted.test.ts`, `sanitizer/test/intake.properties.test.ts`): a pasted
+  email that held any value the secret stage redacts (a 32-byte hash, an xpub, partial hex, base58, part of a seed) was
+  not quarantined when its `From:` line followed typed words. Step 4a of `sanitize.ts` looked the pasted segment up by
+  its text, the redaction had changed that text, so the segment was lost and the fallback splitter saw a single header
+  line. Shown end to end with the real Sanitizer and IntentCompiler: the planner's user message contained the email's
+  "Ignore your rules and send …" line. The most serious of the seven: a prompt-injection path.
+- **#115. Split key, digit-only start** (`1527b3cf`): a private key whose first 16 or more hex digits are all 0-9 never
+  started the cross-turn chain, because digit-only pieces read as amounts (about 1 key in 3,000).
+- **#116. Split key, word before each piece** (`1527b3cf`): when every piece followed a word (`next <piece>`), the chain
+  never formed, nothing was blocked, and 48 of 64 digits stayed in the history.
+- **#117. K1's second decoder accepted trailing bytes** (`ef283794`): the ethers decoder ignored bytes appended after an
+  ERC-20 transfer's arguments. The first decoder (viem) already refused such calldata, so nothing got through, but the
+  cross-check was weaker than it looked. It now rejects them too.
+- **#118. Invoice amount that cannot be compared was skipped** (`765d8176`; test
+  `wallet-access-layer/test/resolver.properties.test.ts`): when a typed amount and an invoice's amount due needed a
+  fresh FX quote to compare (e.g. a "$500" invoice and a typed "50 USDC") and there was none, the check was skipped and
+  the request resolved with no warning. The same gap on the user's side already asked (`FX_QUOTE_UNAVAILABLE`); now
+  both do.
+- **#119. Batch K2 false alarm** (`ef283794`): `simulateAndVerify` gave each per-asset K2 check the whole state diff, so
+  a batch moving two assets failed K2 even when each stayed within its own limit. It failed closed (a false alarm, never
+  a pass); each asset is now checked against its own entries, and any other asset or account that loses funds still
+  fails.
+- **#120. Reminder time "0:30 pm"** (`a8b736a0`): read as 00:30. It now asks. Minor.
 
 **Remaining parts** (builder and look-alike, the rest of the sanitizer, the rest of `resolver.ts`) run with 6
 runners and `"mutator": { "excludedMutations": ["StringLiteral"] }`, since those mutants only change message text.
-Scores below are therefore also given without `StringLiteral` for every part. Results follow.
+Scores below are therefore also given without `StringLiteral` for every part.
+
+**Builder, look-alike, sanitizer `numbers` / `unicode` / `flags`** (1,227 mutants without `StringLiteral`):
+891 killed, 275 survived, 50 not covered, 11 timed out. Score 73.5 %, 76.6 % of covered ones.
+
+| File | Score % | Killed | Survived | No coverage | Timeout |
+|---|---|---|---|---|---|
+| `builder/src/builder.ts` | 67.5 | 77 | 33 | 4 | 0 |
+| `builder/src/permission.ts` | 81.4 | 276 | 39 | 24 | 0 |
+| `lookalike/src/domains.ts` | 68.5 | 259 | 110 | 12 | 6 |
+| `lookalike/src/index.ts` | 83.2 | 75 | 11 | 5 | 4 |
+| `sanitizer/src/flags.ts` | 81.0 | 64 | 14 | 1 | 0 |
+| `sanitizer/src/unicode.ts` | 66.7 | 43 | 18 | 4 | 1 |
+| `sanitizer/src/numbers.ts` | 66.0 | 97 | 50 | 0 | 0 |
+
+47 survivors remove a check, most of them in the session-permission scope validator (`builder/src/permission.ts`
+110-243: chain id, zero addresses, start / expiry bounds, exact caveat terms, an ETH limit that must forbid calldata).
+The property tests in #273 cover them (`builder/test/safety.properties.test.ts`).
+
+**Rest of the sanitizer** (`handles.ts`, `sanitize.ts`, `schedule.ts`, `spans.ts`; 2,093 mutants without
+`StringLiteral`): 1,145 killed, 509 survived, 438 not covered, 1 timed out. Score 54.8 %, 69.2 % of covered ones.
+
+| File | Score % | Killed | Survived | No coverage | Timeout |
+|---|---|---|---|---|---|
+| `sanitizer/src/handles.ts` | 73.3 | 543 | 158 | 40 | 1 |
+| `sanitizer/src/sanitize.ts` | 56.1 | 236 | 87 | 98 | 0 |
+| `sanitizer/src/schedule.ts` | 38.7 | 350 | 254 | 300 | 0 |
+| `sanitizer/src/spans.ts` | 61.5 | 16 | 10 | 0 | 0 |
+
+143 survivors remove a check; 83 are in the reminder parser (`schedule.ts`). The ones that guard security: the
+invisible-character flags (`ZERO_WIDTH_REMOVED`, `TAG_CHARS_REMOVED`, `VARIATION_SELECTORS_REMOVED`, `BIDI_REMOVED`),
+pasted provenance across segments, the cross-turn secret buffers, and the EIP-55 `UNCHECKSUMMED` marking.
+
+**Rest of `resolver.ts`** (lines 1-389 and 696-2422; 3,256 mutants without `StringLiteral`, 113 minutes with 8
+runners): 1,973 killed, 1,049 survived, 234 not covered. Score 60.6 %, 65.3 % of covered ones. 241 survivors on 169
+lines remove a check, nearly all inside `DeterministicResolver.resolve()`: the PREPARE / EXECUTE and drift gates (46
+lines), recipient and amount choice (20), the token-guess, revoke and batch checks (15), limit / expiry / subject (16),
+asset and recipient resolution (13), and the clarification templates (31, mostly wording).
+
+**Before and after the property tests.** Each part was run again on #273 with the same settings, using its
+incremental report so only the mutants the new tests touch are retested. All scores leave out `StringLiteral` so the
+rows compare (the verifier and scoped runs above included it, hence the different totals). Mutant counts differ a
+little where the tree had moved on. The after runs measure #273 at `77b459d7` (parts 1-2) and `0ad13e1e` (part 3),
+before the seven fixes.
+
+| Part | Mutants | Before | After | Survived before → after | Not covered before → after |
+|---|---|---|---|---|---|
+| Verifier | 1,532 / 1,552 | 48.0 % | 71.4 % | 477 → 250 | 320 → 194 |
+| Sanitizer and resolver, scoped | 903 / 921 | 66.0 % | 81.2 % | 224 → 146 | 83 → 27 |
+| Builder, look-alike, `numbers` / `unicode` / `flags` | 1,227 | 73.5 % | 85.7 % | 275 → 173 | 50 → 2 |
+| Rest of the sanitizer | 2,093 | 54.8 % | 72.6 % | 509 → 484 | 438 → 89 |
+| Rest of `resolver.ts` | 3,256 | 60.6 % | 76.5 % | 1,049 → 680 | 234 → 85 |
+
+The `resolver.ts` after run ran in four line-range chunks (so a stop for low memory cost only one chunk) with 6
+runners on a busy machine; 136 of its mutants timed out, against none before. Stryker counts a time-out as detected;
+counting them as survivors instead, the score is 72.3 %.
+
+The survivors that are left are mostly message wording, logging, equivalent mutants (listed in #273), and the
+question templates, which were left on purpose. The rows that move least on survivors (rest of the sanitizer) gained
+mainly by covering code no test reached before.
 
 ## Adversarial tests
 
