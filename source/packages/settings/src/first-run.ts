@@ -86,7 +86,7 @@ async function amount(io: Prompt, question: string, decimals: number, fallback: 
 /** Runs the step and returns validated settings. Nothing is written; see `ensureSettings`. */
 export async function runFirstRun(io: Prompt, tokens: readonly TokenChoice[]): Promise<UserSettings> {
   if (tokens.length === 0) throw new Error('First-run settings need at least one token to set limits for');
-  io.say('Wallet access layer: first-run settings. Press Enter to keep the suggested answer.');
+  io.say('Heimdall: first-run settings. Press Enter to keep the suggested answer.');
 
   const permission = await choose(io, '1. How should transactions be signed?', PRESET_TEXT, 'CONFIRM_ALL');
   if (permission !== 'CONFIRM_ALL') {

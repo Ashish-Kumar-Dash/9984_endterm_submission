@@ -350,7 +350,7 @@ function useNarrow(): boolean {
 function Cover() {
   return (
     <div className="scroll-thin flex h-full flex-col overflow-y-auto bg-cover-page p-7 text-cover-ink sm:p-9">
-      <p className="flex justify-between font-mono text-[11px] tracking-[0.18em] text-cover-ink/60 uppercase"><span>Access Layer</span><span>Issue 01</span></p>
+      <p className="flex justify-between font-mono text-[11px] tracking-[0.18em] text-cover-ink/60 uppercase"><span>Heimdall</span><span>Issue 01</span></p>
       <h3 className="mt-3 text-[64px] leading-[0.85] font-semibold tracking-[-0.05em] text-cover-title sm:text-[84px] [@media(max-height:720px)]:text-[56px]">Manual</h3>
       <p className="mt-3 max-w-[24ch] text-lg leading-snug font-medium text-cover-ink">The wallet that only signs what you meant.</p>
       <ul className="mt-auto flex flex-col gap-3 pt-6 [@media(max-height:720px)]:gap-1.5">

@@ -333,7 +333,7 @@ export function DevApp() {
   return (
     <div className="min-h-dvh bg-bg text-ink">
       <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-panel px-4 py-3">
-        <span className="font-mono text-sm font-medium">access layer</span>
+        <span className="font-mono text-sm font-medium">Heimdall</span>
         <span className="rounded border border-line px-2 py-0.5 text-xs text-ink-2">developer trace</span>
         <label className="ml-auto flex items-center gap-2 text-xs text-ink-2"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> auto-refresh</label>
         <button type="button" className="rounded border border-line px-2 py-1 text-xs hover:bg-raised" onClick={() => void refresh()}>Refresh</button>

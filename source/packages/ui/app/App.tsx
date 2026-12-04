@@ -131,7 +131,7 @@ export function App() {
   // The session's name, shown in the tab title; remembered in this browser.
   const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
   useEffect(() => {
-    document.title = sessionName.trim() ? `${sessionName.trim()} · Access Layer` : 'Access Layer';
+    document.title = sessionName.trim() ? `${sessionName.trim()} · Heimdall` : 'Heimdall';
     try { localStorage.setItem('acl.sessionName', sessionName); } catch { /* not critical */ }
   }, [sessionName]);
   const [notice, setNotice] = useState<string | null>(null);

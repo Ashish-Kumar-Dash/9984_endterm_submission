@@ -4,14 +4,14 @@
 
 If a malicious program already runs on the user's computer with the user's rights, no local tool, this one included,
 can fully protect them. That program can read the memory of every process the user runs, log keystrokes, read the
-screen, change files, and drive the browser. It can wait for the user to unlock the access layer and then use the
+screen, change files, and drive the browser. It can wait for the user to unlock Heimdall and then use the
 unlocked state. This is out of scope.
 
 What the design can do is ensure that:
 
 1. nothing the app runs makes the machine easier to attack than it already is (a web page must not get through the
    app's local ports), and
-2. the damage a compromised machine can do through the access layer has a limit, and that limit is enforced somewhere the
+2. the damage a compromised machine can do through Heimdall has a limit, and that limit is enforced somewhere the
    malware cannot reach.
 
 ## First: no way around the listener
@@ -98,7 +98,7 @@ with it up to the on-chain caveats (cap per period, expiry, and the recipient wh
 
 ## What the user can do
 
-- Run the access layer on a machine (or a VM, or a user-chosen cloud box) that is used for nothing else.
+- Run Heimdall on a machine (or a VM, or a user-chosen cloud box) that is used for nothing else.
 - Use a hardware wallet behind MetaMask, so the final confirmation is on a screen that malware cannot draw on.
 - Check each payment's recipient and amount on MetaMask's screen against the request, not against this app's
   confirmation screen, and periodically compare the account's history on an explorer with the Audit tab.
@@ -110,7 +110,7 @@ with it up to the on-chain caveats (cap per period, expiry, and the recipient wh
 1. Done for the listener: the app starts it and talks only to it (`packages/ui/src/ports.ts`, `server.ts`). Not done:
    a guarded proxy in front of Anvil or Helios, so those two ports stay open to local programs.
 2. Done on Anvil with the framework's real bytecode: `packages/builder/test/permission-anvil.test.ts` redeems with the
-   session key directly, without the access layer, and shows that over the period limit, to another recipient, after
+   session key directly, without Heimdall, and shows that over the period limit, to another recipient, after
    expiry and after a revoke the redemption reverts. Not run on Sepolia.
 3. Not built: the signer process reading what is left of the period from the chain itself. It trusts the policy
    snapshot the UI server sends (`checkRedemption` in `session-worker-core.ts`); the on-chain caveats are the bound.
