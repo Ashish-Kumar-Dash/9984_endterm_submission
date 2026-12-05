@@ -101,6 +101,11 @@ async function waitForLlamaHealth(url: string, apiKey: string, timeoutMs = 90_00
   return false;
 }
 
+/** The `[llama]` status lines of llama.ts in a chunk of its stdout; llama-server's own log lines are left out. */
+export function llamaLines(chunk: string): string[] {
+  return chunk.split(/\r?\n/).filter((l) => l.startsWith('[llama]'));
+}
+
 export function openUrlInBrowser(url: string): void {
   try {
     if (process.platform === 'win32') {
@@ -231,6 +236,15 @@ export async function launchApp(opts: LaunchOptions): Promise<void> {
     llama.stderr?.on('data', (d: Buffer) => {
       const text = d.toString();
       if (text.includes('[llama]')) process.stderr.write(text);
+    });
+    // llama.ts reports device switches and the GPU fallback on stdout; show those lines. Reading the pipe also keeps it
+    // from filling up and blocking llama.ts and llama-server, which share it.
+    llama.stdout?.on('data', (d: Buffer) => {
+      for (const line of llamaLines(d.toString())) process.stdout.write(`${line}\n`);
+    });
+    llama.on('exit', (code, signal) => {
+      if (stopping) return;
+      statusLine('err', `llama-server stopped (${signal ? `signal ${signal}` : `exit code ${code}`}): requests that need the model will fail. Restart heimdall.`);
     });
     const url = process.env.ACL_LLM_URL ?? 'http://127.0.0.1:8080';
     const key = process.env.ACL_LLM_API_KEY ?? '';

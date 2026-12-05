@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { CURATED_MODELS, modelsDir, type CuratedModel } from './catalog.ts';
-import { writeAclConfig } from './config-writer.ts';
+import { effectiveGpu, writeAclConfig } from './config-writer.ts';
 import { detectEnvironment, type EnvReport } from './detect.ts';
 import {
   downloadFile,
@@ -517,7 +517,7 @@ export async function runSettingsMenu(appRoot: string): Promise<void> {
             : 'llamacpp'
     ) as 'ollama' | 'llamacpp' | 'stub' | 'docker';
     const net = (v.ACL_DEFAULT_NETWORK === 'anvil' ? 'anvil' : 'sepolia') as 'sepolia' | 'anvil';
-    const gpu = v.ACL_LLAMA_GPU === 'on';
+    const gpu = effectiveGpu(v);
     const curModel = mode === 'stub' ? undefined : mode === 'ollama' ? v.ACL_LLM_MODEL : v.ACL_LLAMA_MODEL;
     const modelLabel = mode === 'stub' ? 'stub' : curModel ? basename(curModel) : 'not set';
 
@@ -754,7 +754,7 @@ export async function runMainMenu(appRoot: string): Promise<void> {
             : 'llamacpp'
     ) as 'ollama' | 'llamacpp' | 'stub' | 'docker';
     const net = (v.ACL_DEFAULT_NETWORK === 'anvil' ? 'anvil' : 'sepolia') as 'sepolia' | 'anvil';
-    const gpuLabel = v.ACL_LLAMA_GPU === 'on' ? 'GPU' : 'CPU';
+    const gpuLabel = effectiveGpu(v) ? 'GPU' : 'CPU';
     const modelLabel = mode === 'stub' ? 'stub' : mode === 'ollama' ? (v.ACL_LLM_MODEL ?? 'ollama') : basename(v.ACL_LLAMA_MODEL ?? 'stub');
     const summary = mode === 'docker' ? `${net} · docker (${modelLabel})` : `${net} · ${mode}${mode === 'stub' ? '' : ` (${modelLabel}, ${gpuLabel})`}`;
     const gitSuffix = report.git.hasLocalChanges ? ` · ${report.git.branch ?? 'HEAD'}` : '';

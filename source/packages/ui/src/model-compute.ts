@@ -123,6 +123,23 @@ export function deviceArgs(device: string | null): string[] {
 }
 
 /**
+ * What `pnpm llama` does when llama-server exits:
+ * - `restart`: the Settings panel changed the device, so start again on the new one.
+ * - `cpu`: it ran on a GPU and was not stopped by us (out of video memory, a driver fault, a crash while loading), so
+ *   start again on the CPU, and save CPU as the choice so the next start does not fail the same way.
+ * - `exit`: stopped on purpose, or the CPU run itself failed; nothing left to fall back to.
+ */
+export function afterExit(s: { restarting: boolean; stopping: boolean; onGpu: boolean }): 'restart' | 'cpu' | 'exit' {
+  if (s.stopping) return 'exit';
+  if (s.restarting) return 'restart';
+  return s.onGpu ? 'cpu' : 'exit';
+}
+
+/** The note `pnpm llama` reports after falling back; the Settings panel shows it as a warning. */
+export const gpuFailedNote = (code: number | null, signal: string | null): string =>
+  `llama-server stopped on the GPU (${signal ? `signal ${signal}` : `exit code ${code}`}), so it now runs on the CPU and CPU is saved as the choice. Choose GPU again to retry.`;
+
+/**
  * `/api/model/compute/get` and `/api/model/compute/save`; null for any other path. A save is refused while a request
  * runs, because restarting llama-server under it would fail the model call.
  */

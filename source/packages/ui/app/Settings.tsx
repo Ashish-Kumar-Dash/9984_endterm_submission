@@ -471,6 +471,7 @@ function ModelCompute({ token }: { token: string }) {
   const choose = async (gpu: boolean) => {
     if (!state || state.gpu === gpu || waiting) return;
     setError(null);
+    const before = state.running?.started_at;
     try {
       const r = await post(token, '/api/model/compute/save', { gpu });
       if (r.status === 409) return setError('A request is still running. Try again when it finishes.');
@@ -478,12 +479,13 @@ function ModelCompute({ token }: { token: string }) {
       const c = r.body as unknown as Compute;
       setState(c);
       if (!c.running) return;
-      // pnpm llama restarts llama-server on the new device; follow it until it reports back (loading takes ~10 s).
+      // pnpm llama restarts llama-server on the new device and reports a new start once the model has loaded (~10 s;
+      // longer when a GPU start fails and it falls back to the CPU). Until then the old report stays in place.
       setWaiting(true);
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 60; i++) {
         await new Promise((ok) => setTimeout(ok, 1500));
         const now = await get();
-        if (now.running && (now.running.gpu === gpu || now.running.note)) break;
+        if (now.running && now.running.started_at !== before) break;
       }
     } catch {
       setError('Could not reach the local server.');

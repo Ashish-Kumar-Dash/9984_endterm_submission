@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CURATED_MODELS } from '../src/catalog.ts';
-import { ensureApiKey, mergeEnvText, parseEnvText, writeAclConfig } from '../src/config-writer.ts';
+import { effectiveGpu, ensureApiKey, mergeEnvText, parseEnvText, readComputeChoice, writeAclConfig } from '../src/config-writer.ts';
 import { detectGitStatus, resolveSpawn } from '../src/detect.ts';
-import { startStaticUiServer } from '../src/launcher.ts';
+import { llamaLines, startStaticUiServer } from '../src/launcher.ts';
 import { padAnsi, stripAnsi, truncateAnsi } from '../src/ui.ts';
 
 const dirs: string[] = [];
@@ -111,6 +111,11 @@ describe('config-writer', () => {
       });
       const env3 = parseEnvText(readFileSync(envPath, 'utf8'));
       expect(env3.ACL_RUN_MODE).toBe('docker');
+      // Docker forces CPU in .env, but the local choice is kept for a later local run.
+      writeFileSync(computePath, JSON.stringify({ gpu: true }));
+      writeAclConfig({ envPath, provider: 'docker', gpu: false, defaultNetwork: 'sepolia' });
+      writeAclConfig({ envPath, provider: 'stub', gpu: false, defaultNetwork: 'sepolia' });
+      expect(readComputeChoice(computePath)).toBe(true);
       expect(env3.ACL_DEFAULT_NETWORK).toBe('sepolia');
       expect(env3.ACL_LLAMA_MODEL).toBe('C:/models/qwen3.gguf');
 
@@ -124,6 +129,31 @@ describe('config-writer', () => {
     } finally {
       delete process.env.ACL_MODEL_COMPUTE;
     }
+  });
+});
+
+describe('CPU/GPU choice shared with the Settings panel', () => {
+  it('reads the saved choice first, as pnpm llama does, and .env only when none was made', () => {
+    const d = tempDir();
+    const computePath = join(d, 'model-compute.json');
+    expect(readComputeChoice(computePath)).toBeNull();
+    expect(effectiveGpu({ ACL_LLAMA_GPU: 'on' }, computePath)).toBe(true);
+    expect(effectiveGpu({}, computePath)).toBe(false);
+    // GPU chosen in the UI: .env still says off, the CLI must show GPU.
+    writeFileSync(computePath, JSON.stringify({ gpu: true }));
+    expect(effectiveGpu({ ACL_LLAMA_GPU: 'off' }, computePath)).toBe(true);
+    // A GPU start that failed saved CPU: .env still says on, the CLI must show CPU.
+    writeFileSync(computePath, JSON.stringify({ gpu: false }));
+    expect(effectiveGpu({ ACL_LLAMA_GPU: 'on' }, computePath)).toBe(false);
+    writeFileSync(computePath, 'not json');
+    expect(effectiveGpu({ ACL_LLAMA_GPU: 'on' }, computePath)).toBe(true);
+  });
+});
+
+describe('llama.ts output in the launcher', () => {
+  it('shows only its [llama] status lines', () => {
+    const chunk = '[llama] the Settings panel chose GPU; restarting llama-server\r\nmain: loading model\n[llama] model x.gguf\n';
+    expect(llamaLines(chunk)).toEqual(['[llama] the Settings panel chose GPU; restarting llama-server', '[llama] model x.gguf']);
   });
 });
 

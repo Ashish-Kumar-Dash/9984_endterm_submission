@@ -7,7 +7,8 @@
  * HardenedLLMClient refuses llama-server without one). Model, threads and context come from ACL_LLAMA_*.
  *
  * CPU or GPU comes from the Settings panel (src/model-compute.ts), else ACL_LLAMA_GPU. This process stays running and
- * restarts llama-server when the panel's choice changes.
+ * restarts llama-server when the panel's choice changes. If llama-server stops on the GPU without being asked to (out of
+ * video memory, a driver fault), it starts again on the CPU and saves CPU as the choice.
  */
 import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -15,7 +16,7 @@ import { existsSync, watchFile } from 'node:fs';
 import { cpus } from 'node:os';
 import { resolve } from 'node:path';
 import { resolveModelProfileWithHash, verifyModelFileSync } from '@acl/wallet-access-layer';
-import { choicePath, clearRunning, deviceArgs, effectiveGpu, llamaServerBinary, parseDevices, pickGpu, runningPath, writeRunning } from '../src/model-compute.ts';
+import { afterExit, choicePath, clearRunning, deviceArgs, effectiveGpu, gpuFailedNote, llamaServerBinary, parseDevices, pickGpu, runningPath, writeChoice, writeRunning } from '../src/model-compute.ts';
 
 const env = process.env;
 
@@ -88,27 +89,55 @@ ${listed.stderr ?? ''}`));
 
 let child: ChildProcess | null = null;
 let restarting = false;
+let stopping = false;
 
-function start(): void {
+/** Calls `report` when llama-server answers /health (the model is loaded); gives up if this child is replaced or exits. */
+async function reportWhenReady(c: ChildProcess, report: () => void): Promise<void> {
+  while (c === child && c.exitCode === null && c.signalCode === null) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1_500) });
+      if (res.ok) {
+        if (c === child && c.exitCode === null) report();
+        return;
+      }
+    } catch {
+      // still loading
+    }
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+}
+
+/** `fallbackNote`: this start follows a failed GPU run, so it runs on the CPU and reports why. */
+function start(fallbackNote?: string): void {
   try {
     verifyModelFileSync(model, modelHash);
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
   }
-  const d = chooseDevice();
+  const d = fallbackNote ? { gpu: false, device: null, name: null, note: fallbackNote } : chooseDevice();
   if (d.note) console.log(`[llama] ${d.note}`);
   console.log(`[llama] ${bin}
 [llama] model ${model}, sha256 ${modelHash}, http://127.0.0.1:${port}, ${threads} threads, ${d.device ? `GPU ${d.device} (${d.name})` : 'CPU only'}`);
   const c = spawn(bin, [...base, ...deviceArgs(d.device)], { stdio: 'inherit' });
   child = c;
   c.on('error', (e) => fail(`could not start ${bin}: ${e.message} (set ACL_LLAMA_SERVER in .env)`));
-  c.on('spawn', () => writeRunning(runningFile, { gpu: d.device !== null, device: d.device, device_name: d.name, pid: process.pid, started_at: new Date().toISOString(), note: d.note, model_hash: modelHash, model_path: resolve(model) }));
-  c.on('exit', (code) => {
+  // Reported only once the model has loaded: a GPU run that fails while loading (out of video memory) must not show
+  // in the Settings panel as running on the GPU.
+  c.on('spawn', () => void reportWhenReady(c, () => writeRunning(runningFile, { gpu: d.device !== null, device: d.device, device_name: d.name, pid: process.pid, started_at: new Date().toISOString(), note: d.note, model_hash: modelHash, model_path: resolve(model) })));
+  c.on('exit', (code, signal) => {
     if (c !== child) return;
-    if (restarting) {
-      restarting = false;
-      start();
-      return;
+    const next = afterExit({ restarting, stopping, onGpu: d.device !== null });
+    restarting = false;
+    if (next === 'restart') return start();
+    if (next === 'cpu') {
+      const note = gpuFailedNote(code, signal); // start() prints it
+      last = false; // set first, so the watcher does not restart again for the choice written below
+      try {
+        writeChoice(choiceFile, false);
+      } catch {
+        // Not saved: this run still uses the CPU; the next start reads the old choice.
+      }
+      return start(note);
     }
     clearRunning(runningFile);
     process.exit(code ?? 0);
@@ -131,6 +160,7 @@ start();
 // tab and kept its memory (several GB) until killed by hand.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(sig, () => {
+    stopping = true;
     clearRunning(runningFile);
     child?.kill();
   });

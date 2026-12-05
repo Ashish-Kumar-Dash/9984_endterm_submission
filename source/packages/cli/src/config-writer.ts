@@ -66,6 +66,28 @@ export function ensureApiKey(existing?: string): string {
   return randomBytes(32).toString('hex');
 }
 
+/** `~/.acl/model-compute.json` (or `$ACL_MODEL_COMPUTE`): the CPU/GPU choice shared with the UI's Settings panel. */
+export const computeChoicePath = (): string => process.env.ACL_MODEL_COMPUTE || join(aclHome(), 'model-compute.json');
+
+/** The saved CPU/GPU choice, or null when none was made (missing or unreadable file). */
+export function readComputeChoice(path = computeChoicePath()): boolean | null {
+  try {
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { gpu?: unknown };
+    return typeof v.gpu === 'boolean' ? v.gpu : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The CPU/GPU choice in effect, by the same rule `pnpm llama` and the Settings panel use (`effectiveGpu` in
+ * packages/ui/src/model-compute.ts): the saved choice, else ACL_LLAMA_GPU from `.env`. The Settings panel and a GPU
+ * start that fails write only the saved choice, so `.env` alone can be out of date.
+ */
+export function effectiveGpu(envValues: Readonly<Record<string, string | undefined>>, path = computeChoicePath()): boolean {
+  return readComputeChoice(path) ?? /^(on|true|1)$/i.test(envValues.ACL_LLAMA_GPU ?? '');
+}
+
 export interface WriteConfigOptions {
   envPath: string;
   provider: 'ollama' | 'llamacpp' | 'stub' | 'docker';
@@ -121,8 +143,10 @@ export function writeAclConfig(opts: WriteConfigOptions): void {
   writeFileSync(tmpEnv, merged, 'utf8');
   renameSync(tmpEnv, opts.envPath);
 
-  // Sync ~/.acl/model-compute.json so `llama.ts` and Settings panel match the chosen GPU/CPU mode.
-  const computeFile = process.env.ACL_MODEL_COMPUTE || join(aclHome(), 'model-compute.json');
+  // Sync ~/.acl/model-compute.json so `llama.ts` and the Settings panel match the chosen GPU/CPU mode. Docker and stub
+  // force CPU in .env without the user choosing it, so they leave the saved choice alone for a later local run.
+  if (opts.provider === 'docker' || opts.provider === 'stub') return;
+  const computeFile = computeChoicePath();
   mkdirSync(dirname(computeFile), { recursive: true });
   const tmpCompute = `${computeFile}.${process.pid}.tmp`;
   writeFileSync(tmpCompute, JSON.stringify({ gpu: opts.gpu }, null, 2) + '\n', 'utf8');

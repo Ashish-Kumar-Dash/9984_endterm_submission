@@ -21,7 +21,7 @@ changes. Steps are written as bullets.
 - On Sepolia, start the server with `pnpm app:server`. On a local Anvil chain, run `pnpm anvil`, then `pnpm anvil:setup`, then `pnpm app:anvil`.
 - Start the page with `pnpm app:ui`, then open the link the server prints. It looks like `http://127.0.0.1:5173/#token=…` and carries a fresh launch token, so open that exact link.
 - The model name shows in the header. If it says Stubbed, some parts run without the model.
-- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks remain the same.
+- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. The change applies in about 10 seconds without restarting the app. A GPU makes each request several times faster; the checks remain the same. If the GPU cannot load the model (for example, too little video memory), the panel says so and the model keeps running on the CPU.
 
 ## wallets: Connecting a wallet: MetaMask or the session key
 

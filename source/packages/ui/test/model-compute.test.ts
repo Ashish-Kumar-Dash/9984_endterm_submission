@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { computeRoutes, deviceArgs, effectiveGpu, parseDevices, pickGpu, readRunning, runningPath, writeChoice, writeRunning } from '../src/model-compute.ts';
+import { afterExit, computeRoutes, deviceArgs, effectiveGpu, gpuFailedNote, parseDevices, pickGpu, readRunning, runningPath, writeChoice, writeRunning } from '../src/model-compute.ts';
 
 // What llama.cpp's Vulkan build prints on a laptop with Intel graphics and an RTX 3050: the iGPU comes first and
 // reports more (shared) memory, so neither "first" nor "most memory" alone would pick the right one.
@@ -99,5 +99,32 @@ describe('/api/model/compute', () => {
     expect(route('/api/model/compute/save', '{"gpu":"yes"}')?.status).toBe(400);
     expect(route('/api/model/compute/save', '{"gpu":true,"device":"Vulkan0"}')?.status).toBe(400);
     expect(route('/api/other', '')).toBeNull();
+  });
+});
+
+describe('when llama-server exits', () => {
+  it('restarts on the new device after a Settings change, on the CPU after a GPU failure, and stops otherwise', () => {
+    expect(afterExit({ restarting: true, stopping: false, onGpu: true })).toBe('restart');
+    expect(afterExit({ restarting: true, stopping: false, onGpu: false })).toBe('restart');
+    // Out of video memory or a driver fault: not asked to stop, so fall back instead of leaving no model.
+    expect(afterExit({ restarting: false, stopping: false, onGpu: true })).toBe('cpu');
+    // The CPU run failing has nothing left to fall back to.
+    expect(afterExit({ restarting: false, stopping: false, onGpu: false })).toBe('exit');
+  });
+
+  it('stops on Ctrl+C or a closed terminal, even on the GPU or mid-restart', () => {
+    expect(afterExit({ restarting: false, stopping: true, onGpu: true })).toBe('exit');
+    expect(afterExit({ restarting: true, stopping: true, onGpu: true })).toBe('exit');
+  });
+
+  it('says why it fell back and how to retry', () => {
+    expect(gpuFailedNote(1, null)).toMatch(/exit code 1\).*CPU.*Choose GPU again/);
+    expect(gpuFailedNote(null, 'SIGSEGV')).toContain('signal SIGSEGV');
+  });
+
+  it('a fallback saved as CPU wins over ACL_LLAMA_GPU=on, so the next start does not fail the same way', () => {
+    const e = env({ ACL_LLAMA_GPU: 'on' });
+    writeChoice(e.ACL_MODEL_COMPUTE, false);
+    expect(effectiveGpu(e.ACL_MODEL_COMPUTE, e)).toBe(false);
   });
 });
