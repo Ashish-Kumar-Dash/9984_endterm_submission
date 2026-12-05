@@ -50,6 +50,36 @@ pnpm heimdall
 - **Later runs:** Opens the main menu to start immediately, manage a background Docker container, run diagnostics (`Doctor`), or update any single option under **Settings**.
 - **Branch safety:** If the current git branch has local changes ahead of `main`, Heimdall asks whether to run that branch or switch cleanly to `main`.
 
+**Fresh laptop (nothing installed yet):** one setup script installs everything `pnpm heimdall` needs, then
+`pnpm heimdall` is the only command left. Run it inside `source/` of a clone:
+
+```bash
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+# macOS / Linux
+sh scripts/setup.sh
+```
+
+It installs, skipping whatever is already there (safe to re-run):
+
+1. **Node 24**: on Windows with `winget` (`OpenJS.NodeJS.24`); on macOS/Linux, Node 24.15.0 from nodejs.org into
+   `~/.heimdall/node`, only when no Node 24.15 or newer (below 27) is found.
+2. **pnpm 10.18.0**: `corepack enable`, else `npm install -g pnpm@10.18.0` (Windows) or a corepack shim in
+   `~/.heimdall/bin` (macOS/Linux). On Windows it also sets the current user's PowerShell execution policy to
+   `RemoteSigned` when none is set, so the `pnpm` command can run; on macOS/Linux it adds the new folders to `PATH`
+   in `~/.zshrc`, `~/.bashrc` and `~/.profile`.
+3. **Workspace packages**: `pnpm install --frozen-lockfile`.
+4. **Foundry, llama.cpp, the default model and the web UI bundle** (`scripts/setup-deps.ts`, using the same
+   installers as `pnpm heimdall`, `packages/cli/src/installers.ts`): Foundry (`anvil`, `cast`); llama.cpp with
+   `winget install ggml.llamacpp` (Windows), `brew install llama.cpp` (macOS) or the pinned, checksummed Linux x64
+   build into `~/.acl/bin`; Qwen3-4B-Instruct-2507 Q4_K_M (2.33 GB) into `~/.acl/models`; the built UI.
+
+When it ends with `All set`, **open a new terminal** (so it sees the new `PATH`) and run `pnpm heimdall`; first run still
+asks for the mode and chain, but finds every tool already installed. If a step fails, the script names it and exits 1:
+re-run it, or let `pnpm heimdall` install that item. Not installed by the script: Tor, Docker, Ollama and MetaMask
+(`pnpm heimdall` offers the first three when a chosen mode needs them), and llama.cpp on Linux arm64 (install it
+by hand, see [1. Requirements](#1-requirements)).
+
 ### 1. Requirements
 
 | Need | Why | Check |
@@ -66,6 +96,7 @@ pnpm heimdall
 
 | Goal | Needs | Commands |
 |---|---|---|
+| Fresh laptop, nothing installed | Nothing (Windows: `winget`; macOS/Linux: `curl`, `tar`) | `scripts\setup.ps1` or `sh scripts/setup.sh`, then `pnpm heimdall` in a new terminal ([Quick start](#quick-start-heimdall-interactive-cli)) |
 | Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Reproduce the failures in one command: the attack table with its cost, the exhaustive sweeps, bugs 45, 58 and 111 | Node, pnpm | `pnpm install`, `pnpm repro` (1.5–3.5 min on a 16-core machine, depending on load; `--quick` skips the slow sweeps) |
@@ -246,6 +277,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 |---|---|---|
 | Not sure what is missing | — | `pnpm run doctor` lists what this machine has for each way of running the app ([Start-up guide](#start-up-guide)) |
 | `pnpm` not recognised | No pnpm on PATH (Node 25+ ships no corepack) | `corepack enable` (Node 24), or `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` |
+| `pnpm`, `node` or `llama-server` not recognised right after the setup script | The terminal that ran the script still has the old `PATH` | Open a new terminal. Windows, `pnpm.ps1 cannot be loaded … running scripts is disabled`: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
@@ -380,7 +412,7 @@ their argument (`sepolia`/`anvil`).
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)) |
 | `installer/` | One-command installers (`install.sh`, `install.ps1`) for the `heimdall` CLI; the repository is private, so they need collaborator access and a GitHub sign-in ([`installer/README.md`](installer/README.md)) |
-| `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
+| `scripts/` | `setup.ps1`, `setup.sh` and `setup-deps.ts` (fresh-laptop setup, [Quick start](#quick-start-heimdall-interactive-cli)); `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
