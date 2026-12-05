@@ -192,8 +192,8 @@ export interface RealOptions {
    */
   pastCounterparties?: () => NonNullable<ResolverEnvironment['pastCounterparties']>;
   /**
-   * The connected account's balances (ETH under 'ETH', registry tokens by symbol, base units), read on every request
-   * for the INSUFFICIENT_BALANCE check. Undefined leaves the check off. Overrides `resolverEnv.accountBalances`.
+   * The connected account's balances (ETH under 'ETH', registry tokens by symbol, base units) for the
+   * INSUFFICIENT_BALANCE check, read when the request moves funds. Undefined leaves the check off.
    */
   accountBalances?: () => Promise<ResolverEnvironment['accountBalances']>;
   /** Chain name the resolver and reader compare against, e.g. 'anvil' or 'sepolia'. */
@@ -298,12 +298,10 @@ export function createReal(opts: RealOptions): Components {
     };
 
     const baseEnsRegistry = opts.resolverEnv.ensRegistry ?? {};
-    const accountBalances = await opts.accountBalances?.();
 
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
       ...(opts.pastCounterparties ? { pastCounterparties: opts.pastCounterparties() } : {}),
-      ...(accountBalances ? { accountBalances } : {}),
       ensRegistry: baseEnsRegistry,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
@@ -312,6 +310,7 @@ export function createReal(opts: RealOptions): Components {
       resolverEnv,
       configuredChain: opts.configuredChain,
       resolveEns: (names) => resolveEnsNames(names, baseEnsRegistry),
+      ...(opts.accountBalances ? { readBalances: opts.accountBalances } : {}),
       ...(opts.profile ? { profile: opts.profile } : {}),
       // Passed through independently. A caller that wants a model in [4] says so; it never inherits [3]'s client.
       ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),

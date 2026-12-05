@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANVIL_CONFIG } from '@acl/config';
 import { ADDR, type IntentIR } from '@acl/interfaces';
 import { Sanitizer } from '@acl/sanitizer';
@@ -34,6 +34,12 @@ function planner(): HardenedLLMClient {
     const addr = /\$addr_\d+/.exec(text)?.[0];
     const amt = /\$amt_\d+/.exec(text)?.[0];
     const usdc = /\bUSDC\b/.test(text);
+    if (/\bapprove\b/.test(text)) {
+      return {
+        version: 'I2.v2', mode: 'EXECUTE', action: 'APPROVE', ambiguity_flags: [],
+        slots: { spender: { kind: 'handle', value: addr! }, amount: { kind: 'handle', value: amt! }, asset: { kind: 'symbol', value: 'USDC' } },
+      } satisfies IntentIR;
+    }
     return {
       version: 'I2.v2', mode: 'EXECUTE', action: usdc ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE', ambiguity_flags: [],
       slots: { recipient: { kind: 'handle', value: addr! }, amount: { kind: 'handle', value: amt! }, asset: { kind: 'symbol', value: usdc ? 'USDC' : 'ETH' } },
@@ -70,9 +76,11 @@ describe('the clarifying question names what is wrong', () => {
     expect(s.verdict?.clarification_question).toBe('Please check who to pay: your message names more than one recipient.');
   });
 
-  // Balances are read per request (the connected account and its balance change): more than it holds asks, never signs.
+  // Balances are read per request that moves funds (the account and its balance change): more than it holds asks.
   it.each(['send 2 ETH to', 'send 50 USDC to'])('more than the balance asks about the balance: %s', async (words) => {
-    const s = await submit(`${words} ${OTHER}`, async () => ({ ETH: 10n ** 18n, USDC: 10_000_000n }));
+    const balances = vi.fn(async () => ({ ETH: 10n ** 18n, USDC: 10_000_000n }));
+    const s = await submit(`${words} ${OTHER}`, balances);
+    expect(balances).toHaveBeenCalledTimes(1);
     expect(s.state).toBe('CLARIFYING');
     expect(s.resolved?.resolver_flags).toContain('INSUFFICIENT_BALANCE');
     expect(s.resolved?.clarification_question).toBe(CLARIFY_TEXT.INSUFFICIENT_BALANCE);
@@ -80,6 +88,14 @@ describe('the clarifying question names what is wrong', () => {
 
   it('no balances read (no account, or the read failed): the request goes on as before', async () => {
     const s = await submit(`send 2 ETH to ${OTHER}`, async () => undefined);
+    expect(s.resolved?.resolver_flags).not.toContain('INSUFFICIENT_BALANCE');
+  });
+
+  it('an approval moves nothing: no balance read, and no balance question', async () => {
+    const balances = vi.fn(async () => ({ ETH: 0n, USDC: 0n }));
+    const s = await submit(`approve ${OTHER} for 50 USDC`, balances);
+    expect(balances).not.toHaveBeenCalled();
+    expect(s.resolved?.action).toBe('APPROVE');
     expect(s.resolved?.resolver_flags).not.toContain('INSUFFICIENT_BALANCE');
   });
 });

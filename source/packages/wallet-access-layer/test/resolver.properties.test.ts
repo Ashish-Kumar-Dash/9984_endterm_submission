@@ -383,6 +383,17 @@ describe('batches, zero amounts, guessed tokens and balances', () => {
     }), RUNS);
   });
 
+  it('a single request is checked the same way: a transfer above the balance asks, an approval above it does not', () => {
+    const balances = { ETH: 0n, USDC: 10n * 10n ** 6n };
+    const handles = [contact(1), amt(1, '1000', 'USDC')];
+    const pay = runWith('send $amt_1 to $contact_1', handles, { action: 'TRANSFER_ERC20', slots: { recipient: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('USDC') } }, balances);
+    expect(pay.resolver_flags).toContain('INSUFFICIENT_BALANCE');
+    expect(pay.status).toBe('HALT_CLARIFY');
+    const approve = runWith('approve $contact_1 for $amt_1', handles, { action: 'APPROVE', slots: { spender: handleSlot('$contact_1'), amount: handleSlot('$amt_1'), asset: sym('USDC') } }, balances);
+    expect(approve.resolver_flags, show(approve.resolver_flags)).not.toContain('INSUFFICIENT_BALANCE');
+    expect(approve.status).toBe('RESOLVED');
+  });
+
   it('a transfer of zero, single or in a batch, is never prepared', () => {
     fc.assert(fc.property(fc.constantFrom('ETH', 'USDC'), fc.boolean(), (token, inBatch) => {
       const action = token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';

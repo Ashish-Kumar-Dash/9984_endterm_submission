@@ -643,8 +643,9 @@ function orchestratorFor(from: string): Orchestrator {
     },
     // R15 against your own payment history (address poisoning), and R11 for repeat payees: read per request.
     pastCounterparties: () => sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20']),
-    // INSUFFICIENT_BALANCE: the balance panel's read, per request (ETH and every registry token, so the reads do not say
-    // which token is sent). A failed read leaves the check off rather than blocking; the wallet still refuses an unfunded send.
+    // INSUFFICIENT_BALANCE: the balance panel's read, when the request moves funds (ETH and every registry token, so the
+    // reads do not say which token is sent). A failed read leaves the check off rather than blocking; the wallet still
+    // refuses an unfunded send.
     accountBalances: async () => {
       try {
         const { wei, tokens } = await readBalances(from as Hex);

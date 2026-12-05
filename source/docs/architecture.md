@@ -660,8 +660,8 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      (bigint, no float).
    - More decimals than the token has → `CONFLICTING_VALUES`.
    - USD amounts convert through FX (§6.6).
-   - A balance check flags `INSUFFICIENT_BALANCE` when the amount is more than the connected account holds (read per
-     request, see Limitations below).
+   - A balance check flags `INSUFFICIENT_BALANCE` when the amount is more than the connected account holds (read when
+     the request moves funds, see Limitations below).
 6. **Limit, expiry, subject:** periods parse to seconds (over 30 days → `LONG_PERIOD`); a `$hash` outside an explain
    action → `INVALID_SLOT_VALUE`.
 7. **Drift** (§6.2) on recipient, amount, asset and spender → `CROSS_TURN_DRIFT`.
@@ -689,7 +689,7 @@ The table follows `RESOLVER_FLAG_SEVERITY` in `resolver.ts`.
 
 The resolver's verdict is advisory: the bridge (§7.1) carries every flag into `PolicyInput`, and [6] decides.
 
-**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. `understand` also reads the connected account's ETH and registry-token balances on every request (`accountBalances` in `ui/src/server.ts`, the balance panel's `readBalances` through the egress gateway), so an amount above the balance asks instead of reaching the wallet; with no account or a failed read the check is skipped. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy/src/policy.ts`) names which value conflicted via `R8_PARTS`.
+**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. When the request moves funds (a transfer, or a batch with one), the access layer also reads the connected account's ETH and registry-token balances (`readBalances` in `wallet-access-layer/src/accessLayer.ts`, fed by `accountBalances` in `ui/src/server.ts`, the balance panel's `readBalances` through the egress gateway), so an amount above the balance asks instead of reaching the wallet; with no account or a failed read the check is skipped. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy/src/policy.ts`) names which value conflicted via `R8_PARTS`.
 
 ### 6.6 USD amounts and FX (`fx.ts`)
 
@@ -1272,7 +1272,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
    over MCP, `explain_tx` returns the code-decoded fields and risk flags only, through the bridge's read-only
    `/explain` (§9.7).
 5. **Session permissions on Sepolia have not been tested against a live MetaMask** (`GRANT_PERMISSION`, `REVOKE_PERMISSION`, and `FUND_SESSION_KEY` are wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts`, and work on Anvil with `--smart-account`).
-6. **No balance or allowance queries by chat.**
+6. **No allowance queries by chat.** A typed question about the account's own balance is answered from a chain read (`ui/src/balance-question.ts`).
 7. **No swaps, wraps, NFTs, DeFi or arbitrary calls** (by design, R1/R12), and only Anvil and Sepolia (R2).
 
 **Precision and UX:**
