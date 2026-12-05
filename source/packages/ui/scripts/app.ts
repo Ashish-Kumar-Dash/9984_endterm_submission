@@ -73,9 +73,14 @@ async function startAnvil(): Promise<void> {
     return;
   }
   ensureValidAnvilState();
-  anvil = spawn(anvilBinary(), ANVIL_ARGS, { stdio: 'ignore' });
-  anvil.on('exit', () => { anvil = null; });
-  for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);
+  // No anvil binary (Foundry not installed) is an 'error' event, not an exit: without a handler it ended this process.
+  let failed: Error | null = null;
+  const a = spawn(anvilBinary(), ANVIL_ARGS, { stdio: 'ignore' });
+  anvil = a;
+  a.on('error', (e) => { failed = e; if (anvil === a) anvil = null; });
+  a.on('exit', () => { if (anvil === a) anvil = null; });
+  for (let i = 0; i < 50 && !failed && (await chainAt8545()) !== 31337; i++) await sleep(200);
+  if (failed) throw new Error(`Anvil could not be started (${(failed as Error).message}). Install Foundry (https://getfoundry.sh) or set ACL_ANVIL.`);
   if ((await chainAt8545()) !== 31337) throw new Error('Anvil did not start on 8545');
   // The state file keeps the test tokens; set them up only on a new chain, so balances are not minted again.
   if (!(await hasTestTokens())) {
@@ -120,9 +125,18 @@ function startServer(fallback: Network | null): void {
     const from = network;
     network = next ?? fallback!;
     console.log(next ? `[app] switching ${from} -> ${network}` : `[app] ${from} failed to start; back to ${network}`);
+    const giveUp = (e: Error) => { console.error(`[app] ${e.message}`); return stopAnvil().then(() => process.exit(1)); };
     prepare()
       .then(() => startServer(next ? from : null))
-      .catch((e: Error) => { console.error(`[app] ${e.message}`); return stopAnvil().then(() => process.exit(1)); });
+      .catch((e: Error) => {
+        if (!next) return giveUp(e);
+        // A switch the new network could not be prepared for (Anvil not installed, say): back to the one that ran, so
+        // the page keeps working and reports that the switch failed.
+        console.error(`[app] ${e.message}`);
+        console.log(`[app] could not switch to ${network}; back to ${from}`);
+        network = from;
+        return prepare().then(() => startServer(null)).catch(giveUp);
+      });
   });
 }
 
