@@ -191,6 +191,11 @@ export interface RealOptions {
    * Overrides `resolverEnv.pastCounterparties` when given.
    */
   pastCounterparties?: () => NonNullable<ResolverEnvironment['pastCounterparties']>;
+  /**
+   * The connected account's balances (ETH under 'ETH', registry tokens by symbol, base units), read on every request
+   * for the INSUFFICIENT_BALANCE check. Undefined leaves the check off. Overrides `resolverEnv.accountBalances`.
+   */
+  accountBalances?: () => Promise<ResolverEnvironment['accountBalances']>;
   /** Chain name the resolver and reader compare against, e.g. 'anvil' or 'sepolia'. */
   configuredChain: string;
   /** Contracts [9] treats as known for `UNKNOWN_CONTRACT` (bundled registry, not simulation). */
@@ -293,10 +298,12 @@ export function createReal(opts: RealOptions): Components {
     };
 
     const baseEnsRegistry = opts.resolverEnv.ensRegistry ?? {};
+    const accountBalances = await opts.accountBalances?.();
 
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
       ...(opts.pastCounterparties ? { pastCounterparties: opts.pastCounterparties() } : {}),
+      ...(accountBalances ? { accountBalances } : {}),
       ensRegistry: baseEnsRegistry,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
