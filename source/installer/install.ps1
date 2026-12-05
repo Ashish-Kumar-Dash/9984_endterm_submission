@@ -3,14 +3,14 @@
   Heimdall one-line Windows installer.
   The repository is private: run this as a collaborator signed in to GitHub (see README.md).
 .EXAMPLE
-  gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.ps1 | Out-String | iex
+  gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/9984_endterm_submission/contents/source/installer/install.ps1 | Out-String | iex
 #>
 $ErrorActionPreference = 'Stop'
 
 $HeimdallHome = Join-Path $HOME '.heimdall'
 $AppRoot      = Join-Path $HeimdallHome 'app'
 $BinDir       = Join-Path $HeimdallHome 'bin'
-$RepoUrl      = if ($env:HEIMDALL_REPO_URL) { $env:HEIMDALL_REPO_URL } else { 'https://github.com/Ashish-Kumar-Dash/MP2.git' }
+$RepoUrl      = if ($env:HEIMDALL_REPO_URL) { $env:HEIMDALL_REPO_URL } else { 'https://github.com/Ashish-Kumar-Dash/9984_endterm_submission.git' }
 $Branch       = if ($env:HEIMDALL_REPO_BRANCH) { $env:HEIMDALL_REPO_BRANCH } else { 'main' }
 
 function Write-Info($msg) { Write-Host "  $([char]0x2022) $msg" -ForegroundColor Green }
@@ -76,7 +76,7 @@ Cannot read $RepoUrl.
 The repository is private. Accept your collaborator invite, then sign in:
   gh auth login; gh auth setup-git
 (Git for Windows can also sign in through the browser with Git Credential Manager.)
-Or use SSH: `$env:HEIMDALL_REPO_URL = 'git@github.com:Ashish-Kumar-Dash/MP2.git'
+Or use SSH: `$env:HEIMDALL_REPO_URL = 'git@github.com:Ashish-Kumar-Dash/9984_endterm_submission.git'
 "@
 }
 

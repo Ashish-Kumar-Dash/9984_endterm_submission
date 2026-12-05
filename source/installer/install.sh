@@ -1,13 +1,13 @@
 #!/usr/bin/env sh
 # Heimdall one-line macOS / Linux installer.
 # The repository is private: run this as a collaborator signed in to GitHub (see README.md).
-# Usage: gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.sh | sh
+# Usage: gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/9984_endterm_submission/contents/source/installer/install.sh | sh
 set -eu
 
 HEIMDALL_HOME="${HOME}/.heimdall"
 APP_ROOT="${HEIMDALL_HOME}/app"
 BIN_DIR="${HEIMDALL_HOME}/bin"
-REPO_URL="${HEIMDALL_REPO_URL:-https://github.com/Ashish-Kumar-Dash/MP2.git}"
+REPO_URL="${HEIMDALL_REPO_URL:-https://github.com/Ashish-Kumar-Dash/9984_endterm_submission.git}"
 BRANCH="${HEIMDALL_REPO_BRANCH:-main}"
 
 info() { printf '  • %s\n' "$1"; }
@@ -67,7 +67,7 @@ no_access() {
   err "Cannot read ${REPO_URL}."
   err "The repository is private. Accept your collaborator invite, then sign in:"
   err "  gh auth login && gh auth setup-git"
-  err "or use SSH: HEIMDALL_REPO_URL=git@github.com:Ashish-Kumar-Dash/MP2.git"
+  err "or use SSH: HEIMDALL_REPO_URL=git@github.com:Ashish-Kumar-Dash/9984_endterm_submission.git"
   exit 1
 }
 
