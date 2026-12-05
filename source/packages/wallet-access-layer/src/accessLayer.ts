@@ -106,6 +106,8 @@ export interface AccessLayerOptions {
   profile?: ModelProfile | string;
   /** Lazily resolves `.eth` names only after Planner [3] and Reader [4] select a document candidate. */
   resolveEns?: (names: readonly string[]) => Promise<Record<string, string>>;
+  /** The account's balances for the INSUFFICIENT_BALANCE check, read only when the request moves funds. */
+  readBalances?: () => Promise<Record<string, bigint> | undefined>;
 }
 
 function findDocForHandle(
@@ -879,11 +881,16 @@ export async function runAccessLayer(
     }
     if (selectedEns.size > 0) docEnsRegistry = await options.resolveEns([...selectedEns]);
   }
+  const TRANSFERS: readonly string[] = ['TRANSFER_NATIVE', 'TRANSFER_ERC20'];
+  const movesFunds = intent.mode !== 'EXPLAIN' && intent.mode !== 'CLARIFY' &&
+    (TRANSFERS.includes(intent.action) || (intent.slots.batch ?? []).some((b) => TRANSFERS.includes(b.action)));
+  const accountBalances = movesFunds ? await options?.readBalances?.() : undefined;
   const resolverEnv: ResolverEnvironment = {
     configuredChain,
     ...(profileId ? { profileId } : {}),
     ...options?.resolverEnv,
     ...(docEnsRegistry ? { ensRegistry: { ...options?.resolverEnv?.ensRegistry, ...docEnsRegistry } } : {}),
+    ...(accountBalances ? { accountBalances } : {}),
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
     ...(options?.initiated ? { paymentInitiated: true } : {}),
     attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),

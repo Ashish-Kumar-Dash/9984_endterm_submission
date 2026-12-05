@@ -665,6 +665,7 @@ export const CLARIFY_TEXT = {
   AMOUNT_UNREADABLE: 'I could not read the amount as a number this token can send (for example "1.2.3", or more decimal places than the token has). How much should I send? For example "0.01 ETH".',
   AMOUNT_MULTIPLE: 'Your message gives more than one amount. Which amount should I send, or should I send their total?',
   AMOUNT_MISSING: 'Your message does not give an amount. How much should I send? For example "0.01 ETH".',
+  INSUFFICIENT_BALANCE: 'Your balance is too low for this amount. Please send a smaller amount, or add funds and ask again.',
 } as const satisfies Partial<Record<ResolverFlag, string>>;
 
 /** What the planner's ambiguity flag asks for. Only the flag's meaning is used, never any text the model wrote. */
@@ -1864,10 +1865,12 @@ export class DeterministicResolver {
       }
     }
 
-    // Constant-query-set balance check. A batch is checked per token: what its items move of each token together.
-    if (resolvedBatch.length > 0 && this.env.accountBalances) {
+    // Constant-query-set balance check, per token: what the request's items move of each token together. A single
+    // request is a batch of one. An approval moves nothing.
+    if (this.env.accountBalances) {
+      const items = resolvedBatch.length > 0 ? resolvedBatch : [{ action: intent.action, asset: resolvedAsset, amount: resolvedAmount }];
       const moved = new Map<string, { asset: ResolvedAsset; total: bigint }>();
-      for (const b of resolvedBatch) {
+      for (const b of items) {
         if (!b.asset || !b.amount || b.action === 'APPROVE' || b.action === 'REVOKE_APPROVAL') continue;
         const k = (b.asset.contractAddress ?? b.asset.symbol).toLowerCase();
         const m = moved.get(k);
@@ -1876,13 +1879,6 @@ export class DeterministicResolver {
       for (const { asset, total } of moved.values()) {
         const bal = this.env.accountBalances[asset.symbol] ?? (asset.contractAddress ? this.env.accountBalances[asset.contractAddress] : undefined);
         if (bal !== undefined && total > bal) resolverFlags.add('INSUFFICIENT_BALANCE');
-      }
-    } else if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
-      const bal =
-        this.env.accountBalances[resolvedAsset.symbol] ??
-        (resolvedAsset.contractAddress ? this.env.accountBalances[resolvedAsset.contractAddress] : undefined);
-      if (bal !== undefined && resolvedAmount.value > bal) {
-        resolverFlags.add('INSUFFICIENT_BALANCE');
       }
     }
 

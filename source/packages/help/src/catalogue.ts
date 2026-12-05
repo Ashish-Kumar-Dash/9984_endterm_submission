@@ -107,7 +107,7 @@ const ENTRIES = {
   RECIPIENT_MISSING: { text: 'Your message does not name a recipient. Who should I send it to? Name a saved contact, an ENS name or an address.' },
   RECIPIENT_MULTIPLE: { text: 'Your message names more than one recipient. Who should I pay? Please name just one.' },
   WORDS_TO_NUMBER_MISMATCH: { text: 'The amount in words and the amount in digits do not agree, so you are asked which one you meant.' },
-  INSUFFICIENT_BALANCE: { text: 'Your balance is too low for this amount, so you are asked.' },
+  INSUFFICIENT_BALANCE: { text: 'Your balance is too low for this amount. Please send a smaller amount, or add funds and ask again.' },
   INTAKE_FLAG_PRESENT: { text: 'Something in the message needed a closer look (for example a value that was pasted or cut short).' },
   FIRST_TIME_RECIPIENT: { text: 'You have never paid this address before.' },
   LONG_PERIOD: { text: 'The permission would last a long time; the confirmation screen shows the expiry.' },
