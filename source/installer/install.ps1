@@ -1,28 +1,25 @@
 <#
 .SYNOPSIS
   Heimdall one-line Windows installer.
+  The repository is private: run this as a collaborator signed in to GitHub (see README.md).
 .EXAMPLE
-  irm https://raw.githubusercontent.com/<ORG>/<INSTALLER_REPO>/main/install.ps1 | iex
+  gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.ps1 | Out-String | iex
 #>
 $ErrorActionPreference = 'Stop'
 
 $HeimdallHome = Join-Path $HOME '.heimdall'
 $AppRoot      = Join-Path $HeimdallHome 'app'
 $BinDir       = Join-Path $HeimdallHome 'bin'
-$RepoUrl      = if ($env:HEIMDALL_REPO_URL) { $env:HEIMDALL_REPO_URL } else { 'https://github.com/<ORG>/<REPO>.git' }
+$RepoUrl      = if ($env:HEIMDALL_REPO_URL) { $env:HEIMDALL_REPO_URL } else { 'https://github.com/Ashish-Kumar-Dash/MP2.git' }
 $Branch       = if ($env:HEIMDALL_REPO_BRANCH) { $env:HEIMDALL_REPO_BRANCH } else { 'main' }
 
-function Write-Info($msg) { Write-Host "  • $msg" -ForegroundColor Green }
-function Write-Ok($msg)   { Write-Host "  ✓ $msg" -ForegroundColor Green }
+function Write-Info($msg) { Write-Host "  $([char]0x2022) $msg" -ForegroundColor Green }
+function Write-Ok($msg)   { Write-Host "  $([char]0x2713) $msg" -ForegroundColor Green }
 
 Write-Host ""
 Write-Host "  Heimdall Installer" -ForegroundColor Green
 Write-Host "  Installing runtime and interactive CLI..." -ForegroundColor DarkGray
 Write-Host ""
-
-if ($RepoUrl -like '*<ORG>*') {
-  throw "Set `$env:HEIMDALL_REPO_URL before publishing this installer."
-}
 
 New-Item -ItemType Directory -Force -Path $HeimdallHome, $BinDir | Out-Null
 
@@ -65,14 +62,35 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
-if (Test-Path (Join-Path $AppRoot '.git')) {
+$HasClone = Test-Path (Join-Path $AppRoot '.git')
+if ($HasClone) { $RepoUrl = (& git -C $AppRoot remote get-url origin).Trim() }
+Write-Info "Checking access to $RepoUrl..."
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& git ls-remote --heads $RepoUrl $Branch *> $null
+$lsExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($lsExit -ne 0) {
+  throw @"
+Cannot read $RepoUrl.
+The repository is private. Accept your collaborator invite, then sign in:
+  gh auth login; gh auth setup-git
+(Git for Windows can also sign in through the browser with Git Credential Manager.)
+Or use SSH: `$env:HEIMDALL_REPO_URL = 'git@github.com:Ashish-Kumar-Dash/MP2.git'
+"@
+}
+
+if ($HasClone) {
   Write-Info "Updating Heimdall..."
   & git -C $AppRoot fetch origin $Branch --depth 1
+  if ($LASTEXITCODE -ne 0) { throw "git fetch failed." }
   & git -C $AppRoot reset --hard "origin/$Branch"
+  if ($LASTEXITCODE -ne 0) { throw "git reset failed." }
 } else {
   if (Test-Path $AppRoot) { Remove-Item -Recurse -Force $AppRoot }
   Write-Info "Downloading Heimdall..."
   & git clone --depth 1 --branch $Branch $RepoUrl $AppRoot
+  if ($LASTEXITCODE -ne 0) { throw "git clone failed." }
 }
 
 $WorkDir = $AppRoot

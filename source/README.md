@@ -379,7 +379,7 @@ their argument (`sepolia`/`anvil`).
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)) |
-| `installer/` | One-command installers (`install.sh`, `install.ps1`) for the `heimdall` CLI ([`installer/README.md`](installer/README.md)) |
+| `installer/` | One-command installers (`install.sh`, `install.ps1`) for the `heimdall` CLI; the repository is private, so they need collaborator access and a GitHub sign-in ([`installer/README.md`](installer/README.md)) |
 | `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
@@ -417,7 +417,7 @@ written as `\uXXXX` escapes.
 | `harness` | tests | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
 | `ablation` | tests | The layer-by-layer attack table |
 | `devtui` | dev tool | A terminal UI for testing by hand |
-| `cli` | setup | The interactive `heimdall` setup and launcher CLI (`pnpm heimdall`; installers in [`installer/`](installer/README.md)) |
+| `cli` | setup | The interactive `heimdall` setup and launcher CLI (`pnpm heimdall`; installers in [`installer/`](installer/README.md), for collaborators) |
 
 ## Existing components and components built for Heimdall
 

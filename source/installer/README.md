@@ -4,20 +4,54 @@ These scripts install the interactive `heimdall` CLI with a single command. Each
 supported version is present, activates pnpm 10.18.0, clones the repository into `~/.heimdall/app`, installs the
 dependencies, builds the web UI, adds a `heimdall` command to the user's `PATH` and starts the CLI.
 
-The URLs below contain placeholders. Replace them before publishing the scripts, and set `HEIMDALL_REPO_URL`: both
-scripts refuse to run while the repository URL still contains `<ORG>`.
+## Who can install
+
+The repository is private. Only collaborators on `Ashish-Kumar-Dash/MP2` can install, and only while signed in to
+GitHub. The usual `curl … | sh` or `irm … | iex` from `raw.githubusercontent.com` does not work for a private
+repository, so the commands below fetch the script through the GitHub CLI with your own login.
+
+Before the first install:
+
+1. Accept the collaborator invite on GitHub.
+2. Install the [GitHub CLI](https://cli.github.com/) and sign in, then let git use the same login:
+   ```sh
+   gh auth login
+   gh auth setup-git
+   ```
+
+The scripts check access before cloning. Without it, they stop and print these steps.
 
 ## Install
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_INSTALLER_REPO>/main/install.sh | sh
+gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_INSTALLER_REPO>/main/install.ps1 | iex
+gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.ps1 | Out-String | iex
 ```
+
+**Without the GitHub CLI:** clone the repository first (on Windows, Git Credential Manager opens a browser sign-in;
+on macOS and Linux, use SSH or a personal access token), then run the script from the clone:
+```bash
+git clone https://github.com/Ashish-Kumar-Dash/MP2.git
+sh MP2/source/installer/install.sh                                          # macOS / Linux
+powershell -ExecutionPolicy Bypass -File MP2\source\installer\install.ps1   # Windows
+```
+
+The script still makes its own clone in `~/.heimdall/app`, using the same credentials.
+
+## Options
+
+| Variable | Default | Use |
+|---|---|---|
+| `HEIMDALL_REPO_URL` | `https://github.com/Ashish-Kumar-Dash/MP2.git` | Clone over SSH instead: `git@github.com:Ashish-Kumar-Dash/MP2.git` |
+| `HEIMDALL_REPO_BRANCH` | `main` | Install another branch |
+
+Running the installer again updates `~/.heimdall/app` to the latest commit of the branch, using the remote it was
+first cloned from.
 
 After installation, run `heimdall` from any terminal. In a clone of the repository, `pnpm heimdall` (run from
 `source/`) starts the same CLI.

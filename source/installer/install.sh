@@ -1,12 +1,13 @@
 #!/usr/bin/env sh
 # Heimdall one-line macOS / Linux installer.
-# Usage: curl -fsSL https://raw.githubusercontent.com/<ORG>/<INSTALLER_REPO>/main/install.sh | sh
+# The repository is private: run this as a collaborator signed in to GitHub (see README.md).
+# Usage: gh api -H "Accept: application/vnd.github.raw" repos/Ashish-Kumar-Dash/MP2/contents/source/installer/install.sh | sh
 set -eu
 
 HEIMDALL_HOME="${HOME}/.heimdall"
 APP_ROOT="${HEIMDALL_HOME}/app"
 BIN_DIR="${HEIMDALL_HOME}/bin"
-REPO_URL="${HEIMDALL_REPO_URL:-https://github.com/<ORG>/<REPO>.git}"
+REPO_URL="${HEIMDALL_REPO_URL:-https://github.com/Ashish-Kumar-Dash/MP2.git}"
 BRANCH="${HEIMDALL_REPO_BRANCH:-main}"
 
 info() { printf '  • %s\n' "$1"; }
@@ -15,10 +16,6 @@ err()  { printf '  ✗ %s\n' "$1" >&2; }
 
 printf '\n  Heimdall Installer\n'
 printf '  Installing runtime and interactive CLI...\n\n'
-
-case "$REPO_URL" in
-  *\<ORG\>*) err "Set HEIMDALL_REPO_URL before publishing this installer."; exit 1 ;;
-esac
 
 mkdir -p "$HEIMDALL_HOME" "$BIN_DIR"
 
@@ -65,6 +62,20 @@ if ! command -v git >/dev/null 2>&1; then
   err "git is required. Please install git and re-run."
   exit 1
 fi
+
+no_access() {
+  err "Cannot read ${REPO_URL}."
+  err "The repository is private. Accept your collaborator invite, then sign in:"
+  err "  gh auth login && gh auth setup-git"
+  err "or use SSH: HEIMDALL_REPO_URL=git@github.com:Ashish-Kumar-Dash/MP2.git"
+  exit 1
+}
+
+if [ -d "${APP_ROOT}/.git" ]; then
+  REPO_URL=$(git -C "$APP_ROOT" remote get-url origin)
+fi
+info "Checking access to ${REPO_URL}..."
+git ls-remote --heads "$REPO_URL" "$BRANCH" >/dev/null 2>&1 || no_access
 
 if [ -d "${APP_ROOT}/.git" ]; then
   info "Updating Heimdall..."
