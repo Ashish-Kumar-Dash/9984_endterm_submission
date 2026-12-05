@@ -72,6 +72,7 @@ pnpm run doctor
 
 | Goal                                                | Needs                             | Commands                                                                                                                   |
 | --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Fresh laptop, nothing installed                     | Nothing                           | `scripts\setup.ps1` (Windows) or `sh scripts/setup.sh`, then `pnpm heimdall` in a new terminal (below)                     |
 | Guided one-command setup & launch (recommended)     | Node, pnpm                        | `pnpm install`, `pnpm heimdall`                                                                                            |
 | Run the tests and the attack table                  | Node, pnpm                        | `pnpm install`, `pnpm test`, `pnpm ablation`                                                                               |
 | Reproduce the failures in one command               | Node, pnpm                        | `pnpm install`, `pnpm repro` (attack table with its cost, exhaustive sweeps, bugs 45, 58, 111)                                    |
@@ -88,6 +89,21 @@ pnpm heimdall
 ```
 
 Heimdall is an interactive terminal launcher that checks your machine, walks you through choosing GPU/CPU/Docker/Stub mode and installing any missing tools (`llama.cpp`, Ollama, Foundry, or the GGUF model), writes your config, and starts the model, gateway, and web UI together from one terminal. On later runs it opens a menu to launch immediately, run diagnostics (`Doctor`), or change settings. Use §2–§4 below if you prefer to configure `.env` and run each process manually.
+
+**Fresh laptop, without Node or pnpm:** run the setup script first. It installs Node 24, pnpm 10.18.0, the workspace
+packages, Foundry, llama.cpp, the default model (Qwen3-4B Q4_K_M, 2.33 GB, into `~/.acl/models`) and the web UI
+bundle, skipping what is already there, so it is safe to re-run:
+
+```bash
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+# macOS / Linux
+sh scripts/setup.sh
+```
+
+When it prints `All set`, open a **new** terminal (so the new `PATH` applies), `cd source`, and run `pnpm heimdall`.
+Tor, Docker and MetaMask are not installed by it. Step-by-step details and failure handling:
+[`source/README.md`, Quick start](../source/README.md#quick-start-heimdall-interactive-cli).
 
 ---
 
