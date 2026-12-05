@@ -21,10 +21,22 @@ model turns the words into a typed plan, but it never sees an address, an amount
 | [`docs/failure_analysis.md`](failure_analysis.md)                   | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses               |
 | [`diagram/9984_architecture.svg`](../diagram/9984_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
 | [`tests/`](../tests/README.md)                                      | Test runners and results (failures included), mapped to the five required categories                                      |
-| [`demo/`](../demo/)                                                 | The demo video                                                                                                            |
+| `demo/`                                                             | The demo video (not in the repository yet)                                                                                |
 | [`source/`](../source/)                                             | The complete system: a pnpm workspace of TypeScript packages, run directly with no build step                             |
 | [`source/README.md`](../source/README.md)                           | The full manual: every environment variable, troubleshooting, the directory map, known limits                             |
 | [`source/docs/README.md`](../source/docs/README.md)                 | Index of the deeper docs: architecture, privacy, security, session permissions, MCP, testing                              |
+
+## Getting the code
+
+The repository is private: you need collaborator access to `Ashish-Kumar-Dash/9984_endterm_submission` and a GitHub
+sign-in (`gh auth login`, Git Credential Manager, or SSH).
+
+```bash
+git clone https://github.com/Ashish-Kumar-Dash/9984_endterm_submission.git
+cd 9984_endterm_submission
+```
+
+To install only the `heimdall` CLI with one command, see [`source/installer/README.md`](../source/installer/README.md).
 
 **Run all commands below inside `source/`:**
 

@@ -55,14 +55,16 @@ All MCP clients spawn `packages/mcp-gateway/src/index.ts` over **stdio** (`stdou
 
 ### Claude Code
 
-Add a `.mcp.json` file in the project root (replace `/abs/path/to/MP2` with the repository path, and use `"11155111"` for Sepolia):
+Add a `.mcp.json` file in the root of the project where you run Claude Code. Replace `/abs/path/to/repo` with the absolute
+path of your clone of this repository (the folder `git clone` created, `9984_endterm_submission` by default), and use
+`"11155111"` for Sepolia:
 
 ```json
 {
   "mcpServers": {
     "acl-wallet": {
       "command": "node",
-      "args": ["/abs/path/to/MP2/packages/mcp-gateway/src/index.ts"],
+      "args": ["/abs/path/to/repo/source/packages/mcp-gateway/src/index.ts"],
       "env": {
         "ACL_GATEWAY_SINK_URL": "http://127.0.0.1:43123",
         "ACL_GATEWAY_SINK_TOKEN": "my-local-gateway-token",
@@ -80,7 +82,7 @@ claude mcp add acl-wallet \
   -e ACL_GATEWAY_SINK_URL=http://127.0.0.1:43123 \
   -e ACL_GATEWAY_SINK_TOKEN=my-local-gateway-token \
   -e ACL_GATEWAY_CHAIN_ID=31337 \
-  -- node /abs/path/to/MP2/packages/mcp-gateway/src/index.ts
+  -- node /abs/path/to/repo/source/packages/mcp-gateway/src/index.ts
 ```
 
 ### Cursor
@@ -94,7 +96,7 @@ Add an `acl-wallet` MCP server entry in `~/.codex/config.toml`:
 ```toml
 [mcp_servers.acl-wallet]
 command = "node"
-args = ["/abs/path/to/MP2/packages/mcp-gateway/src/index.ts"]
+args = ["/abs/path/to/repo/source/packages/mcp-gateway/src/index.ts"]
 
 [mcp_servers.acl-wallet.env]
 ACL_GATEWAY_SINK_URL = "http://127.0.0.1:43123"

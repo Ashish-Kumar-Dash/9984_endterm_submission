@@ -25,6 +25,6 @@
     "--only",
     "legit/revoke",
     "--out",
-    "C:/Users/Lenovo/AppData/Local/Temp/claude/35d9a2578d74d8d1/e50f33f5-e4b5-4bc5-a769-4896d2629415/scratchpad/revoke-live"
+    "<temp>/revoke-live"
   ]
 }

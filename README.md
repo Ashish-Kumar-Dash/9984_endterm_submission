@@ -12,5 +12,5 @@ approved. The team holds no key and runs no service in the request path.
 | [`diagram/`](diagram/) | Architecture diagram (components, signing controls, information flows), with its editable source |
 | [`source/docs/sepolia/SESSION_LIVE_RESULTS.md`](source/docs/sepolia/SESSION_LIVE_RESULTS.md) | Session permissions run live with a real MetaMask on Sepolia: an in-limit payment signed automatically by the session key, no MetaMask window ([`0xdecc4b25…`](https://sepolia.etherscan.io/tx/0xdecc4b25a8b3b66e5e80bd0158e44d2a0357d2c959abc2853128cc85b38b010f)); over-limit asked; revoke |
 | [`tests/`](tests/README.md) | How to run the tests and where each required category is tested; results include failures |
-| [`demo/`](demo/) | Demo video |
+| `demo/` | Demo video (not in the repository yet) |
 | [`source/`](source/) | The complete system. Every command runs from this folder (`cd source`) |
